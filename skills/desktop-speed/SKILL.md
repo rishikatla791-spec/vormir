@@ -50,6 +50,13 @@ You already know most apps: what their buttons are called, what opens first. Wri
 
 End with `expect` on words that are there **only if it worked**: the new name in the list, "Saved", the next page's heading. Words that were on the screen before prove nothing. `{"do": "expect", "text": "Saving", "gone": true}` waits for something to end.
 
+**Seeing the right number isn't proof that it is right.** Ask what it means there:
+
+- **Times**: a site can be set to another time zone than this PC, and then "2:00 AM" on the page is another hour for the user. Name the zone in the link or form (Google Calendar: `&ctz=Asia/Kolkata`, with this PC's zone) and read it back with the day and am or pm. For Google Calendar use `desktop_instant` ("add gym to my calendar tomorrow at 6 am"), which does all of this. There is no Calendar app to look for.
+- **Dates**: 5/6 is 5 June in India and May 6 in the US. Write the month as a word.
+- **Who and where**: the right account, chat, folder and file, not one with a similar name.
+- **Once**: if a Save or Send may have gone through, look before you press it again.
+
 Then tell the user what you saw, in one sentence. If a run failed half way, say what was done and what wasn't. Never say something worked because the steps ran.
 
 ## 4. Teach it
