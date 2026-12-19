@@ -8,6 +8,7 @@ const crypto = require("node:crypto");
 const { number, measured, daysTo } = require("./desk-answers");
 const { plain } = require("./desk-match");
 const { FILING } = require("./desk-instant-files");
+const { event } = require("./desk-calendar");
 
 const SYSTEM = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
 const OPENED_WAIT_MS = 4000;           // for a part of an app that was only just opened
@@ -210,12 +211,7 @@ const DO = {
     }, { change: true, risk: "This installs a program." });
   },
 
-  async event({ at, text }) {
-    const two = (n) => String(n).padStart(2, "0");
-    const stamp = (t) => { const d = new Date(t); return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}T${two(d.getHours())}${two(d.getMinutes())}00`; };
-    await this._open(`Start a calendar event: ${text}`, `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(text)}&dates=${stamp(at)}/${stamp(at + 3600000)}`);
-    return `"${text}", ${date(new Date(at))} at ${clock(at)}, is ready in Google Calendar. Press Save there to keep it.`;
-  },
+  event(step) { return event(this, step); },
   ...FILING,
 };
 
@@ -228,7 +224,7 @@ Music: play believer, pause, next song, what is playing
 Web: open gmail, search github for flask, new google doc, directions to charminar
 Files: open resume.pdf, open stellar folder, biggest files in downloads, tidy my downloads, zip the report folder
 Answers: 15% of 240, 10 km in miles, 100 usd in inr, time in tokyo, will it rain in delhi tomorrow, days until christmas
-Time: remind me in 10 minutes to drink water, timer for 5 minutes, schedule a meeting with sam tomorrow at 5 pm
+Time: remind me in 10 minutes to drink water, timer for 5 minutes, add gym to my calendar tomorrow at 6 am
 Notes: take a note: buy milk, show my notes
 This PC: battery, disk space, my ip, lock my pc, shut down my pc, take a screenshot
 Your own: when I say "movie time", set volume to 60 and turn on dark mode`;

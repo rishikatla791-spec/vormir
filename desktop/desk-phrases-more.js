@@ -14,6 +14,14 @@ const VAGUE = /^(?:(?:the|an?) ?)?(?:box|button|icon|field|bar|switch|toggle|che
 const PC = "(?:the |my |this )?(?:pc|computer|laptop|system|windows|machine)";
 const FILE_NAME = /^[^\\/:*?"<>|]{1,80}\.[a-z0-9]{2,5}$/i;
 
+// "calender" and "calander" are how it is often typed.
+const CALENDAR = "(?:my |the )?(?:google )?cal[ae]nd[ae]r";
+const ANY_CALENDAR = /\bcal[ae]nd[ae]r\b/i;
+// "add open gmail to calendar" is a command, "add a column to the calendar" is about building one.
+const NOT_A_TITLE = /^(?:(?:open|close|set|turn|switch|play|pause|mute|send|type|click|press|delete|remove|search|show|change|move|edit|volume|brightness)\b|(?:(?:the|some|my|new|more|all) )*(?:\w+ )?(?:columns?|rows?|buttons?|views?|pages?|features?|fields?|links?|widgets?|reminders?|events?|meetings?|entr(?:y|ies)|things?|stuff)$)/i;
+const TODAY = "(?: (today|now itself|today itself|itself)(?: time)?)?";
+const CLEAR_MS = 3 * 3600000;
+
 /** h: the helpers of desk-phrases.js (exactText, query, findApp, findWindows, moment, WHEN, and its word lists). */
 function moreRules(h) {
   const { exactText, unquote, findApp, findWindows, moment, WHEN, CONDITION, VERB, POINTS, DAY } = h;
@@ -165,8 +173,15 @@ function moreRules(h) {
       return go ? { do: "open_url", url: `https://${go}`, name: `a new Google ${m[1]}`, opens: true } : null;
     },
     (b, s, c) => {
-      const m = new RegExp(`^(?:add|create|schedule|set up)(?: an?)?(?: new)?(?: calendar)? (event|meeting)(?: (?:called|named|titled|for|about))? (.+?) ${WHEN}$`, "i").exec(s), at = m && when(m[3], c.now);
-      return at && !CONDITION.test(m[2]) && !VERB.test(m[2]) && !DAY.test(m[2]) ? { do: "event", at, text: /^with /i.test(m[2]) ? `Meeting ${m[2]}` : unquote(m[2]), opens: true } : null;
+      const inIt = new RegExp(`^(?:in|on|to) ${CALENDAR},? (?:add|put|create|schedule)(?: an?)?(?: new)?(?: (?:event|entry)(?: (?:called|named|titled|for))?)? (.+?) ${WHEN}${TODAY}$`, "i").exec(s);
+      const toIt = inIt || new RegExp(`^(?:add|put|create|schedule)(?: an?)?(?: new)?(?: (?:event|entry)(?: (?:called|named|titled|for))?)? (.+?) (?:in|on|to|into) ${CALENDAR} ${WHEN}${TODAY}$`, "i").exec(s);
+      const kind = toIt ? null : new RegExp(`^(?:add|create|schedule|set up)(?: an?)?(?: new)?(?: calendar)? (?:event|meeting)(?: (?:called|named|titled|for|about))? (.+?) ${WHEN}${TODAY}$`, "i").exec(s);
+      const [, words, said, today] = toIt || kind || [], at = words && when(said, c.now), soon = at - c.now.getTime();
+      if (!at || (today && new Date(at).toDateString() !== c.now.toDateString())) return null;
+      if (CONDITION.test(words) || VERB.test(words) || DAY.test(words) || POINTS.test(words) || ANY_CALENDAR.test(words) || NOT_A_TITLE.test(words)) return null;
+      // "at 5" said at night: morning or evening? Only a time that is nearly there is clear without am or pm.
+      const unsure = /^(?:at )?(?:0?[1-9]|1[0-2])(?:[:.]\d{2})?$/i.test(said.trim()) && soon > CLEAR_MS;
+      return { do: "event", at, text: /^with /i.test(words) ? `Meeting ${words}` : unquote(words), ...(unsure ? { unsure } : {}), opens: true };
     },
   ];
 
