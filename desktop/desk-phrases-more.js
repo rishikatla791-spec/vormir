@@ -9,6 +9,8 @@ const PLACE = "(desktop|documents|downloads|pictures|music|videos)(?: folder)?";
 const KIND = "(button|link|tab|menu item|menu|icon|item|option|switch|toggle)";
 // "the first result", "the blue one", "here": a choice to make, not a name.
 const PICKS = /^(?:it|that|this|here|there|them|on|ok go|anywhere|somewhere|anything|something|one)$|\b(?:first|second|third|fourth|last|latest|top|bottom|left|right|middle|red|blue|green|yellow|any|each|every|all|both|one|ones|times|twice|again)\b/i;
+// "the box", "the x": which one isn't said.
+const VAGUE = /^(?:(?:the|an?) ?)?(?:box|button|icon|field|bar|switch|toggle|check ?box|option|link|tab|menu|item|window|page|text|image|input|x|everything)?$/i;
 const PC = "(?:the |my |this )?(?:pc|computer|laptop|system|windows|machine)";
 const FILE_NAME = /^[^\\/:*?"<>|]{1,80}\.[a-z0-9]{2,5}$/i;
 
@@ -19,7 +21,7 @@ function moreRules(h) {
   const label = (s) => {
     const quoted = /^"([^"]+)"$/.exec(s.trim());
     if (quoted) return quoted[1];
-    return s.length > 60 || PICKS.test(s) || CONDITION.test(s) || VERB.test(s) || /"/.test(s) ? null : s.trim();
+    return s.length > 60 || VAGUE.test(s.trim()) || PICKS.test(s) || CONDITION.test(s) || VERB.test(s) || /"/.test(s) ? null : s.trim();
   };
   /** "settings in whatsapp" -> the name and the open app; without one, the window in front. */
   const placed = (s, c) => {
@@ -30,7 +32,7 @@ function moreRules(h) {
   const BY_NAME = [
     (b, s, c) => {
       const m = /^(click|tap|press|hit|double[- ]click|right[- ]click)(?: on)?(?: the)? (.+)$/i.exec(s);
-      if (!m) return null;
+      if (!m || /\b(?:ctrl|control|alt|shift|win|windows) ?\+/i.test(m[2])) return null;      // keys, not a name
       const [said, at] = placed(m[2], c), kind = new RegExp(`^(.+?) ${KIND}$`, "i").exec(said);
       const name = label(kind ? kind[1].replace(/^the /i, "") : said);
       const action = /^double/i.test(m[1]) ? "double_click" : /^right/i.test(m[1]) ? "right_click" : null;
@@ -64,16 +66,18 @@ function moreRules(h) {
     (b) => { const r = /\d|^how many/.test(b) ? convert(b) : null; return !r ? null : r.money ? { do: "currency", ...r.money } : { do: "answer", reply: r.reply }; },
     (b) => {
       const m = /^(?:what(?:'s| is) the |what |current )?time(?: is it)?(?: right)?(?: now)? in ([\p{L} .'-]{2,40}?)(?: right now| now)?$/u.exec(b);
-      return m && !/^(?:my|the|this|here|an?)\b/.test(m[1]) ? { do: "time_in", place: m[1] } : null;
+      return m && !/^(?:my|the|this|here|an?)\b|\b(?:tomorrow|today|tonight|yesterday|and|or|when|if|at|right)\b/.test(m[1]) ? { do: "time_in", place: m[1] } : null;
     },
     (b, s, c) => {
       const m = /^(?:how many )?days (?:left )?(?:until|till|to|before|for) (.+)$/.exec(b) || /^how long (?:until|till) (.+)$/.exec(b), w = /^what day (?:is|was|will be)(?: it on)?(?: on)? (.+)$/.exec(b);
       const d = (m || w) && day((m || w)[1], c.now);
-      return d ? { do: m ? "days_until" : "weekday", date: d.date.getTime() } : null;
+      // "was": the last one, when no year is said.
+      const past = d && !d.dated && / was /.test(b) && d.date > c.now ? new Date(d.date.getFullYear() - 1, d.date.getMonth(), d.date.getDate()) : null;
+      return d ? { do: m ? "days_until" : "weekday", date: (past || d.date).getTime() } : null;
     },
     (b, s, c) => {
       const m = c.front && (/^(?:define|(?:what(?:'s| is) the )?meaning of) (?:the word )?([a-z-]{2,30})$/.exec(b) || /^what does ([a-z-]{2,30}) mean$/.exec(b));
-      return m && !POINTS.test(m[1]) ? { do: "define", word: m[1] } : null;
+      return m && !POINTS.test(m[1]) && m[1] !== "life" ? { do: "define", word: m[1] } : null;
     },
     (b) => (/^(?:flip|toss) a coin$/.test(b) ? { do: "chance", of: "coin" } : /^(?:roll|throw) (?:a |the )?(?:dice|die)$/.test(b) ? { do: "chance", of: "dice" } : null),
     (b) => { const m = /^(?:pick |give me |generate )?a random number (?:between|from) (\d{1,9}) (?:and|to) (\d{1,9})$/.exec(b); return m && Number(m[1]) < Number(m[2]) ? { do: "chance", from: Number(m[1]), to: Number(m[2]) } : null; },
@@ -108,8 +112,10 @@ function moreRules(h) {
       return open.length ? { do: "force_close", name: open[0].appName, app: open[0].app, pids: [...new Set(open.map((w) => w.pid).filter(Number.isInteger))] } : null;
     },
     (b, s, c) => {
-      const m = /^(install|download and install|update|upgrade) (?:the )?(?:app )?([\w+#. -]{2,50}?)(?: app)?$/i.exec(s);
-      if (!m || !c.apps || !c.apps.length || /^(?:it|this|that|all|my|an?|some|windows|npm|pip|node modules|dependencies|packages?|everything|apps?|docs?|readme|vormir)\b|\b(?:using|with|via|from|in|on|to|for)\b/i.test(m[2])) return null;
+      const m = /^(install|download and install|update|upgrade) (?:the )?(?:app )?([a-z0-9][\w+#. -]{1,49}?)(?: app)?$/i.exec(s);
+      // In a chat "install react" is about a project, unless it says it is an app.
+      if (!c.front && !/\bapp\b/i.test(s)) return null;
+      if (!m || !c.apps || !c.apps.length || /^(?:it|this|that|all|my|an?|some|windows|npm|pip|node modules|dependencies|packages?|everything|apps?|docs?|readme|vormir)\b|\b(?:using|with|via|from|in|on|to|for|and|then)\b/i.test(m[2])) return null;
       const here = findApp(m[2], c.apps), update = /^up/i.test(m[1]);
       return update && !here ? null : { do: update ? "update_app" : "install", name: here && update ? here : m[2], here: update ? null : findApp(m[2], c.apps, { exact: true }) };
     },
@@ -121,7 +127,7 @@ function moreRules(h) {
   const FILING = [
     (b, s) => {
       const m = /^(?:take|make|add|save|write)(?: a| this)? note(?::| that| saying)? (.+)$/i.exec(s), a = /^add (.+) to (?:my|the) notes$/i.exec(s), text = m ? m[1] : a ? a[1] : null;
-      return text && !/^(?:about|on|of|to|in|for|it|this|that)\b/i.test(text) && !VERB.test(text) && !/\bthat$/i.test(text) ? { do: "note", text: unquote(text) } : null;
+      return text && !/^(?:about|on|of|to|in|for|it|this|that)\b/i.test(text) && !(a && POINTS.test(text)) && !VERB.test(text) && !/\bthat$/i.test(text) ? { do: "note", text: unquote(text) } : null;
     },
     (b) => (/^(?:show|open|read)(?: me)? (?:my|the) notes$/.test(b) ? { do: "notes" } : null),
     (b) => { const m = new RegExp(`^(?:what are |show (?:me )?|find |list )?(?:the )?(?:biggest|largest) files (?:in|on) (?:my |the )?${PLACE}$`).exec(b); return m ? { do: "folder", about: "biggest", path: place(m[1]) } : null; },

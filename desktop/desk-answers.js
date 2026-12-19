@@ -7,29 +7,31 @@ const DAY_MS = 86400000;
 
 /* --- sums --- */
 const WORDS = [[/\bmultiplied by\b|\btimes\b/g, "*"], [/\bdivided by\b/g, "/"], [/\bplus\b/g, "+"], [/\bminus\b/g, "-"], [/\bto the power (?:of )?/g, "^"],
-  [/\bsquare root of\b|\bsqrt(?: of)?\b|\u221a/g, "r"], [/\bsquared\b/g, "^2"], [/\bcubed\b/g, "^3"], [/[\u00d7]/g, "*"], [/(\d|\)) ?x ?(?=\d|\()/g, "$1*"], [/\u00f7/g, "/"], [/\*\*/g, "^"], [/\bpercent\b/g, "%"], [/[\u2212\u2013]/g, "-"]];
-const NUMBER = /^(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?|^\.\d+/;
+  [/\bsquare root of\b|\bsqrt(?: of)?\b|\u221a/g, "\u221a"], [/\bsquared\b/g, "^2"], [/\bcubed\b/g, "^3"], [/[\u00d7]/g, "*"], [/(\d|\)) ?x ?(?=\d|\()/g, "$1*"], [/\u00f7/g, "/"], [/\*\*/g, "^"], [/\bpercent\b/g, "%"], [/[\u2212\u2013]/g, "-"]];
+// 1,000,000 or 1,00,000. "1,50" is one and a half to some, so it isn't read at all.
+const GROUPED = "(?:\\d{1,3}(?:,\\d{3})+(?![\\d,])|\\d{1,2}(?:,\\d{2})+,\\d{3}(?![\\d,])|\\d+(?!,?\\d))(?:\\.\\d+)?";
+const NUMBER = new RegExp(`^${GROUPED}|^\\.\\d+`);
 
 /** "25 * 48", "15% of 240", "10% off 500", "square root of 144" -> a number, or null. */
 function sum(said) {
   let s = ` ${String(said).toLowerCase().trim().replace(/\s*=\s*\??$/, "")} `;
-  // 5-3-2026, 5/3/26 and 24/7 are said about days, not sums.
-  if (/\d{1,4}[-/]\d{1,2}[-/]\d{2,4}|\b24\/7\b/.test(s)) return null;
+  // 5-3-2026, 5/3/26 and 24/7 are said about days, and 98765-43210 is a phone number: not sums.
+  if (/\b\d{5}-\d{5}\b|\b\d{3}-\d{3}-\d{4}\b/.test(s) || /\d{1,4}[-/]\d{1,2}[-/]\d{2,4}|\b24\/7\b/.test(s)) return null;
   for (const [re, to] of WORDS) s = s.replace(re, to);
   s = s.replace(/([\d.]+) ?% of\b/g, "($1/100)*").replace(/([\d.]+) ?% off/g, "(1-$1/100)*");
   const tokens = [];
   for (s = s.trim(); s; s = s.trim()) {
     const n = NUMBER.exec(s);
-    if (n) { tokens.push(Number(n[0].replace(/,/g, ""))); s = s.slice(n[0].length); } else if (/^[-+*/^()r]/.test(s)) { tokens.push(s[0]); s = s.slice(1); } else return null;
+    if (n) { tokens.push(Number(n[0].replace(/,/g, ""))); s = s.slice(n[0].length); } else if (/^[-+*/^()\u221a]/.test(s)) { tokens.push(s[0]); s = s.slice(1); } else return null;
   }
-  if (!tokens.some((t) => typeof t === "string" && /[-+*/^r]/.test(t)) || tokens.filter((t) => typeof t === "number").length < (tokens.includes("r") ? 1 : 2) || tokens.length > 60) return null;
+  if (!tokens.some((t) => typeof t === "string" && /[-+*/^\u221a]/.test(t)) || tokens.filter((t) => typeof t === "number").length < (tokens.includes("\u221a") ? 1 : 2) || tokens.length > 60) return null;
   let i = 0;
   const bad = () => { throw new Error("not a sum"); };
   const atom = () => {
     const t = tokens[i++];
     if (typeof t === "number") return t;
     if (t === "(") { const v = add(); if (tokens[i++] !== ")") bad(); return v; }
-    if (t === "r") return Math.sqrt(atom());
+    if (t === "\u221a") return Math.sqrt(atom());
     return bad();
   };
   const power = () => { const v = atom(); if (tokens[i] !== "^") return v; i += 1; return v ** sign(); };
@@ -38,7 +40,7 @@ function sum(said) {
   function add() { let v = multiply(); while (tokens[i] === "+" || tokens[i] === "-") v = tokens[i++] === "+" ? v + multiply() : v - multiply(); return v; }
   try {
     const v = add();
-    return i === tokens.length && Number.isFinite(v) && Math.abs(v) < MAX_SUM ? Number(v.toPrecision(13)) : null;
+    return i === tokens.length && Number.isFinite(v) && Math.abs(v) < MAX_SUM ? (Number.isInteger(v) ? v : Number(v.toPrecision(13))) : null;
   } catch (err) { return null; }
 }
 
@@ -68,7 +70,7 @@ function convert(said) {
   const m = /^(-?[\d.,]+) ?(\D.*?) (?:in|into|to) (?:an? )?(.+)$/.exec(s);
   const [amount, from, to] = many ? [many[2], many[3], many[1]] : money ? [money[2], money[1], money[3]] : m ? m.slice(1) : [];
   if (!amount) return null;
-  const n = /^an?$/.test(amount) ? 1 : /^-?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?$/.test(amount) ? Number(amount.replace(/,/g, "")) : NaN;
+  const n = /^an?$/.test(amount) ? 1 : new RegExp(`^-?${GROUPED}$`).test(amount) ? Number(amount.replace(/,/g, "")) : NaN;
   if (!Number.isFinite(n)) return null;
   const hot = (w) => Object.keys(HEAT).find((k) => HEAT[k].test(w));
   if (hot(from) && hot(to) && hot(from) !== hot(to)) {

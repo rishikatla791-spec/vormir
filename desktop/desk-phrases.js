@@ -18,15 +18,20 @@ const MAX_STEPS = 8;
 
 // Words that mean "make something up" or point at something, not "these exact words".
 const DESCRIBES = /\b(?:poems?|story|stories|essay|letter|e?mails?|paragraphs?|code|program|script|list|summary|article|report|jokes?|about|explain\w*|describ\w*|lines? of|message|text|photos?|images?|files?|videos?|pictures?|pdf|documents?|links?|location|screenshots?|wish(?:es)?|greetings?|reminder|contents?|something|anything|translat\w*)\b/i;
+// "send resume", "type date": the name of a thing, not words to write.
+const THING = /^(?:\S+ ){0,2}(?:resume|cv|invoices?|tickets?|pics?|selfies?|docs?|excel|sheets?|spreadsheets?|ppts?|presentations?|slides?|clipboard|voice ?notes?|audio|number|otp|passwords?|details|address|money|rupees|certificates?|receipts?|bills?|folders?|zip|contacts?)$|^(?:(?:today'?s|current) )?(?:date|time|day|name)$/i;
+const A_FILE = /\b[a-z]:[\\/]|\\\\|\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|md|png|jpe?g|gif|webp|mp[34]|mkv|wav|zip|exe|json|html?)$/i;
 // "good morning in Telugu", "hi in 10 minutes", "and ask him to come": how, when or what to write, not the words.
-const MANNER = /^(?:and|to|that|about|asking|ask|tell|for|with|whether|regarding)\b|\b(?:in|into) (?:telugu|hindi|english|tamil|kannada|malayalam|marathi|bengali|urdu|gujarati|punjabi|spanish|french|german|arabic|japanese|chinese|korean|capitals?|capital letters|caps|uppercase|lowercase|bold|emojis?|short|detail)\b|\b(?:in|after) (?:an?|half an?|\d+) ?\w+$|\bat \d[\d:.]* ?(?:[ap]\.?m\.?)?$|\b(?:\d+|two|three|four|five|ten) times$|\b(?:tomorrow|tonight|later|daily)$|\b(?:today|tomorrow|tonight|later) (?:at|morning|evening)\b.*$/i;
+const MANNER = /^(?:and|to|that|about|asking|ask|tell|for|with|whether|regarding)\b|\b(?:in|into) (?:telugu|hindi|english|tamil|kannada|malayalam|marathi|bengali|urdu|gujarati|punjabi|spanish|french|german|arabic|japanese|chinese|korean|capitals?|capital letters|caps|uppercase|lowercase|bold|emojis?|short|detail)\b|\b(?:in|after) (?:an?|half an?|\d+) ?\w+$|\bat \d[\d:.]* ?(?:[ap]\.?m\.?)?$|\b(?:\d+|two|three|four|five|ten|few|several|many) times$|\bfollowed by\b|\b(?:tomorrow|tonight|later|daily|twice|thrice|again|slowly|quickly)$|\b(?:today|tomorrow|tonight|later) (?:at|morning|evening)\b.*$/i;
 // "hello in notepad", "hello in it": where to type it.
 const PLACED = /\b(?:in|into|inside|on|onto|at|to|for) (?:\S+ ){0,2}\S+$/i;
-const POINTS = /^(?:a|an|the|some|my|his|her|their|this|that|it|him|them|what|how|why)\b/i;
+const POINTS = /^(?:an?|the|some|my|your|our|his|her|their|this|that|these|those|it|him|them|what|how|why|all|everything|same|previous|last|say|tell)\b/i;
+// "in 10 minutes", "at 5 pm", "twice", "on repeat": when and how often, not part of what to look for.
+const TIMED = /\b(?:in|after|for|at) (?:an?|half an?|\d[\d:.]*) ?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|am|pm|[ap]\.m\.?|o'?clock)(?!\w)|\bat \d[\d:.]*$|\b(?:tomorrow|tonight|later|twice|thrice|again|daily)$|\b(?:on|in) (?:repeat|loop)$|\b(?:\d+|two|three|four|five|ten|few|several|many) times$/i;
 // A condition or a repeat: never a one-off.
 const CONDITION = /\b(?:if|when|whenever|until|unless|every|each time|after|before|while|except|but|not|don'?t|never|without|instead)\b/i;
 // After "and" these begin another command, so words holding one were probably two requests.
-const VERB = /(?:,|;|&|\band\b|\bthen\b)\s*(?:then\s+)?(?:open|close|launch|start|stop|play|pause|send|set|turn|switch|type|write|press|click|search|find|show|make|create|delete|move|copy|paste|save|take|mute|minimi[sz]e|maximi[sz]e|remind|tell|call|email|message|lower|raise|increase|decrease|dim|lock|download|read|check|add|put|go|do|change|rename|reply|summari[sz]e|compare|list|give|get|explain|pick|choose|translate|watch|edit|fix|use|install|run|sort|filter|see|post|share|print|book|order|buy)\b/i;
+const VERB = /(?:,|;|&|\band\b|\bthen\b)\s*(?:then\s+)?(?:open|close|launch|start|stop|play|pause|send|set|turn|switch|type|write|press|click|search|find|show|make|create|delete|move|copy|paste|save|take|mute|minimi[sz]e|maximi[sz]e|remind|tell|call|email|message|lower|raise|increase|decrease|dim|lock|download|read|check|add|put|go|do|change|rename|reply|summari[sz]e|compare|list|give|get|explain|pick|choose|translate|watch|edit|fix|use|install|run|sort|filter|see|post|share|print|book|order|buy|enter|submit|hit|tab|apply|shuffle|repeat|loop|scroll|select|tick|back|restart|shut|quit|exit|upload|zip)\b/i;
 const HERE = /^(?:it|this|this window|the window|window|current window|this app)$/;
 
 const low = (s) => s.toLowerCase();
@@ -105,12 +110,12 @@ function moment(said, now = new Date()) {
 function exactText(t) {
   const quoted = /^"([^"]+)"$/.exec(t.trim());
   if (quoted) return quoted[1];
-  return DESCRIBES.test(t) || MANNER.test(t.trim()) || CONDITION.test(t) || POINTS.test(t.trim()) || VERB.test(t) || t.includes('"') ? null : t.trim();
+  return DESCRIBES.test(t) || THING.test(t.trim()) || A_FILE.test(t) || MANNER.test(t.trim()) || CONDITION.test(t) || POINTS.test(t.trim()) || VERB.test(t) || t.includes('"') ? null : t.trim();
 }
 function query(t) {
   const q = unquote(t);
   // "... and summarize the results": more than a search. One word after it ("cats and dogs") is part of the name.
-  return !q || VERB.test(t) || (!/^"/.test(t.trim()) && (CONDITION.test(t) || /(?:,|&|\band\b|\bthen\b)\s*\S+\s+\S/i.test(t))) || /^(?:it|this|that|something|anything)$/i.test(q) ? null : q;
+  return !q || VERB.test(t) || (!/^"/.test(t.trim()) && (CONDITION.test(t) || (TIMED.test(t) && !/^how (?:to|do|can)\b/i.test(t)) || /(?:,|&|\band\b|\bthen\b)\s*\S+\s+\S/i.test(t))) || /^(?:it|this|that|something|anything)$/i.test(q) ? null : q;
 }
 
 /* --- one command: each rule gets (b, s, c) and answers a step or null ---
@@ -163,6 +168,11 @@ const ASKING = [
   },
 ];
 
+// What else is played: games, parts, files, and other apps' shows.
+const NOT_MUSIC = /^(?:around|along|with|at|back|out|up|down|by|for|against|as|through|devil'?s advocate|rock,? paper|truth or dare|would you rather|hangman|tic[ -]?tac|trivia|cards?|\d+ questions?)\b|^(?:nice|dumb|fair|safe|dead|cool|hard|hide and seek)$|^(?:the |an? )?(?:role|part|character|fool|level|round|match|animation|trailer|movie|film|episode)\b|\b(?:logs?|recordings?|sound effects?)\b| (?:on|in|using|via|from|with) (?:the |my )?(?:netflix|prime(?: video)?|amazon(?: music| prime)?|(?:disney ?\+? ?)?hotstar|jio\S*|vlc|gaana|(?:jio)?saavn|wynk|apple music|itunes|soundcloud|twitch|tv|phone|speakers?|headphones|bluetooth|(?:windows )?media player|chrome|edge|firefox|browser)$/i;
+// Parts of an app, a project or a manual: not somewhere to travel to.
+const NOT_A_PLACE = /[\\/:@<>{}]|\.\w{2,5}$|\bfrom\b|\b(?:page|section|tab|menu|settings|folder|file|screen|button|build|component|route|url|localhost|directory|website|site|app|step|line|function|class|code|repo|branch|use)\b/i;
+
 const MUSIC = [
   (b, s, c) => {
     // A word alone in the middle of a chat ("next", "pause") may be about the chat.
@@ -173,8 +183,9 @@ const MUSIC = [
   (b) => (/^(?:play )?(?:the )?next (?:song|track)$|^skip (?:(?:this|the) )?(?:song|track)$/.test(b) ? { do: "media", action: "next" }
     : /^(?:play )?(?:the )?(?:previous|last) (?:song|track)$/.test(b) ? { do: "media", action: "previous" } : null),
   (b) => (/^what(?:'s| is) (?:playing|this song|the name of this song)$|^(?:what|which) song is (?:this|playing)$/.test(b) ? { do: "media", action: "status" } : null),
-  (b, s) => {
+  (b, s, c) => {
     const m = /^play (.+?)(?: (?:on|in|from) (youtube|spotify))?$/i.exec(s);
+    if (m && !/^"/.test(m[1]) && (NOT_MUSIC.test(m[1]) || A_FILE.test(m[1]) || (!c.front && /^an? /i.test(m[1])))) return null;
     const q = m && !CONDITION.test(m[1]) && !/^(?:this|that|it|my|some|any)\b| (?:on|in|from|with) (?:me|you|my .+|the \S+)$/i.test(m[1]) ? query(m[1].replace(/^(?:the )?(?:song|video|track) (?=\S)/i, "")) : null;
     // "some music", "a sad song", "video 2", "the next episode": a choice, not a title.
     return !q || /^(?:something|anything|next|previous|last|the (?:next|last|latest|first|second|previous))\b|^an? (?:\S+ )?(?:song|video|movie|film|track|tune)\b|^(?:video |song |track )?\d+$|^(?:pause|stop|spotify|youtube)$|\bvolume\b| (?:on|in|from) (?:youtube|spotify)\b/i.test(q) || /\b(?:random|playlists?|games?|liked|favou?rites?|music|songs|chess|ludo|sudoku|snake|quiz)\b/i.test(q) ? null : { do: "play", query: q, on: m[2] ? low(m[2]) : null };
@@ -196,9 +207,9 @@ const WEB = [
     const q = query(m[2]);
     return q ? { do: "search", query: q, site: "google", open: !/^google/i.test(s) } : null;
   },
-  (b, s) => {
-    const m = /^(?:get |show (?:me )?)?directions (?:to|for) (.+)$/i.exec(s) || /^navigate to (.+)$/i.exec(s), q = m && query(m[1]);
-    return q && !/^(?:my |the )?(?:home|work|office)$/i.test(q) ? { do: "open_url", url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`, name: `directions to ${q}` } : null;
+  (b, s, c) => {
+    const m = /^(?:get |show (?:me )?)?directions to (.+)$/i.exec(s) || (c.front && /^navigate to (.+)$/i.exec(s)), q = m && query(m[1]);
+    return q && !NOT_A_PLACE.test(q) && !/^(?:my |the )?(?:home|work|office)$/i.test(q) ? { do: "open_url", url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`, name: `directions to ${q}` } : null;
   },
 ];
 
@@ -312,7 +323,8 @@ const KEYBOARD = [
   (b) => {
     const m = /^(?:press|hit)(?: the)? (.+?)(?: key)?$/.exec(b);
     const keys = m && m[1].replace(/\bcontrol\b/g, "ctrl").replace(/\bwindows\b/g, "win").replace(/\breturn\b/g, "enter").replace(/\bpage (up|down)\b/g, "page$1").split(/\s*\+\s*|\s+/);
-    return keys && keys.length < 5 && keys.every((k) => KEY_NAMES.test(k)) && keys.filter((k) => !/^(?:ctrl|alt|shift|win)$/.test(k)).length === 1 ? { do: "key", keys: keys.join("+"), front: true } : null;
+    // Windows keeps Ctrl+Alt+Delete for itself: no app can press it.
+    return keys && keys.length < 5 && !["ctrl", "alt", "delete"].every((k) => keys.includes(k)) && keys.every((k) => KEY_NAMES.test(k)) && keys.filter((k) => !/^(?:ctrl|alt|shift|win)$/.test(k)).length === 1 ? { do: "key", keys: keys.join("+"), front: true } : null;
   },
   (b, s, c) => {
     const hit = BROWSER_KEYS.find(([re]) => re.test(b)), at = (c.windows || []).find((w) => w.front);
@@ -329,6 +341,8 @@ const BY_NAME = new Set(["press", "fill", "check"]);
 
 const LEAD = /^(?:(?:hey |hi |ok |okay )?(?:vormir|helios)[,:! ]+|(?:please|pls|plz|kindly|just|now|can you|could you|would you|will you|i want you to|i want to|let's)[, ]+)/i;
 const TAIL = /(?:[, ]+(?:please|pls|plz|for me|right now|now|thanks|thank you))*[.!? ]*$/i;
+// "play can't stop me now": the title or the moment? In quotes it is clear.
+const UNSURE_TITLE = /^(?:play|search|google|look up)\b.*\b(?:now|for me|thanks|thank you)[, ]*(?:please|pls|plz)?[.!? ]*$/i;
 const OWN_WORDS = /^(?:type|write|whats ?app|send|message|text)\b/i;
 const JOINT = /\s*(?:[,;]\s*(?:and\s+)?(?:then\s+)?|\s(?:and\s+then|then|and|&)\s)\s*/gi;
 // "open notepad and calculator": the second part borrows the first one's verb.
@@ -337,7 +351,7 @@ const A_BROWSER = /chrome|edge|firefox|brave|opera/i;
 
 function one(said, ctx) {
   const s = said.trim(), tidy = s.replace(TAIL, ""), b = low(tidy).replace(/\s+/g, " ");
-  if (!b) return null;
+  if (!b || UNSURE_TITLE.test(s)) return null;
   // The user's own words to send or type keep their full stop; everything else is read without it.
   const written = OWN_WORDS.test(s) ? s : tidy;
   for (const rule of RULES) {
@@ -347,19 +361,22 @@ function one(said, ctx) {
   return null;
 }
 
+// "open notepad and calculator", but not "open vlc and play a.mp4": what has a verb of its own borrows none.
+const borrowed = (verb, part, ctx) => (verb && !VERB.test(`and ${part.trim()}`) ? one(`${verb} ${part}`, ctx) : null);
+
 /** The request as steps: the shortest start that is a command, then the same for the rest. */
 function sequence(said, ctx, verb = "", depth = 0) {
   if (depth >= MAX_STEPS) return null;
   for (const m of said.matchAll(JOINT)) {
     const head = said.slice(0, m.index), rest = said.slice(m.index + m[0].length);
     if (!head.trim() || !rest.trim() || (head.match(/"/g) || []).length % 2) continue;       // inside quotes
-    const first = one(head, ctx) || (verb && one(`${verb} ${head}`, ctx));
+    const first = one(head, ctx) || borrowed(verb, head, ctx);
     if (!first) continue;
     const shared = SHARED.exec(head), opened = first.opens ? (first.do === "open_url" || A_BROWSER.test(first.name || "") ? "browser" : "app") : ctx.opened;
     const more = sequence(rest, { ...ctx, opened }, shared ? shared[1] : verb, depth + 1);
     if (more) return [first, ...more];
   }
-  const whole = one(said, ctx) || (verb && one(`${verb} ${said}`, ctx));
+  const whole = one(said, ctx) || borrowed(verb, said, ctx);
   return whole ? [whole] : null;
 }
 
@@ -383,12 +400,17 @@ function joined(steps, front) {
     if (step.do === "search" && step.open && last) {
       // "open youtube and search cats" means on YouTube; in an app that isn't a browser, only Helios knows where.
       if (last.do === "open_url" && last.site) { out = [...out.slice(0, -1), { ...step, site: last.site }]; continue; }
-      if (!(last.do === "open_app" && A_BROWSER.test(last.name))) return null;
+      // A search opens in the usual browser; another one was named for a reason.
+      if (!(last.do === "open_app" && /chrome/i.test(last.name))) return null;
       out = [...out.slice(0, -1), step];
     } else if (step.do === "key" && step.keys === "enter" && last && last.do === "fill") {
       out = [...out.slice(0, -1), { ...last, submit: true }];
-    } else if (step.do === "play" && !step.on && last && /^(?:spotify|youtube)$/i.test(last.name || "")) {
-      out = [...out.slice(0, -1), { ...step, on: low(last.name) }];
+    } else if (step.do === "play" && !step.on && last && last.opens) {
+      const on = /^(?:spotify|youtube)$/i.test(last.name || "") ? low(last.name) : /chrome/i.test(last.name || "") ? "youtube" : null;
+      if (!on) return null;                         // VLC, Netflix: only Helios can play something there
+      out = [...out.slice(0, -1), { ...step, on }];
+    } else if (step.do === "window" && step.name && out.some((s) => s.do === "key" && s.front) && !out.some((s) => s.opens)) {
+      return null;                                  // "save and close notepad": the key would go to whatever is in front
     } else {
       if (step.front && !knownFront(BY_NAME.has(step.do) ? out.filter((s) => s.do !== "press") : out, front)) return null;
       out = [...out, step];
@@ -409,9 +431,9 @@ function clean(text) {
 function parse(text, ctx = {}) {
   const said = clean(text);
   if (!said) return null;
-  // After "note:" every word is the note.
-  const note = /^(?:(?:take|make|add|save|write)(?: a)? )?note ?: ?(.+)$/i.exec(said);
-  if (note) return [{ do: "note", text: note[1] }];
+  // After "note:" every word is the note. In a chat "Note: ..." is said to Helios, so there it has to be "take a note:".
+  const note = /^((?:take|make|add|save|write)(?: a)? )?note ?: ?(.+)$/i.exec(said);
+  if (note && (note[1] || ctx.front)) return [{ do: "note", text: note[2] }];
   const steps = sequence(said, ctx);
   return steps && joined(steps, ctx.front === true);
 }

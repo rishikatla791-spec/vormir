@@ -11,6 +11,8 @@ const FIELD_ROLES = new Set(["edit", "document", "combobox", "spinner"]);
 // What people call them -> Windows' names.
 const ROLE_WORDS = { button: ["button", "splitbutton"], link: ["hyperlink"], menu: ["menuitem"], "menu item": ["menuitem"], tab: ["tabitem"], item: ["listitem", "treeitem", "dataitem"],
   option: ["radiobutton", "listitem", "menuitem"], checkbox: ["checkbox"], "check box": ["checkbox"], switch: ["button", "checkbox"], toggle: ["button", "checkbox"], icon: ["button", "splitbutton", "image"], box: ["edit", "combobox", "document"], field: ["edit", "combobox", "document"] };
+// What these do can't be taken back, or isn't what a shorter name means ("Reply all", "Save as"): only by the whole name.
+const GRAVE = /\b(?:send|post|submit|pay|buy|order|purchase|publish|transfer|reply|share|tweet|checkout|confirm|yes|ok|accept|approve|allow|grant|agree|delete|remove|erase|discard|clear|empty|reset|wipe|format|uninstall|install|overwrite|replace|save|block|call|sign out|log ?out|shut ?down|restart)\b/;
 const LABEL_GAP = 240;                 // how far right of, or 60 below, its label a box without a name may be
 const LABEL_BELOW = 60;
 const SHOWN = 6;
@@ -59,8 +61,11 @@ function ofRole(parts, role, otherwise) {
 
 /** Something to press. A plain text counts only when no button, link or item fits (a web page's own buttons). */
 function pressable(parts, { name, role } = {}) {
-  const real = ofRole(parts, role, PRESS_ROLES);
-  const found = only(real, name, "parts") || (role ? null : only(parts.filter((p) => p.role === "text" || p.role === "image"), name, "texts"));
+  const real = ofRole(parts, role, PRESS_ROLES), texts = role ? [] : parts.filter((p) => p.role === "text" || p.role === "image");
+  const sure = (all) => all.filter((p) => fit(p.name, name) !== 1 || !GRAVE.test(plain(p.name)));
+  const found = only(sure(real), name, "parts") || only(sure(texts), name, "texts");
+  const near = found ? [] : [...real, ...texts].filter((p) => fit(p.name, name));
+  if (near.length) throw Object.assign(new Error(`Nothing here is called just "${name}". There is ${list(near)}: give the whole name to press it.`), { missing: true });
   if (!found) throw missing(name, role || "button, link or item", real.filter((p) => p.name));
   return usable(found, name);
 }
