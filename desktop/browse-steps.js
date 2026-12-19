@@ -21,7 +21,7 @@ const PARTS = `(() => {
   const roles = { a: "hyperlink", button: "button", summary: "button", select: "combobox", textarea: "edit", option: "listitem" };
   const aria = { button: "button", link: "hyperlink", tab: "tabitem", menuitem: "menuitem", menuitemcheckbox: "menuitem", menuitemradio: "menuitem", checkbox: "checkbox", switch: "checkbox", radio: "radiobutton", option: "listitem", textbox: "edit", searchbox: "edit", combobox: "combobox", treeitem: "treeitem" };
   const inputs = { checkbox: "checkbox", radio: "radiobutton", submit: "button", button: "button", reset: "button", image: "button", file: "button" };
-  const tidy = (s) => String(s || "").trim().replace(/\\s+/g, " ").slice(0, 160);
+  const tidy = (s) => String(s || "").trim().replace(/\\s+/g, " ").slice(0, 100);
   const elements = [], parts = [], links = new Set(), want = "a[href],button,input,textarea,select,summary,label,[role],[contenteditable=''],[contenteditable=true],h1,h2,h3";
   const named = (el) => {
     const by = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean).map((id) => { const n = el.getRootNode().getElementById ? el.getRootNode().getElementById(id) : null; return n ? n.textContent : ""; }).join(" ");
@@ -65,6 +65,8 @@ const PICK = (i) => `el.selectedIndex = ${i}; el.dispatchEvent(new Event("input"
 const TEXT = `(() => { const all = []; const add = (root) => { for (const el of root.querySelectorAll("*")) if (el.shadowRoot) { all.push([...el.shadowRoot.children].map((c) => c.innerText || "").join("\\n")); add(el.shadowRoot); } };
   add(document); return { url: location.href, title: document.title, text: ((document.body ? document.body.innerText : "") + "\\n" + all.join("\\n")).slice(0, 200000) }; })()`;
 
+// What a page calls itself and its parts is short and on one line, whatever the page would like to say there.
+const brief = (s) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > 80 ? `${t.slice(0, 80)}\u2026` : t; };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).replace(/\s+/g, " ").trim();
 
@@ -168,7 +170,7 @@ class PageSteps {
       if (!page) return false;
       const there = (!s.text || ` ${plain(`${page.title} ${page.text}`)} `.includes(` ${plain(s.text)} `)) && (!s.url || page.url.toLowerCase().includes(String(s.url).toLowerCase()));
       if (there !== !!s.gone) return true;
-      throw new Error(s.gone ? `"${s.text || s.url}" is still there.` : `"${s.text || s.url}" didn't appear. The page is ${page.url}, "${page.title}".`);
+      throw new Error(s.gone ? `"${s.text || s.url}" is still there.` : `"${s.text || s.url}" didn't appear. The page is ${page.url}, "${brief(page.title)}".`);
     }, s.wait, signal);
     return s.gone ? `"${s.text || s.url}" is gone` : `It shows "${s.text || s.url}"`;
   }
@@ -179,7 +181,7 @@ class PageSteps {
     const text = page.text.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim(), at = s.find ? text.toLowerCase().indexOf(String(s.find).toLowerCase()) : 0;
     if (at < 0) throw new Error(`"${s.find}" isn't on the page.`);
     const from = Math.max(0, at - 200);
-    return `${page.title} (${page.url})\n${text.slice(from, from + READ_LIMIT)}`;
+    return `${brief(page.title)} (${page.url})\n${text.slice(from, from + READ_LIMIT)}`;
   }
 
   async scroll(s) { await this.browser.scroll(s.direction, s.amount); return `Scrolled ${s.direction === "up" ? "up" : "down"}`; }

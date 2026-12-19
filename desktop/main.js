@@ -218,10 +218,12 @@ function keepAwake(yes) {
 }
 function setDesktop(on) {
   const state = connectors.desktop.setEnabled(on === true);
+  if (on !== true) connectors.instant.halt();
   syncStopKey();
   return state;
 }
 function stopDesktop(why) {
+  connectors.instant.halt();
   connectors.desktop.stop(why);
   syncStopKey();
   if (win && !win.isDestroyed()) send("connector:desktop-stopped", { why });
@@ -273,6 +275,7 @@ function haltDesktop() {
   halts += 1;
   clearTimeout(askTimer);
   connectors.endTurn();
+  connectors.instant.halt();
   connectors.desktop.halt();
   send("desktop:halt");
 }

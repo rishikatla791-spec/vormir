@@ -24,6 +24,7 @@ const MAX_LIST = 300;
 const WALK_MS = 2500;
 const WALK_DEPTH = 7;
 const FOLDER_DEPTH = 4;
+const SECRETS_MS = 15000;
 const DEFAULT_FOUND = 25;
 
 const SECRET_DIRS = new Set([".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".gemini", ".vormir", ".claude", ".codex", ".config", ".password-store", "appdata"]);
@@ -35,6 +36,8 @@ const RUNS = new Set(("appref-ms application bat chm cmd com cpl diagcab dll exe
   + "reg scf scr sct search-ms settingcontent-ms slk theme themepack url vbe vbs vsto wll wsf wsh xla xlam xll xlsb xlsm docm dotm pptm").split(" "));
 // Plain text that Office opens as a live document (a CSV's formulas, an RTF's links).
 const OFFICE_TEXT = new Set("csv tsv rtf xml doc docx xls xlsx ppt pptx odt ods odp".split(" "));
+// An archive written as text is a way round the rules above: what it holds is only seen when it is opened.
+const ARCHIVES = new Set("zip 7z rar tar gz tgz bz2 xz cab iso img vhd vhdx".split(" "));
 const DOWNLOADED = "[ZoneTransfer]\r\nZoneId=3\r\n";
 const extension = (p) => path.win32.extname(p).slice(1).toLowerCase();
 const SKIP_DIRS = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", "$recycle.bin", "system volume information"]);
@@ -135,6 +138,9 @@ class Files {
   /** Windows' own mark for a file from the internet: Office then shows it in Protected View, where nothing in it runs. */
   async _mark(p, from = "") {
     if (!OFFICE_TEXT.has(extension(p)) || extension(p) === extension(from)) return;
+    await this._stamp(p);
+  }
+  async _stamp(p) {
     await fs.promises.writeFile(`${p}:Zone.Identifier`, DOWNLOADED).catch((e) => {
       if (!["ENOENT", "EINVAL", "ENOTSUP"].includes(e.code)) throw e;      // a USB stick's file system keeps no marks
     });
@@ -184,6 +190,7 @@ class Files {
   async write(input, text, { overwrite = false, append = false } = {}) {
     const p = this.resolve(input, { write: true });
     this._notRunnable(p);
+    if (ARCHIVES.has(extension(p))) throw new Error("An archive can't be written as text.");
     const value = String(text == null ? "" : text);
     if (Buffer.byteLength(value) > MAX_WRITE) throw new Error("That's more than 2 MB of text.");
     await fs.promises.mkdir(path.win32.dirname(p), { recursive: true });
@@ -296,6 +303,29 @@ class Files {
       await this._walk(folder ? [root] : this._userFolders(), q, found);
     }
     return { via, files: [...found.values()].sort((a, b) => b.modified - a.modified).slice(0, q.limit) };
+  }
+
+  /** Keys, sign-ins and the like inside a folder, as paths from it: what a copy of it leaves out. */
+  async secretsIn(dir) {
+    const found = [], until = Date.now() + SECRETS_MS, queue = [dir];
+    while (queue.length) {
+      if (Date.now() > until) throw new Error("There is too much in that folder to check it for keys and sign-ins.");
+      const at = queue.pop();
+      for (const e of await fs.promises.readdir(at, { withFileTypes: true })) {
+        const p = path.win32.join(at, e.name);
+        if (this._secret(p)) found.push(path.win32.relative(dir, p)); else if (e.isDirectory()) queue.push(p);
+      }
+    }
+    return found;
+  }
+
+  /** What comes out of a downloaded archive is marked as downloaded too, as Explorer does. */
+  async markLike(from, dir) {
+    const mark = await fs.promises.readFile(`${this.resolve(from)}:Zone.Identifier`, "utf8").catch(() => "");
+    if (!/ZoneId=[34]/i.test(mark)) return;
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true, recursive: true })) {
+      if (e.isFile()) await this._stamp(path.win32.join(e.parentPath || e.path, e.name));
+    }
   }
 
   /** Every folder with exactly this name among the user's own, the nearest ones only: [path]. */

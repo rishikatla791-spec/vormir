@@ -100,6 +100,7 @@ test("the PC goes off the ordinary way, after a wait, and can be stopped", async
   assert.deepEqual(ran, []);
   await reply(p, "restart my pc");
   t.mock.timers.tick(31000);
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));      // it is a step, like the others
   assert.deepEqual(ran, [["shutdown.exe", "/r", "/t", "0"]]);      // never /f, which would lose unsaved work
   assert.match(await reply(p, "cancel restart"), /Nothing was going/);
 });

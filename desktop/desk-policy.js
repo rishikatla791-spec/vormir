@@ -179,5 +179,5 @@ function userTookOver(last, now, at, { distance = 40, within = 20000 } = {}) {
 
 module.exports = {
   LEVELS, MODES, DEFAULT_RULES, cleanRules, withAppLevel, withMode, withFullAccess, levelFor, canSee, canUse, hiddenApps,
-  approvalReason, describe, normaliseKeys, toScreen, userTookOver,
+  approvalReason, describe, normaliseKeys, RISKY_KEYS, toScreen, userTookOver,
 };

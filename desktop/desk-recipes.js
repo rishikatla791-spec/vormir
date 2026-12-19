@@ -12,6 +12,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const { normaliseKeys, RISKY_KEYS } = require("./desk-policy");
 
 const MAX = 200;
 const MAX_TEXT = 300;
@@ -26,8 +27,11 @@ const FIELDS = { open_app: ["name"], press: ["name", "role", "app", "action"], f
 const STARTS = new Set(["open_app", "open_file", "system", "media"]);
 // About this moment or this conversation: the same words mean something else the next time.
 const NOW = /\b(?:it|its|this|that|these|those|here|there|them|him|her|same|again|continue|other|another|instead|too|also|previous|last|latest|newest|recent|current|first|next|above|below|attached|today|tonight|tomorrow|yesterday|now|unread|new)\b/i;
-const SENDS = /\b(?:send|post|submit|pay|buy|order|publish|transfer|reply|share|tweet|checkout|confirm|delete|remove|call)\b/i;
-const TALK = /message|reply|comment|mail|chat|compose|tweet|status/i;
+const SENDS = /\b(?:send|post|submit|pay|buy|order|publish|transfer|reply|share|tweet|checkout|confirm|delete|remove|call|purchase|erase|discard|empty|reset|wipe|format|uninstall|install|overwrite|replace|yes|ok|okay|run|accept|approve|allow|grant|agree|proceed|block|deny|unsubscribe|sign ?(?:in|out)|log ?(?:in|out)|end task|restart|shut ?down)\b/i;
+// Enter looks something up here; anywhere else it may send.
+const LOOKS = /search|find|query|look ?up|address (?:bar|and)|url/i;
+const LEVELS = new Set(["volume", "brightness", "mute", "theme"]);
+const WEB_FILE = /\.(?:x?html?|svg|mht(?:ml)?|url|lnk)$/i;
 const PRIVATE = /password|passcode|\bpin\b|\botp\b|card|cvv|security code|secret/i;
 
 const key = (s) => String(s).toLowerCase().replace(/["'.!?]/g, "").replace(/\s+/g, " ").trim();
@@ -35,9 +39,10 @@ const words = (s) => key(s).split(" ").filter(Boolean);
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const quoted = (s) => { const m = /^"([^"]+)"$/.exec(s.trim()); return m ? m[1] : s.trim(); };
 
-/** What the user says about routines themselves, or null. s: the request, cleaned of "please" and curly quotes. */
-function asked(s) {
-  const make = /^(?:when(?:ever)? i (?:say|type)|if i say) (?:"([^"]+)"|'([^']+)')[, ]+(?:then )?(.+)$/i.exec(s) || /^(?:when(?:ever)? i (?:say|type)|if i say) ()()([^,"]+, ?.+)$/i.exec(s);
+/** What the user says about routines themselves, or null. s: the request, cleaned of "please" and curly quotes.
+    loose: the name may be without quotes; in a chat "when I say hello, reply in French" is for Helios. */
+function asked(s, { loose: free = true } = {}) {
+  const make = /^(?:when(?:ever)? i (?:say|type)|if i say) (?:"([^"]+)"|'([^']+)')[, ]+(?:then )?(.+)$/i.exec(s) || (free && /^(?:when(?:ever)? i (?:say|type)|if i say) ()()([^,"]+, ?.+)$/i.exec(s));
   if (make) {
     const [, a, b, rest] = make, loose = a || b ? null : /^([^,]+), ?(?:then )?(.+)$/.exec(rest);
     return { do: "make", name: (a || b || loose[1]).trim(), say: loose ? loose[2] : rest };
@@ -56,22 +61,33 @@ function step(raw, request) {
   for (const f of FIELDS[s.do]) if (["string", "number", "boolean"].includes(typeof s[f])) kept[f] = typeof s[f] === "string" ? s[f].slice(0, MAX_TEXT) : s[f];
   if ((s.do === "window" || s.do === "press") && (s.window_handle || s.element_id)) throw new Error("a window or part was given by its number, which changes");
   if (s.do === "press" && SENDS.test(s.name)) throw new Error(`pressing "${s.name}" is never done without you`);
+  if (s.do === "system" && !LEVELS.has(s.action)) throw new Error(`${s.action} isn't changed without you`);
+  if (s.do === "open_file" && WEB_FILE.test(s.path || "")) throw new Error("a web page or shortcut isn't opened without you");
   if (s.do === "fill" && PRIVATE.test(s.name || "")) throw new Error("a password or card is never kept");
   // Words Helios thought of itself would be another answer next time.
   if ((s.do === "fill" || s.do === "type") && !key(request).includes(key(s.text || ""))) throw new Error(`"${String(s.text).slice(0, 40)}" isn't in the request`);
   return kept;
 }
 
-/** Enter in a chat sends what is in the box. */
-function talks(steps) {
-  let box = null;
+/** Keys that send, close, delete or leave the app: Enter only in a box to look something up. */
+function keysAreSafe(steps) {
+  let box = "";
   for (const s of steps) {
-    if (s.do === "fill") box = s;
-    if (s.do === "type") box = box || s;
-    if (box && TALK.test(box.name || "") && (box.submit || (s.do === "key" && /enter/i.test(s.keys || "")))) return true;
+    if (s.do === "fill") box = s.name || "";
+    if (s.do === "type") box = "";                  // into what, isn't known
+    const combo = s.do === "key" ? normaliseKeys(s.keys) : null;
+    if ((s.submit || combo === "enter") && !LOOKS.test(box)) throw new Error("Enter may send something, and a message is never sent without you");
+    if (combo && combo !== "enter" && (RISKY_KEYS.has(combo) || /\bwin\b/.test(combo))) throw new Error(`${s.keys} is never pressed without you`);
   }
-  return steps.some((s) => s.do === "open_app" && /whatsapp|telegram|messenger|slack|teams|discord|signal|outlook|mail/i.test(s.name || "")) && steps.some((s) => s.submit || (s.do === "key" && /enter/i.test(s.keys || "")));
 }
+
+/** Steps as they may be kept and done again, or an error that says why not. */
+function safe(steps, request) {
+  const kept = steps.map((s) => step(s, request));
+  keysAreSafe(kept);
+  return kept;
+}
+const isSafe = (steps, request) => { try { return safe(steps, request).length > 0; } catch (err) { return false; } };
 
 class Recipes {
   /** file(): where they are kept. */
@@ -80,9 +96,15 @@ class Recipes {
   _all() {
     if (this.kept) return this.kept;
     let saved = null;
-    try { saved = JSON.parse(fs.readFileSync(this.file(), "utf8")); } catch (err) { if (err.code !== "ENOENT") console.error(`Routines couldn't be read: ${err.message}`); }
+    try { saved = JSON.parse(fs.readFileSync(this.file(), "utf8")); } catch (err) {
+      if (err.code !== "ENOENT") {
+        console.error(`Routines couldn't be read: ${err.message}`);
+        // Put aside, so that the next one saved doesn't write over them.
+        try { fs.renameSync(this.file(), `${this.file()}.bad`); } catch (e) { console.error(e.message); }
+      }
+    }
     const good = (list, ok) => (Array.isArray(list) ? list : []).filter((r) => r && typeof r.request === "string" && ok(r)).slice(-MAX);
-    this.kept = { routines: good(saved && saved.routines, (r) => typeof r.say === "string"), learned: good(saved && saved.learned, (r) => Array.isArray(r.steps) && Array.isArray(r.blanks)) };
+    this.kept = { routines: good(saved && saved.routines, (r) => typeof r.say === "string"), learned: good(saved && saved.learned, (r) => Array.isArray(r.steps) && Array.isArray(r.blanks) && isSafe(r.steps, r.request)) };
     return this.kept;
   }
   _keep(next) {
@@ -123,12 +145,12 @@ class Recipes {
     if (!request) throw new Error("it isn't the whole of one request from the user");
     if (words(request).length < 2 || NOW.test(request)) throw new Error("the request is about this moment, not the same each time");
     if (!Array.isArray(steps) || !steps.length || steps.length > MAX_STEPS) throw new Error("there are no steps to keep");
-    const kept = steps.map((s) => step(s, request)), end = kept[kept.length - 1];
+    const kept = safe(steps, request), end = kept[kept.length - 1];
     if (end.do !== "expect" || !end.text) throw new Error("the last step has to be an expect, so that next time it can be seen to have worked");
     if (!STARTS.has(kept[0].do) && !kept[0].app) throw new Error("the first step has to open or name its app");
-    if (talks(kept)) throw new Error("a message is never sent without you");
     const recipe = this._blank({ request, steps: kept, blanks: [], fails: 0 }, blanks);
     this._keep({ learned: [...this._all().learned.filter((r) => key(r.request) !== key(recipe.request)), recipe].slice(-MAX) });
+    this.request = null;                            // one request, kept once
     return recipe;
   }
 
@@ -158,9 +180,9 @@ class Recipes {
       const m = new RegExp(`^${parts.join("(.{1,80}?)")}$`, "i").exec(said);
       const values = m && order.map((n, i) => [n, quoted(m[i + 1])]);
       if (!values || values.some(([, v]) => !v || v !== v.trim() || NOW.test(v) || !allowed(v))) return null;
-      const put = (v) => values.reduce((t, [n, value]) => t.replaceAll(`${HOLE}${n}${HOLE}`, value), v);
+      const put = (v) => values.reduce((t, [n, value]) => t.replaceAll(`${HOLE}${n}${HOLE}`, () => value), v);
       const steps = recipe.steps.map((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, typeof v === "string" ? put(v) : v])));
-      return steps.some((s) => s.do === "press" && SENDS.test(s.name)) ? null : { recipe, steps };
+      return isSafe(steps, said) ? { recipe, steps } : null;
     }).filter(Boolean);
     return hits.length === 1 ? hits[0] : null;
   }

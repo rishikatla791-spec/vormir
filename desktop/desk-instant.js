@@ -12,6 +12,7 @@
 const { parse, bare, exactText, findWindows } = require("./desk-phrases");
 const { asked } = require("./desk-recipes");
 const { SITES } = require("./desk-names");
+const { daysTo } = require("./desk-answers");
 const { MORE, SENDS } = require("./desk-instant-more");
 
 const PLAN_MS = 2500;
@@ -26,6 +27,8 @@ const VIDEO = /"videoRenderer":\{"videoId":"([\w-]{11})"/;
 // The user stopped it, or the answer is already clear: nothing here for Helios to work out.
 const STOPPED = /stopped or paused|pressed Stop|said no to|is paused \(|connector is off|moved the mouse/i;
 const PLAIN = /^(?:Nothing (?:from .+ )?is playing|This PC has no|This display|.+ isn't open\.$|.+ has \d+ windows open)/;
+// Only when the user types it: a page or a message could talk Helios into these.
+const USERS_ONLY = new Set(["install", "update_app", "power", "sleep", "screen_off", "project", "force_close", "zip", "unzip", "tidy", "untidy"]);
 const SKY = { 0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
   61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "light showers", 81: "showers", 82: "heavy showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail" };
 
@@ -34,6 +37,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const low = (s) => String(s || "").toLowerCase();
 const title = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const onDay = (t, now, word = "") => { const n = daysTo(new Date(t), now); return n === 0 ? "" : `${n === 1 ? "tomorrow" : new Date(t).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })} ${word}`; };
 const top = (lines) => { const all = lines.split("\n"); return all.length > TOP ? [...all.slice(0, TOP), `and ${all.length - TOP} more`].join("\n") : lines; };
 
 class Instant {
@@ -41,7 +45,18 @@ class Instant {
       save(shot) keeps a screenshot and answers its path; run(file, args, { timeout }) runs a program
       and answers what it wrote; notify(text) tells the user something later. */
   constructor({ desktop, quick, reminders, recipes, region = "", save, run, notify = () => {}, fetch: get = fetch, now = () => new Date() }) {
-    Object.assign(this, { desktop, quick, reminders, recipes, region, save, run, notify, get, now, last: Promise.resolve(), running: 0 });
+    Object.assign(this, { desktop, quick, reminders, recipes, region, save, run, notify, get, now, last: Promise.resolve(), running: 0, work: new AbortController() });
+  }
+
+  /** Stop was pressed, or the desktop was switched off: nothing of this goes on in the background. */
+  halt() {
+    this.work.abort();
+    this.work = new AbortController();
+    if (!this.going) return;
+    const { action, timer } = this.going;
+    clearTimeout(timer);
+    this.going = null;
+    this.notify(`This PC won't ${action}: everything was stopped.`);
   }
 
   /** The steps a request means, or null. Apps and windows are looked up only when it needs them. */
@@ -71,14 +86,18 @@ class Instant {
 
   async _handle(text, from, started) {
     const ms = () => Math.round(performance.now() - started), said = bare(text);
-    const mine = from === "helios" || !said ? null : this._own(said);
+    const mine = from === "helios" || !said ? null : this._own(said, from);
     if (mine) return { handled: true, reply: mine, ms: ms() };
     const routine = from === "helios" || !said ? null : this.recipes.routine(said);
     let steps = null;
     // If Windows is slow to say what is open, Helios takes it: better than making the user wait twice.
     try { steps = await Promise.race([this.plan(routine ? routine.say : text, from), wait(PLAN_MS)]); } catch (err) { return { handled: false }; }
     if (!steps && routine) return { handled: false, note: `"${routine.request}" is the user's own routine. It means: ${routine.say}` };
-    if (!steps) return (said && from !== "helios" && await this._learned(said, ms)) || { handled: false };
+    if (!steps) {
+      if (!said || from === "helios") return { handled: false };
+      try { return (await this._learned(said, ms)) || { handled: false }; } catch (err) { return { handled: false, note: `The way this was done before didn't work: ${err.message}` }; }
+    }
+    if (from === "helios" && steps.some((s) => USERS_ONLY.has(s.do) && s.action !== "cancel")) return { handled: false, note: `That is done only when the user types it in Vormir: "${said}". Nothing was done. Tell the user, if they asked for it.` };
     const done = [];
     for (const [i, step] of steps.entries()) {
       try { done.push(await this.DO[step.do].call(this, step, { last: i === steps.length - 1, before: steps.slice(0, i).reverse().find((s) => s.opens) })); } catch (err) {
@@ -95,13 +114,13 @@ class Instant {
   }
 
   /** The user's own routines: made, listed and forgotten. Answers what was done, or null when it isn't about them. */
-  _own(said) {
-    const a = asked(said);
+  _own(said, from) {
+    const a = asked(said, { loose: from !== "chat" });
     if (!a) return null;
     if (a.do === "list") return this.recipes.list().join("\n") || 'Nothing yet. Make one like this: when I say "movie time", set volume to 60 and turn on dark mode';
     if (a.do === "forget_all") return `Forgot ${this.recipes.forgetAll()}.`;
     if (a.do === "forget") return this.recipes.forget(a.name) ? `Forgot "${a.name}".` : null;
-    this.recipes.make(a.name, a.say);
+    try { this.recipes.make(a.name, a.say); } catch (err) { return err.message; }
     return `Saved. "${a.name}" now means: ${a.say}`;
   }
 
@@ -230,11 +249,12 @@ Instant.prototype.DO = {
     if (!text) return `Opened the WhatsApp chat with ${r.chat || `+${phone}`}.`;
     const send = r.read.elements.find((e) => /button/i.test(e.role) && /^send$/i.test((e.name || "").trim()));
     if (!send) throw new Error("The message is filled in, not sent: WhatsApp's Send button wasn't found.");
-    await this.desktop.act({ element_id: send.id, action: "click" });
-    // Sent means the message box is empty again, in the same chat.
+    // Sent means the message box is empty again, in the same chat. From the press on, whatever goes wrong, it may have gone.
     const box = (read) => read.elements.find((e) => /edit/i.test(e.role) && /^type a message/i.test(e.name || ""));
-    const sent = await this._until(async () => { const b = box(await this.desktop.read({ window_handle: String(r.window.handle) })); return b && b.name === box(r.read).name && !String(b.value || "").includes(text); }, SEND_WAIT_MS);
-    if (!sent) throw Object.assign(new Error("Send was pressed, but the message is still in WhatsApp's box. Look there before sending it again: it may have gone."), { sent: true });
+    const look = async () => { const b = box(await this.desktop.read({ window_handle: String(r.window.handle) })); return b && b.name === box(r.read).name && !String(b.value || "").includes(text); };
+    let sent = false;
+    try { await this.desktop.act({ element_id: send.id, action: "click" }); sent = await this._until(look, SEND_WAIT_MS); } catch (err) { /* said below */ }
+    if (!sent) throw Object.assign(new Error("Send was pressed, but it couldn't be seen to go. Look in WhatsApp before sending it again: it may have gone."), { sent: true });
     return `Sent "${text}" to ${r.chat || `+${phone}`} on WhatsApp.`;
   },
   async mail_draft({ to, subject, body }) {
@@ -245,12 +265,12 @@ Instant.prototype.DO = {
 
   async remind({ at, text, timer }) {
     this.reminders.add(at, text);
-    return `${timer ? "Timer set" : "I'll remind you"} for ${new Date(at).toDateString() === this.now().toDateString() ? "" : "tomorrow at "}${clock(at)}${timer ? "" : `: ${text}`}. Keep Vormir open.`;
+    return `${timer ? "Timer set" : "I'll remind you"} for ${onDay(at, this.now(), "at ")}${clock(at)}${timer ? "" : `: ${text}`}. Keep Vormir open.`;
   },
   async reminders({ clear }) {
     if (clear) { const n = this.reminders.clear(); return n ? `Cancelled ${n} reminder${n > 1 ? "s" : ""}.` : "There were no reminders."; }
     const all = this.reminders.list();
-    return all.length ? all.map((r) => `${new Date(r.at).toDateString() === this.now().toDateString() ? "" : "Tomorrow "}${clock(r.at)}: ${r.text}`).join("\n") : "There are no reminders.";
+    return all.length ? all.map((r) => title(`${onDay(r.at, this.now())}${clock(r.at)}: ${r.text}`)).join("\n") : "There are no reminders.";
   },
 
   open_folder({ path }) { return this.quick.openFile({ path }); },

@@ -13,6 +13,7 @@ const SYSTEM = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
 const OPENED_WAIT_MS = 4000;           // for a part of an app that was only just opened
 const HERE_WAIT_MS = 700;              // for one of a window that was open already
 const POWER_MS = 30000;                // time to say "cancel" before the PC goes off
+const FAR_MS = 24 * 3600000;           // and a setTimeout longer than 24 days fires at once
 const SOON_MS = 1200;                  // so the answer is on screen before the screen is off
 const WINGET_MS = 30000;
 const INSTALL_MS = 20 * 60000;
@@ -20,7 +21,9 @@ const INSTALL_MS = 20 * 60000;
 const SENDS = /\b(?:send|post|submit|pay|buy|order|publish|transfer|reply|share|tweet|checkout|confirm)\b/i;
 const WET = new Set([51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99]);
 const PASSWORD_LETTERS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%&*-_=+?";
-const PACKAGE = /^[\w.+-]+$/;
+const PACKAGE = /^[A-Za-z0-9][\w.+-]*$/;
+// By its full path: a winget.exe left in a folder must never be the one that runs.
+const WINGET = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData\\Local"), "Microsoft\\WindowsApps\\winget.exe");
 
 const date = (d) => d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -42,7 +45,7 @@ function table(said) {
 }
 
 async function winget(self, args, timeout = WINGET_MS) {
-  try { return await self.run("winget", [...args, "--disable-interactivity"], { timeout }); } catch (err) {
+  try { return await self.run(WINGET, [...args, "--disable-interactivity"], { timeout, signal: self.work.signal }); } catch (err) {
     if (err.code === "ENOENT") throw new Error("Windows' app installer (winget) isn't on this PC.");
     throw err;
   }
@@ -52,7 +55,7 @@ const updates = async (self) => table(await winget(self, ["upgrade", "--source",
 /** Installing takes minutes: it goes on by itself, and a notification says how it ended. */
 function inBackground(self, name, args, done) {
   winget(self, [...args, "--exact", "--source", "winget", "--silent", "--accept-source-agreements", "--accept-package-agreements"], INSTALL_MS)
-    .then(() => self.notify(`${name} ${done}.`), (err) => self.notify(`${name} couldn't be ${done}: ${String(err.stdout || err.message).trim().split("\n").pop().slice(0, 160)}`));
+    .then(() => self.notify(`${name} ${done}.`), (err) => self.notify(err.name === "AbortError" ? `${name} wasn't ${done}: it was stopped.` : `${name} couldn't be ${done}: ${String(err.stdout || err.message).trim().split("\n").pop().slice(0, 160)}`));
 }
 
 async function findPlace(self, place) {
@@ -119,7 +122,7 @@ const DO = {
   async password({ length }) {
     const text = Array.from({ length }, () => PASSWORD_LETTERS[crypto.randomInt(PASSWORD_LETTERS.length)]).join("");
     await this.desktop.clipboard({ action: "write", text });
-    return `A new ${length}-character password is on your clipboard. It isn't shown or kept here, so paste it where you need it.`;
+    return `A new ${length}-character password is on your clipboard. It isn't shown in this chat, so paste it where you need it.`;
   },
   async help() { return HELP; },
 
@@ -142,15 +145,18 @@ const DO = {
       this.going = null;
       return `Cancelled. This PC won't ${was}.`;
     }
-    const when = at || this.now().getTime() + POWER_MS;
+    const when = at || this.now().getTime() + POWER_MS, left = when - this.now().getTime();
+    if (left > FAR_MS) return `I can only ${action} this PC within the next 24 hours, so nothing is planned.`;
     return this.quick._step("system", `${action === "restart" ? "Restart" : "Shut down"} this PC at ${clock(when)}`, async () => {
-      if (this.going) clearTimeout(this.going.timer);
+      const before = this.going;
+      if (before) clearTimeout(before.timer);
       const timer = setTimeout(() => {
         this.going = null;
-        this.run(path.join(SYSTEM, "shutdown.exe"), [action === "restart" ? "/r" : "/s", "/t", "0"]).catch((err) => this.notify(`This PC couldn't ${action}: ${err.message}`));
-      }, Math.max(0, when - this.now().getTime()));
-      this.going = { action, timer };
-      return `This PC will ${action} ${at ? `at ${clock(when)}` : "in 30 seconds"}. Say "cancel ${action === "restart" ? "restart" : "shutdown"}" to stop it. Apps with unsaved work will ask first.`;
+        // A step of its own: not while the desktop is switched off, paused or stopped.
+        this.quick._step("system", `${action === "restart" ? "Restart" : "Shut down"} this PC now`, () => this.run(path.join(SYSTEM, "shutdown.exe"), [action === "restart" ? "/r" : "/s", "/t", "0"]), { change: true }).catch((err) => this.notify(`This PC couldn't ${action}: ${err.message}`));
+      }, Math.max(0, left));
+      this.going = { action, timer, when };
+      return `This PC will ${action} ${at ? `at ${clock(when)}` : "in 30 seconds"}${before ? `, instead of the ${before.action} planned for ${clock(before.when)}` : ""}.${at ? " Keep Vormir open." : ""} Say "cancel ${action === "restart" ? "restart" : "shutdown"}" to stop it. Apps with unsaved work will ask first.`;
     }, { change: true });
   },
   sleep() { return this.quick._step("system", "Put this PC to sleep", async () => { setTimeout(() => this.quick.system.call("sleep").catch(() => {}), SOON_MS); return "Going to sleep."; }, { change: true }); },
@@ -223,7 +229,7 @@ Web: open gmail, search github for flask, new google doc, directions to charmina
 Files: open resume.pdf, open stellar folder, biggest files in downloads, tidy my downloads, zip the report folder
 Answers: 15% of 240, 10 km in miles, 100 usd in inr, time in tokyo, will it rain in delhi tomorrow, days until christmas
 Time: remind me in 10 minutes to drink water, timer for 5 minutes, schedule a meeting with sam tomorrow at 5 pm
-Notes: note: buy milk, show my notes
+Notes: take a note: buy milk, show my notes
 This PC: battery, disk space, my ip, lock my pc, shut down my pc, take a screenshot
 Your own: when I say "movie time", set volume to 60 and turn on dark mode`;
 

@@ -54,14 +54,14 @@ Then tell the user what you saw, in one sentence. If a run failed half way, say 
 
 ## 4. Teach it
 
-When the steps of one `desktop_run` are the whole task, and would be right again whenever the user says the same words, add `"learn": true`. The next time it happens at once, without you.
+When the steps of one `desktop_run` are the whole task, and would be right again whenever the user says the same words, add `"learn": true`. The next time it happens at once, without you. It only works on the first tool call you make for that request: anything read before it could have changed what you do.
 
 - Put the words that may differ next time, and that you typed, in `blanks`: for "look up chess in the store", `"blanks": ["chess"]`.
-- Don't when the answer depends on something you read, when you wrote the text yourself, when the request means "this", "the latest" or "today", or when something is sent, bought or deleted. The app refuses those, and that is fine.
+- Don't when the answer depends on something you read, when you wrote the text yourself, when the request means "this", "the latest" or "today", or when something is sent, bought, installed or deleted. The app refuses those, and that is fine.
 
 ## 5. Messages, money and deleting
 
-Stop the run **before** the step that can't be undone. Read the window, check the name, number or amount is the one the user gave, and then press it by itself. Never put a Send in the middle of a long run. If a Send may have gone through and you aren't sure, look; don't press it again.
+Stop the run **before** the step that can't be undone. Read the window, check the name, number or amount is the one the user gave, and then press it by itself. Never put a Send in the middle of a long run. Installing and updating apps, shutting down, force closing, and zipping or sorting folders are done at once when the user types them in Vormir ("install vlc"), not by you: tell them the words. If a Send may have gone through and you aren't sure, look; don't press it again.
 
 ## 6. When a step fails
 

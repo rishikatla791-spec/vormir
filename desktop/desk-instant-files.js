@@ -14,6 +14,11 @@ const NOTES = "Documents\\Vormir notes.txt";
 const KINDS = { Pictures: "png jpg jpeg gif webp bmp svg heic tif tiff", Videos: "mp4 mkv mov avi webm wmv", Music: "mp3 wav flac m4a ogg aac", Documents: "pdf doc docx odt rtf txt md xls xlsx csv ods ppt pptx odp epub",
   Archives: "zip 7z rar tar gz", Installers: "exe msi msix apk iso" };
 const KIND_OF = new Map(Object.entries(KINDS).flatMap(([folder, all]) => all.split(" ").map((ext) => [ext, folder])));
+const MAX_ENTRIES = 20000;
+const MAX_UNZIPPED = 4 * 1073741824;
+const MAX_LEFT_OUT = 200;
+// A line of `tar -tv`: kind and rights, links, owner, group, size, date, name.
+const ENTRY = /^([-dlhbcps])\S{9,10}\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\d+\s+[\d:]+\s(.+)$/;
 const PART = /\.(?:crdownload|part|tmp|ini|download)$/i;      // still arriving, or Windows' own
 
 const size = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -45,6 +50,19 @@ async function named(self, name, { folder = false, place = null } = {}) {
   });
 }
 
+/** Throws when an archive has something that could land outside its folder, or far too much. */
+function safeToUnpack(listing) {
+  const lines = String(listing).split(/\r?\n/).filter(Boolean);
+  if (!lines.length || lines.length > MAX_ENTRIES) fail(lines.length ? "That zip has too many files to unpack here." : "That zip is empty.");
+  const sizes = lines.map((line) => {
+    const [, kind, bytes, name] = ENTRY.exec(line) || fail("That zip's list couldn't be read, so it isn't unpacked.");
+    if (!["-", "d"].includes(kind) || / link to | -> /.test(name)) fail("That zip has links in it, so it isn't unpacked here.");
+    if (/^[\\/]|:/.test(name) || name.split(/[\\/]/).includes("..")) fail("That zip has a path that leads out of its folder, so it isn't unpacked.");
+    return Number(bytes);
+  });
+  if (sizes.reduce((a, b) => a + b, 0) > MAX_UNZIPPED) fail("That zip is more than 4 GB unpacked, so it isn't done here.");
+}
+
 const FILING = {
   async note({ text }) {
     const at = this.now();
@@ -68,17 +86,19 @@ const FILING = {
     return picked.slice(0, TOP).map((f) => `${f.name} (${size(f.size)})`).join("\n") + (picked.length > TOP ? `\nand ${picked.length - TOP} more` : "");
   },
   async tidy({ path: where }) {
-    const { files } = this.quick, moved = [];
+    const { files } = this.quick, moved = [], earlier = this.tidied || [];
     const left = await this.quick._step("files", `Sort ${where} into folders by type`, async () => {
       const all = await files.list(where);
-      const mine = all.items.filter((f) => !f.folder && !PART.test(f.name)).map((f) => [f.name, KIND_OF.get(path.extname(f.name).slice(1).toLowerCase())]).filter(([, kind]) => kind).slice(0, MAX_TIDY);
+      const mine = all.items.filter((f) => !f.folder && !PART.test(f.name)).map((f) => [f.name, KIND_OF.get(path.extname(f.name).slice(1).toLowerCase())])
+        // Pictures in Pictures are sorted already, and the notes are looked for where they are.
+        .filter(([name, kind]) => kind && kind !== path.basename(where) && `${where}\\${name}` !== NOTES).slice(0, MAX_TIDY);
       let skipped = 0;
       for (const kind of new Set(mine.map(([, k]) => k))) await files.makeFolder(`${where}\\${kind}`);
       for (const [name, kind] of mine) {
         this.desktop._alive(this.desktop.stepEpoch);
         // One that is in use, or already there under that name, stays where it is.
         try { moved.push([(await files.move(`${where}\\${name}`, `${where}\\${kind}\\${name}`)).path, `${all.path}\\${name}`]); } catch (err) { skipped += 1; }
-        this.tidied = [...moved];
+        if (moved.length) this.tidied = [...earlier, [...moved]];
       }
       return skipped;
     }, { change: true, risk: "This moves your files into folders." });
@@ -87,7 +107,7 @@ const FILING = {
     return `Sorted ${many(moved.length, "file")} in ${where} into ${into}${left ? `; ${left} stayed, being in use or already there` : ""}. Say "undo the tidy" to put them back.`;
   },
   async untidy() {
-    const back = this.tidied || [];
+    const sorts = this.tidied || [], back = sorts[sorts.length - 1] || [];
     if (!back.length) return "There is nothing to undo: files are only remembered until Vormir restarts.";
     let done = 0;
     await this.quick._step("files", "Put the sorted files back", async () => {
@@ -96,8 +116,8 @@ const FILING = {
         try { await this.quick.files.move(from, to); done += 1; } catch (err) { /* moved or renamed since: counted below */ }
       }
     }, { change: true });
-    this.tidied = null;
-    return `Put ${many(done, "file")} back${done < back.length ? `; ${back.length - done} had been moved or renamed since` : ""}.`;
+    this.tidied = sorts.slice(0, -1);
+    return `Put ${many(done, "file")} back${done < back.length ? `; ${back.length - done} had been moved or renamed since` : ""}.${sorts.length > 1 ? " Say it again to undo the sort before that." : ""}`;
   },
   async new_file({ path: where }) {
     const r = await this.quick._step("files", `Create ${path.basename(where)}`, () => this.quick.files.write(where, ""), { change: true });
@@ -114,8 +134,11 @@ const FILING = {
     return this.quick._step("files", `Zip ${name}`, async () => {
       const to = files.resolve(path.join(path.dirname(from.path), `${path.parse(from.path)[from.folder ? "base" : "name"]}.zip`), { write: true });
       if (await files.info(to).then(() => true, () => false)) fail(`There is already a ${path.basename(to)} there.`);
-      await this.run(TAR, ["-a", "-c", "-f", to, "-C", path.dirname(from.path), `./${path.basename(from.path)}`], { timeout: ARCHIVE_MS });
-      return `Zipped ${path.basename(from.path)} as ${to} (${size((await files.info(to)).size)}).`;
+      const base = `./${path.basename(from.path)}`, secret = from.folder ? await files.secretsIn(from.path) : [];
+      if (secret.length > MAX_LEFT_OUT) fail(`${name} holds ${secret.length} keys and sign-ins, so it isn't zipped here.`);
+      const without = secret.flatMap((p) => ["--exclude", `${base}/${p.replace(/\\/g, "/")}`.replace(/[[\]*?]/g, "\\$&")]);
+      await this.run(TAR, ["-a", "-c", "-f", to, "-C", path.dirname(from.path), ...without, base], { timeout: ARCHIVE_MS, signal: this.work.signal });
+      return `Zipped ${path.basename(from.path)} as ${to} (${size((await files.info(to)).size)}).${secret.length ? ` ${many(secret.length, "file")} with keys or sign-ins ${secret.length > 1 ? "were" : "was"} left out.` : ""}`;
     }, { change: true });
   },
   async unzip({ name, place }) {
@@ -129,9 +152,11 @@ const FILING = {
     return this.quick._step("files", `Unzip ${path.basename(from)}`, async () => {
       const to = files.resolve(path.join(path.dirname(from), path.parse(from).name), { write: true });
       if (await files.info(to).then(() => true, () => false)) fail(`There is already something called ${path.basename(to)} there.`);
+      const { signal } = this.work;
+      safeToUnpack(await this.run(TAR, ["-tvf", from], { timeout: ARCHIVE_MS, signal }));
       await files.makeFolder(to);
-      // Windows' tar refuses paths that climb out of the folder.
-      await this.run(TAR, ["-x", "-f", from, "-C", to], { timeout: ARCHIVE_MS });
+      await this.run(TAR, ["-x", "-f", from, "-C", to], { timeout: ARCHIVE_MS, signal });
+      await files.markLike(from, to);
       return `Unzipped ${path.basename(from)} into ${to}.`;
     }, { change: true });
   },
