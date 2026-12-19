@@ -29,7 +29,8 @@ const STARTS = new Set(["open_app", "open_file", "system", "media"]);
 const NOW = /\b(?:it|its|this|that|these|those|here|there|them|him|her|same|again|continue|other|another|instead|too|also|previous|last|latest|newest|recent|current|first|next|above|below|attached|today|tonight|tomorrow|yesterday|now|unread|new)\b/i;
 const SENDS = /\b(?:send|post|submit|pay|buy|order|publish|transfer|reply|share|tweet|checkout|confirm|delete|remove|call|purchase|erase|discard|empty|reset|wipe|format|uninstall|install|overwrite|replace|yes|ok|okay|run|accept|approve|allow|grant|agree|proceed|block|deny|unsubscribe|sign ?(?:in|out)|log ?(?:in|out)|end task|restart|shut ?down)\b/i;
 // Enter looks something up here; anywhere else it may send.
-const LOOKS = /search|find|query|look ?up|address (?:bar|and)|url/i;
+const LOOKS = /search|query|look ?up|address (?:bar|and)/i;
+const TALK = /message|reply|comment|chat|compose/i;
 const LEVELS = new Set(["volume", "brightness", "mute", "theme"]);
 const WEB_FILE = /\.(?:x?html?|svg|mht(?:ml)?|url|lnk)$/i;
 const PRIVATE = /password|passcode|\bpin\b|\botp\b|card|cvv|security code|secret/i;
@@ -60,6 +61,7 @@ function step(raw, request) {
   const kept = { do: s.do };
   for (const f of FIELDS[s.do]) if (["string", "number", "boolean"].includes(typeof s[f])) kept[f] = typeof s[f] === "string" ? s[f].slice(0, MAX_TEXT) : s[f];
   if ((s.do === "window" || s.do === "press") && (s.window_handle || s.element_id)) throw new Error("a window or part was given by its number, which changes");
+  if (s.do === "press" && !key(s.name || "")) throw new Error("a press needs the name of what it presses");
   if (s.do === "press" && SENDS.test(s.name)) throw new Error(`pressing "${s.name}" is never done without you`);
   if (s.do === "system" && !LEVELS.has(s.action)) throw new Error(`${s.action} isn't changed without you`);
   if (s.do === "open_file" && WEB_FILE.test(s.path || "")) throw new Error("a web page or shortcut isn't opened without you");
@@ -76,7 +78,7 @@ function keysAreSafe(steps) {
     if (s.do === "fill") box = s.name || "";
     if (s.do === "type") box = "";                  // into what, isn't known
     const combo = s.do === "key" ? normaliseKeys(s.keys) : null;
-    if ((s.submit || combo === "enter") && !LOOKS.test(box)) throw new Error("Enter may send something, and a message is never sent without you");
+    if ((s.submit || combo === "enter") && (!LOOKS.test(box) || TALK.test(box))) throw new Error("Enter may send something, and a message is never sent without you");
     if (combo && combo !== "enter" && (RISKY_KEYS.has(combo) || /\bwin\b/.test(combo))) throw new Error(`${s.keys} is never pressed without you`);
   }
 }

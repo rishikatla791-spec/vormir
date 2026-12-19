@@ -152,7 +152,7 @@ test("what may be learned: nothing that sends, installs, allows or leaves the ap
   for (const steps of [
     [open, { do: "type", text: "lofi" }, { do: "key", keys: "enter" }, end], [{ do: "press", name: "Message", app: "Telegram Desktop" }, { do: "type", text: "lofi" }, { do: "key", keys: "return" }, end],
     [open, { do: "press", name: "Install update" }, end], [open, { do: "press", name: "Allow" }, end], [open, { do: "press", name: "Yes, uninstall" }, end], [open, { do: "key", keys: "win+r" }, end], [open, { do: "key", keys: "alt+f4" }, end],
-    [{ do: "system", action: "wifi", value: "off" }, end], [{ do: "open_file", path: "Downloads\\a.html" }, end], [open, { do: "fill", name: "Title", text: "lofi", submit: true }, end]]) assert.throws(() => learn(steps), undefined, JSON.stringify(steps));
+    [{ do: "system", action: "wifi", value: "off" }, end], [{ do: "open_file", path: "Downloads\\a.html" }, end], [open, { do: "fill", name: "Title", text: "lofi", submit: true }, end], [open, { do: "fill", name: "Search or message bob", text: "lofi", submit: true }, end], [open, { do: "press", role: "button" }, end]]) assert.throws(() => learn(steps), undefined, JSON.stringify(steps));
   const ok = [open, { do: "fill", name: "Search", text: "lofi", submit: true }, end];
   learn(ok);
   const r = new Recipes({ file: () => file });
@@ -193,7 +193,7 @@ test("zips: keys stay out, the download mark stays on, and links or climbing pat
   const run = (file, args, { timeout, signal } = {}) => new Promise((done, no) => { execFile(file, args, { timeout, signal, windowsHide: true }, (err, out) => (err ? no(err) : done(out))); });
   const p = pc({ files, run });
   for (const d of ["Desktop", "Documents", "Downloads"]) fs.mkdirSync(path.join(home, d), { recursive: true });
-  put("Desktop\\my [app]\\index.js"); put("Desktop\\my [app]\\.env", "KEY=1"); put("Desktop\\my [app]\\sub\\server.pem", "k");
+  put("Desktop\\my [app]\\index.js"); put("Desktop\\my [app]\\.env", "KEY=1"); put("Desktop\\my [app]\\sub\\keys[1].pem", "k");
   assert.match((await p.instant.handle("zip the my [app] folder on desktop")).reply, /2 files with keys or sign-ins were left out/);
   const zip = path.join(home, "Desktop\\my [app].zip"), tar = path.join(process.env.SystemRoot, "System32\\tar.exe");
   assert.doesNotMatch(await run(tar, ["-tf", zip]), /\.env|\.pem/);
@@ -212,6 +212,12 @@ test("zips: keys stay out, the download mark stays on, and links or climbing pat
     assert.equal(fs.existsSync(path.join(home, "Downloads", name)), false, name);
   }
   await assert.rejects(files.write("Downloads\\made.zip", "PK"), /archive/);
+  put("Downloads\\made.txt", "PK");
+  await assert.rejects(files.move("Downloads\\made.txt", "Downloads\\made.zip"), /archive/);
+  // One that tar didn't leave out: no zip is kept.
+  const leaky = pc({ files, run: async (f, a) => { if (a[0] === "-a") fs.writeFileSync(a[3], "zip"); return a[0] === "-tf" ? "./my [app]/.env\r\n" : ""; } });
+  assert.match((await leaky.instant.handle("zip the my [app] folder on desktop")).note, /wasn't zipped/);
+  assert.equal(fs.existsSync(zip), false);
 });
 
 test("sorting: the notes stay where they are, and each sort can be undone", onWindows, async (t) => {

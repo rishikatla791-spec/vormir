@@ -2,6 +2,7 @@
    deleted here: a name that is taken is an error, and sorting a folder can be undone. */
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path").win32;
 const { plain } = require("./desk-match");
 
@@ -138,6 +139,12 @@ const FILING = {
       if (secret.length > MAX_LEFT_OUT) fail(`${name} holds ${secret.length} keys and sign-ins, so it isn't zipped here.`);
       const without = secret.flatMap((p) => ["--exclude", `${base}/${p.replace(/\\/g, "/")}`.replace(/[[\]*?]/g, "\\$&")]);
       await this.run(TAR, ["-a", "-c", "-f", to, "-C", path.dirname(from.path), ...without, base], { timeout: ARCHIVE_MS, signal: this.work.signal });
+      // Looked at once more: a key that got in all the same must not stay in a file that is easy to share.
+      const inside = String(await this.run(TAR, ["-tf", to], { timeout: ARCHIVE_MS, signal: this.work.signal })).split(/\r?\n/).filter(Boolean);
+      if (inside.some((p) => files._secret(path.join(path.dirname(from.path), p)) && !p.endsWith("/"))) {
+        await fs.promises.unlink(to);
+        fail(`${name} holds keys or sign-ins that couldn't be left out, so it wasn't zipped.`);
+      }
       return `Zipped ${path.basename(from.path)} as ${to} (${size((await files.info(to)).size)}).${secret.length ? ` ${many(secret.length, "file")} with keys or sign-ins ${secret.length > 1 ? "were" : "was"} left out.` : ""}`;
     }, { change: true });
   },

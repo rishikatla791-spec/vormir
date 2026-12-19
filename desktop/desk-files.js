@@ -132,6 +132,7 @@ class Files {
     if (ext === extension(from)) return;
     // A script in a project is code; on the Desktop or in Downloads it waits to be double-clicked.
     const loose = ext === "js" && Object.values(this.places).some((p) => realPath(p).toLowerCase() === path.win32.dirname(target).toLowerCase());
+    if (from && ARCHIVES.has(ext) && ext !== extension(from)) throw new Error("A file can't be renamed into an archive.");
     if (RUNS.has(ext) || loose) throw new Error(`Helios doesn't make .${ext} files${loose ? " here" : ""}, which run when opened. Ask the user to do this step.`);
   }
 
