@@ -31,6 +31,7 @@ const { shown, watched, freeKey, SPEAK } = require("./desk-voice-settings");
 const { handsFreeAsked, stopAsked } = require("./desk-voice");
 const { WAYS } = require("./desk-ways");
 const { ownTask } = require("./desk-own");
+const { realChanges } = require("./desk-follow");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.VORMIR_PYTHON || path.join(ROOT, ".venv", "Scripts", "python.exe");
@@ -608,7 +609,7 @@ async function restartServer() {
 const LIVE_DEBOUNCE_MS = 400;
 const LIVE_EXT = /\.(js|mjs|css|html|py|json|png|svg|webp|jpg|woff2?|cs|ps1)$/i;
 function watchSource() {
-  const pending = { page: false, server: false, shell: false };
+  const pending = { page: false, server: false, shell: false }, changed = realChanges();
   let timer = null;
   const flush = () => {
     timer = null;
@@ -624,7 +625,7 @@ function watchSource() {
       fs.watch(dir, { recursive: true }, (event, file) => {
         if (!file || !LIVE_EXT.test(file) || /(^|[\\/])(__pycache__|node_modules|data)([\\/]|$)/.test(file)) return;
         const kind = kindOf(file.replace(/\\/g, "/"));
-        if (kind) mark(kind);
+        if (kind && changed(path.join(dir, file))) mark(kind);
       });
     } catch (e) { /* a folder that can't be watched just isn't followed */ }
   };
@@ -632,7 +633,7 @@ function watchSource() {
   watch(path.join(ROOT, "templates"), () => "page");       // serve.py turns template caching off
   watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-[a-z-]+\.(?:cs|ps1)$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
     : f === "serve.py" ? "server" : null));
-  fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "")) mark("server"); });
+  fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "") && changed(path.join(ROOT, file))) mark("server"); });
 }
 
 async function start() {
@@ -669,7 +670,8 @@ async function start() {
     // The code is followed from here on, also while the page is still loading: one that never quite finishes
     // would otherwise leave this copy deaf to every change.
     if (process.env.VORMIR_LIVE !== "0") watchSource();
-    await win.loadURL(`${origin}/desktop/enter?token=${token}`);
+    // A load that is cut short was replaced by another one (the page was reloaded): that is no failure to start.
+    await win.loadURL(`${origin}/desktop/enter?token=${token}`).catch((err) => { if (!/ERR_ABORTED/.test(err.message)) throw err; });
   } catch (err) {
     const page = `data:text/html;charset=utf-8,${encodeURIComponent(
       `<body style="background:#000;color:#ccc;font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0">
