@@ -13,7 +13,7 @@
 const { words } = require("./desk-speech");
 
 const TAP_MS = 350;                      // let go sooner than this: it was a tap, so listen until they stop speaking
-const END_MS = 900;                      // quiet this long ends a request that nobody is holding the key for
+const END_MS = 1200;                     // quiet this long ends a request that nobody is holding the key for
 const WAIT_MS = 6000;                    // nobody spoke
 const MAX_MS = 60000;
 const FOLLOW_MS = 8000;                  // hands-free: after an answer, the name isn't needed
@@ -23,6 +23,9 @@ const NAME = /^(?:(?:hey|hi|ok|okay|hello)[, ]+)?(?:vor[ -]?m(?:i|e|ee|ie|ea)r|h
 const STOP = /^(?:stop|cancel|stop (?:it|that|now|everything)|cancel (?:it|that)|never ?mind|abort)$/i;
 const HUSH = /^(?:quiet|be quiet|shut up|hush|stop (?:talking|speaking))$/i;
 const SLEEP = /^(?:stop listening|go to sleep|hands[- ]?free off|turn off hands[- ]?free)$/i;
+
+// "Open ..." and nothing more: they paused, or the rest was lost. What follows belongs to it.
+const HALF = /^(?:(?:please|can you|could you) )?(?:open|close|search(?: for)?|look up|find|type|write|send(?: an?)?(?: message| mail)?(?: to)?|message|call|put|move|go to|switch to|launch|show me|remind me(?: to| at| in)?|set(?: the)?(?: volume| brightness| timer| alarm)?(?: to| for)?|turn (?:on|off)|add|create|play (?:the )?song|tell me when|what(?: is|'s)?(?: the)?|how (?:do|to)|where is(?: the)?)$/i;
 
 const bare = (s) => s.replace(/^[\s.,!?]+|[\s.,!?]+$/g, "");
 
@@ -39,7 +42,7 @@ class Voice {
       prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onLevel(0 to 1), onHandsFree(on). */
   constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onLevel = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
     Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onLevel, onHandsFree, now });
-    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null, took: 0, staying: false });
+    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null, took: 0, staying: false, begun: "" });
   }
 
   get listening() { return this.phase === "opening" || this.phase === "listening"; }
@@ -47,7 +50,7 @@ class Voice {
   _to(phase, text = "") { this.phase = phase; this.words = text; this.onChange(); }
 
   /* --- the key and the button ------------------------------------------------- */
-  press() { this._begin(true); }
+  press() { this.begun = ""; this._begin(true); }
   release() {
     if (!this.held) return;
     this.held = false;
@@ -58,7 +61,7 @@ class Voice {
   /** The key was only tapped: listen until they stop speaking. */
   tapped() { this.held = false; if (this.listening) this.tell({ do: "auto", id: this.id }); }
   /** The bar's microphone, or a second tap of the key. */
-  toggle() { if (this.listening && !this.staying) this._end(); else this._begin(false); }
+  toggle() { this.begun = ""; if (this.listening && !this.staying) this._end(); else this._begin(false); }
 
   _begin(held) {
     this.hush();
@@ -84,6 +87,7 @@ class Voice {
   cancel() {
     this.hush();
     this._drop();
+    this.begun = "";
     this._tried("");
     this.held = false;
     this.id += 1;
@@ -142,7 +146,14 @@ class Voice {
   async _clip({ samples, voicedMs, spoke }) {
     const { id, early, staying } = this;
     this.held = false;
-    if (!spoke) { if (!staying) { this._rest(); if (!this._tried("")) this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
+    if (!spoke) {
+      if (staying) return;
+      this._rest();
+      const { begun } = this;
+      this.begun = "";
+      if (!this._tried("")) this.onNote(begun ? `I only heard \u201c${begun}\u201d. Say all of it in one go.` : "I didn't hear anything. Hold the key, then speak.");
+      return;
+    }
     const began = this.now();
     if (!staying) this._to("hearing", this.words);
     let text = "";
@@ -179,12 +190,24 @@ class Voice {
 
   _said(text) {
     if (this._tried(text)) return;
-    const plain = bare(text.replace(NAME, ""));
+    const now = bare(text.replace(NAME, "")), { begun } = this;
+    this.begun = "";
+    // The rest of it, or the whole of it again.
+    const all = begun && !now.toLowerCase().startsWith(begun.toLowerCase().split(" ")[0]), plain = all ? `${begun} ${now}` : now;
     if (!plain) { this.onNote("I didn't catch that. Try again."); return; }
     if (HUSH.test(plain)) { this.hush(); return; }
     if (SLEEP.test(plain)) { this.setHandsFree(false); this.onNote("Hands-free is off."); return; }
-    if (STOP.test(plain)) { this.onStop(); return; }
-    this.onSaid(text);
+    if (STOP.test(now)) { this.onStop(); return; }
+    if (HALF.test(plain)) { this._more(plain); return; }
+    this.onSaid(all ? plain : text);
+  }
+
+  /** Half a request: show it, and listen for the rest. */
+  _more(begun) {
+    this.begun = begun;
+    this.followUntil = this.now() + FOLLOW_MS;
+    if (!this.hands) this._begin(false);
+    this._to(this.phase, `${begun} \u2026`);
   }
 
   /* --- speaking ------------------------------------------------------------------------ */

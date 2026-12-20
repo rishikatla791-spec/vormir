@@ -73,7 +73,7 @@
       save({ shortcut: [...mods, key].join("+") }).catch((err) => say(err.message, "error"));
     });
     b.addEventListener("blur", () => { if (picking) { picking = false; draw(); } });
-    wrap.append(l, b, el("p", "field-help", state.keyFree ? "Hold it and speak, then let go. Or tap it once, and it listens until you stop speaking." : "Another app uses this key. Pick another one."));
+    wrap.append(l, b, el("p", "field-help", state.keyFree ? "Hold it and speak, then let go. Or tap it once, and it listens until you stop speaking." : state.keyNow ? `Another app uses this key, so ${state.keyNow} works instead. Hold it and speak, then let go.` : "Another app uses this key. Pick another one."));
     return wrap;
   }
 

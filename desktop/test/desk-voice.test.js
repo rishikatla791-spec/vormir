@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Voice, aloud, NAME } = require("../desk-voice");
-const { VoiceSettings, clean, shown, watched } = require("../desk-voice-settings");
+const { VoiceSettings, clean, shown, watched, freeKey } = require("../desk-voice-settings");
 
 const tick = () => new Promise((r) => setImmediate(r));
 function talk({ says = "Set volume to 30.", installed = true, hear, set = {} } = {}) {
@@ -164,4 +164,49 @@ test("settings: only real choices are kept", (t) => {
   assert.equal(new VoiceSettings({ file: () => file }).get().language, "hi");
   fs.writeFileSync(file, "{broken");
   assert.deepEqual(new VoiceSettings({ file: () => file }).get(), usual);
+});
+
+test("half a request waits for the rest, and is never sent on its own", async () => {
+  const say = async (p) => { p.ev("open"); p.ev("clip", clip()); await tick(); await tick(); };
+  let lines = ["Open.", "Chrome."];
+  const p = talk({ says: (n) => lines[n - 1] });
+  p.v.toggle(); await say(p);
+  assert.deepEqual([p.said, p.log, p.v.state().words, p.v.listening], [[], ["listen", "listen"], "Open \u2026", true]);
+  await say(p);
+  assert.deepEqual([p.said, p.v.phase], [["Open Chrome"], "off"]);
+  lines = ["Open", "Open Chrome and search for cats"];
+  const q = talk({ says: (n) => lines[n - 1] });
+  q.v.press(); q.wait(900); q.v.release(); await say(q); await say(q);
+  assert.deepEqual(q.said, ["Open Chrome and search for cats"]);
+  const r = talk({ says: "Set the volume to" });
+  r.v.toggle(); await say(r); r.ev("clip", { spoke: false, voicedMs: 0, samples: new Int16Array(0) });
+  assert.deepEqual([r.said, r.v.phase, r.v.begun], [[], "off", ""]);
+  assert.match(r.notes[0], /only heard \u201cSet the volume to\u201d/);
+  lines = ["Open", "Stop"];
+  const s = talk({ says: (n) => lines[n - 1] });
+  s.v.toggle(); await say(s); await say(s);
+  assert.deepEqual(s.said, ["STOP"]);
+  for (const whole of ["Play", "Mute", "Next", "Open Chrome", "What is the time", "Scroll down", "Hello"]) { const w = talk({ says: whole }); w.v.toggle(); await say(w); assert.deepEqual(w.said, [whole], whole); }
+  // Pressing the key again begins afresh.
+  lines = ["Open", "Mute"];
+  const t = talk({ says: (n) => lines[n - 1] });
+  t.v.toggle(); await say(t); t.v.cancel(); t.v.press(); await say(t);
+  assert.deepEqual(t.said, ["Mute"]);
+});
+
+test("half a request in hands-free is finished without the name", async () => {
+  const lines = ["Vormir, open", "Chrome"], p = talk({ says: (n) => lines[n - 1] });
+  p.v.setHandsFree(true); p.ev("open");
+  for (let i = 0; i < 2; i += 1) { p.ev("clip", clip()); await tick(); await tick(); }
+  assert.deepEqual([p.said, p.v.hands], [["open Chrome"], true]);
+});
+
+test("a talk key that another app holds: the next free one is used", () => {
+  const { talkKeys } = require("../desk-voice-files.json"), taken = new Set([talkKeys[0]]), tried = [];
+  const give = (k) => { tried.push(k); return !taken.has(k); };
+  assert.equal(freeKey(talkKeys[0], give), talkKeys[1]);
+  assert.deepEqual(tried, talkKeys.slice(0, 2));
+  assert.equal(freeKey("Control+Shift+F2", give), "Control+Shift+F2");
+  assert.equal(freeKey("Control+Shift+F2", () => false), "");
+  for (const k of talkKeys) assert.equal(clean({ shortcut: k }).shortcut, k);
 });

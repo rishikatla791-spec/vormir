@@ -92,5 +92,12 @@
     "et",
     "ca"
   ],
-  "expect": "Commands for a computer assistant: weather, gym, calendar, reminder, volume, mute, scroll, YouTube, WhatsApp, Chrome, Notepad, Spotify, Gmail, Vormir, Helios."
+  "expect": "Commands for a computer assistant: weather, gym, calendar, reminder, volume, mute, scroll, YouTube, WhatsApp, Chrome, Notepad, Spotify, Gmail, Vormir, Helios.",
+  "talkKeys": [
+    "Control+Alt+Space",
+    "Control+Shift+Space",
+    "Alt+Shift+Space",
+    "Control+Alt+F9",
+    "Control+Shift+F9"
+  ]
 }

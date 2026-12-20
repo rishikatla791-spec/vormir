@@ -27,7 +27,7 @@ const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 const { createConnectors } = require("./connectors");
 const VOICE_FILES = require("./desk-voice-files.json");
-const { shown, watched, SPEAK } = require("./desk-voice-settings");
+const { shown, watched, freeKey, SPEAK } = require("./desk-voice-settings");
 const { handsFreeAsked, stopAsked } = require("./desk-voice");
 const { WAYS } = require("./desk-ways");
 
@@ -218,24 +218,22 @@ function syncStopKey() {
 }
 
 /* Voice (desk-voice.js): while Desktop is on and the voice files are here, holding the talk key listens. */
-let talkKey = "";
+let talkKey = "", talkWanted = "";      // the key that works, and the one the user chose
 function syncTalkKey() {
   const { voiceSettings, speech, desktop } = connectors, { shortcut, model } = voiceSettings.get();
   const want = desktop.enabled && speech.has(model) ? shortcut : "";
-  if (want === talkKey) return;
+  if (want === talkWanted && (talkKey || !want)) { if (desktop.enabled) watchKeys(); return; }
   if (talkKey) globalShortcut.unregister(talkKey);
-  talkKey = "";
-  if (want) {
-    let ok = false;
-    try { ok = globalShortcut.register(want, talkPressed); } catch (e) { ok = false; }
-    if (ok) { talkKey = want; watchKeys(); } else desktop.note(`The talk key ${shown(want)} is used by another app: pick another in Vormir's Voice settings.`);
-  }
+  talkWanted = want;
+  talkKey = want && freeKey(want, (key) => { try { return globalShortcut.register(key, talkPressed); } catch (e) { return false; } });
+  if (want && talkKey !== want) desktop.note(talkKey ? `Another app uses ${shown(want)}, so the talk key is ${shown(talkKey)}.` : "Every talk key is used by other apps: pick another in Vormir's Voice settings.");
+  if (desktop.enabled) watchKeys();                      // Esc twice works with no talk key, too
   desktop.talkKey = talkKey ? shown(talkKey) : "";
   if (talkKey) connectors.voiceWindow.warm();
   desktop.emitState();
 }
 // The helper tells when the talk key is let go, and when Esc is pressed twice.
-const watchKeys = () => connectors.helper.call("watch_keys", { talk: watched(connectors.voiceSettings.get().shortcut) }).catch((err) => connectors.desktop.note(`Keys can't be watched: ${err.message}`));
+const watchKeys = () => connectors.helper.call("watch_keys", { talk: watched(talkKey || connectors.voiceSettings.get().shortcut) }).catch((err) => connectors.desktop.note(`Keys can't be watched: ${err.message}`));
 function talkPressed() {
   const { voice, helper } = connectors;
   if (voice.held) return;
@@ -269,7 +267,7 @@ function aboutDesktop() {
 async function voiceState() {
   const { speech, voiceSettings, voiceWindow, voice, desktop } = connectors, settings = voiceSettings.get();
   const known = speech.has(settings.model) ? await voiceWindow.about() : { voices: [], microphones: [] };
-  return { settings, ...speech.state(), ...known, languages: VOICE_FILES.languages, speakChoices: SPEAK, ready: speech.has(settings.model), shortcut: shown(settings.shortcut), keyFree: !desktop.enabled || talkKey === settings.shortcut, desktop: desktop.enabled, handsFree: voice.hands };
+  return { settings, ...speech.state(), ...known, languages: VOICE_FILES.languages, speakChoices: SPEAK, ready: speech.has(settings.model), shortcut: shown(settings.shortcut), keyFree: !desktop.enabled || talkKey === settings.shortcut, keyNow: talkKey ? shown(talkKey) : "", desktop: desktop.enabled, handsFree: voice.hands };
 }
 async function setVoice(changes) {
   const was = connectors.voiceSettings.get(), next = connectors.voiceSettings.set(changes);
@@ -589,7 +587,7 @@ async function start() {
       onResume: () => leaveBar().then(() => connectors.desktop.resume()) },
     talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, helios: bridgeState, onHandsFree: (on) => send("voice:hands-free", on) } });
   connectors.helper.onEvent = helperSaw;
-  connectors.helper.onStart = () => { if (talkKey) watchKeys(); };
+  connectors.helper.onStart = () => { if (connectors.desktop.enabled) watchKeys(); };
   wireIpc();
   createWindow();
   connectors.reminders.start();
