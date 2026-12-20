@@ -604,13 +604,24 @@ class HeliosOwnCommands(unittest.TestCase):
     def test_commands_that_use_the_pc_by_hand_are_found(self):
         for command in ("powershell -c \"(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')\"", "python -c \"import pyautogui; pyautogui.click(5, 5)\"",
                         "start whatsapp://send?phone=917981332213", "cd x && python -c \"import smtplib\"", "Send-MailMessage -To a@b.c",
-                        "pip install pyautogui && python -c \"import pyautogui\"", "chrome --remote-debugging-port=9222"):
+                        "pip install pyautogui && python -c \"import pyautogui\"", "chrome --remote-debugging-port=9222",
+                        "type x | python -c \"import pyautogui\"", "uv run --with pyautogui click.py", "npx tsx --eval \"SendInput()\"", "curl smtp://mail.example.com --upload-file m.txt",
+                        "$o = New-Object -ComObject Outlook.Application; $o.CreateItem(0).Send()"):
             self.assertTrue(self.look(command), command)
 
     def test_ordinary_work_is_left_alone(self):
         for command in ("pip install pyautogui", "git commit -m \"use SendInput\"", "rg SendKeys src", "npm test", "python app.py", "curl http://127.0.0.1:5000/", "cat smtplib_notes.md"):
             self.assertEqual(self.look(command), "", command)
         self.assertEqual(self.look("SendKeys", name="mcp_vormir_desktop_key"), "")
+
+    def test_a_script_it_runs_is_read(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, "a.ps1").write_text("[Windows.Forms.SendKeys]::SendWait('{ENTER}')", encoding="utf-8")
+            Path(home, "fine.py").write_text("print('hello')", encoding="utf-8")
+            with patch.dict(os.environ, {"VORMIR_DESKTOP": "1"}):
+                run = lambda command: A._agy_forbidden("run_command", {"CommandLine": command}, Path(home))
+                self.assertIn("a.ps1", run("powershell -File a.ps1"))
+                self.assertEqual((run("python fine.py"), run("python gone.py"), run("cat a.ps1")), ("", "", ""))
 
     def test_only_in_the_desktop_app(self):
         with patch.dict(os.environ, {"VORMIR_DESKTOP": ""}):

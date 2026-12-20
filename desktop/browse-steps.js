@@ -169,6 +169,7 @@ class PageSteps {
     const on = s.on !== false && !/^(?:off|false|no)$/i.test(String(s.on)), wc = this.page;
     const it = await this._find(choice, { name: s.name }, s, signal);
     if (it.checked === on) return `"${it.name}" was already ${on ? "on" : "off"}`;
+    await this.browser.allowed({ kind: "press", label: it.name, role: it.role });
     await this._act(wc, () => this._ask(part(it.id, PRESS)));
     const now = await this._find(choice, { name: s.name }, { wait: 1500 }, signal);
     if (now.checked !== on) throw new Error(`"${it.name}" was pressed, but the page doesn't say it is ${on ? "on" : "off"}.`);

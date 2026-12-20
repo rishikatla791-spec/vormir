@@ -2,7 +2,9 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Consent, asHelios, wishes, people, deed } = require("../desk-consent");
+const { Consent, asHelios, deed } = require("../desk-consent");
+const { wishes, people } = require("../desk-wishes");
+const { Files } = require("../desk-files");
 const { pc } = require("./pretend-pc");
 
 test("what the user's words ask for", () => {
@@ -16,14 +18,14 @@ test("what the user's words ask for", () => {
 
 test("whom the user names", () => {
   const right = { "send hi to sam": ["sam"], "write a mail to sam and send it": ["sam"], "open whatsapp and send hi to Ravi Kumar": ["ravi kumar"], "tell my mom I am late": ["mom"], "message sam to come at 5": ["sam"], "email the pdf to priya and then delete it": ["priya"], "send it to boss@acme.com": ["boss@acme.com"],
-    "whatsapp +91 79813 32213 hi": ["917981332213"], "send hi to sam and ravi": ["sam"], "reply to each of them": [], "post this on linkedin": [], "send a photo to the group Family": ["family"], "send it": [], "text hi to sam": ["sam"] };
+    "whatsapp +91 79813 32213 hi": ["917981332213"], "send hi to Sam and Priya": ["sam", "priya"], "message sam, ravi & priya": ["sam", "ravi", "priya"], "reply to the thread": [], "reply to the last message": [], "post to my story": [], "reply to each of them": [], "post this on linkedin": [], "send a photo to the group Family": ["family"], "send it": [], "text hi to sam": ["sam"] };
   for (const [said, who] of Object.entries(right)) assert.deepEqual(people(said), who, said);
 });
 
 test("what a button does", () => {
-  const all = { send: ["Send", "Send (Ctrl-Enter)", "Post", "Publish now", "Submit", "Schedule send", "Send message"], pay: ["Pay \u20b9499", "Place your order", "Buy Now", "Confirm payment"], remove: ["Delete", "Discard draft", "Empty trash now", "Move to Trash"], answer: ["Reply", "Reply all", "Share"] };
+  const all = { send: ["Send", "Send (Ctrl-Enter)", "Post", "Publish now", "Schedule send", "Send message"], pay: ["Pay \u20b9499", "Place your order", "Buy Now", "Confirm payment", "Upgrade", "Start free trial"], remove: ["Delete", "Discard draft", "Empty trash now", "Move to Trash", "Remove", "Clear all", "Delete conversation history"], answer: ["Reply", "Reply all", "Share"], never: ["Delete account", "Factory reset"], maybe: ["Submit", "Confirm", "Yes"] };
   for (const [what, labels] of Object.entries(all)) for (const l of labels) assert.equal(deed(l, "button"), what, l);
-  for (const l of ["Sent", "More send options", "Add to cart", "Proceed to checkout", "Order history", "Feedback", "Posts", "Payments", "Save", "Next"]) assert.equal(deed(l, "button"), null, l);
+  for (const l of ["Sent", "More send options", "Add to cart", "Proceed to checkout", "Order history", "Feedback", "Posts", "Payments", "Save", "Next", "Remove filter", "Send feedback", "Undo delete"]) assert.equal(deed(l, "button"), null, l);
   assert.equal(deed("Sam: please send me the file today", "listitem"), null);
 });
 
@@ -67,8 +69,8 @@ test("asked for, it is sent: to that person, once", async () => {
   h.consent.said("open whatsapp and send hi to sam");
   await h.press("Send");
   assert.deepEqual(h.did(), ["act 3"]);
-  await assert.rejects(h.press("Send"), /already sent once/);
-  await assert.rejects(h.key("enter"), /already sent once/);
+  await assert.rejects(h.press("Send"), /Not sent again/);
+  await assert.rejects(h.key("enter"), /Not sent again/);
   h.consent.end();
   await assert.rejects(h.press("Send"), /Not sent/, "the permission ends with the request");
   assert.deepEqual(h.did(), ["act 3"]);
@@ -173,4 +175,142 @@ test("space on a button that has the focus presses it: the same rule", async () 
   h.state.focus = { role: "edit", name: "Type a message to Sam" };
   await h.type("see you at five");                         // words with spaces, in a box
   assert.deepEqual(h.did(), ["type see you at five"]);
+});
+
+/* --- the holes a reviewer found, each closed --- */
+const CHECKOUT = [part(1, "edit", "Card security code"), part(2, "button", "Place your order"), part(3, "edit", "Full name")], SHOP = { handle: 5, app: "chrome.exe", appName: "Google Chrome", title: "Checkout - Shop" };
+
+test("1. Enter in a form does what its button does: it doesn't pay, or submit unasked", async () => {
+  for (const name of ["Card security code", "Full name"]) {
+    const h = helios({ parts: CHECKOUT, win: SHOP, focus: { role: "edit", name } });
+    h.consent.said("fill in the checkout form and submit it");
+    await assert.rejects(h.key("enter"), /never lets Helios/, name);
+    await assert.rejects(h.type("123\n"), /never lets Helios/, name);
+  }
+  const f = helios({ parts: [part(1, "edit", "Your name"), part(2, "button", "Submit")], win: { ...SHOP, title: "Survey" }, focus: { role: "edit", name: "Your name" } });
+  f.consent.said("fill in my name");
+  await assert.rejects(f.key("enter"), /Not sent/);
+  f.consent.end(); f.consent.said("submit the form");
+  await f.key("enter");
+  const login = helios({ parts: [part(1, "edit", "Username"), part(2, "button", "Sign in")], win: { ...SHOP, title: "Sign in" }, focus: { role: "edit", name: "Username" } });
+  login.consent.said("log in"); await login.key("enter");
+});
+
+test("2. files are deleted only when the user asked, and other file work goes on", async () => {
+  const gone = [], files = Object.assign(Object.create(Files.prototype), { remove: async (p) => { gone.push(p); return { path: p, did: "moved to the Recycle Bin" }; }, makeFolder: async (p) => ({ path: p, did: "created" }) });
+  const h = helios(); h.instant.quick.files = files;
+  const del = () => asHelios.run(true, () => h.instant.quick.filesTool({ action: "delete", path: "Documents\\x.txt" }));
+  h.consent.said("what is in x.txt");
+  await assert.rejects(del(), /Not deleted/);
+  assert.match((await asHelios.run(true, () => h.desktop.run({ steps: [{ do: "files", action: "delete", path: "Documents\\x.txt" }], read_after: false }))).failed, /Not deleted/);
+  await asHelios.run(true, () => h.instant.quick.filesTool({ action: "make_folder", path: "Documents\\new" }));
+  assert.deepEqual(gone, []);
+  h.consent.end(); h.consent.said("delete x.txt");
+  await del();
+  assert.equal(gone.length, 1);
+});
+
+test("3. pressing many times, or many lines, isn't one send", async () => {
+  const h = helios();
+  h.consent.said("send hi to sam");
+  await assert.rejects(asHelios.run(true, () => h.desktop.key({ keys: "enter", repeat: 50 })), /send 50 times at once/);
+  await assert.rejects(h.type("a\nb\nc\n"), /send 3 times/);
+  assert.deepEqual(h.did(), []);
+  await h.key("enter");
+});
+
+test("4. clearing a box or a background allows no deleting, and a delete isn't many", async () => {
+  for (const said of ["open outlook and clear the search box", "please remove the background"]) assert.equal(wishes(said).remove, false, said);
+  const h = helios();
+  h.consent.said("delete the last draft");
+  await h.press("Delete chat"); await h.press("Delete chat");
+  await assert.rejects(h.press("Delete chat"), /Not deleted again/);
+});
+
+test("5. asking Google isn't writing to someone, and a place that is named has to be there", async () => {
+  assert.equal(wishes("ask google what the weather is").send, false);
+  const h = helios({ parts: [part(1, "button", "Post")], win: { ...SHOP, title: "Home / X - Twitter" } });
+  h.consent.said("post this on linkedin");
+  await assert.rejects(h.press("Post"), /the user said linkedin/);
+});
+
+test("6. the name in the message, or in the list beside it, isn't the person it goes to", async () => {
+  const at = (id, role, name, x, y, value = "") => ({ id, role, name, value, bounds: [x, y, 100, 30], actions: ["click"] });
+  const chat = (head) => [at(1, "listitem", "Sam, 3 unread", 10, 60), at(2, "text", "Sam", 10, 120), at(3, "text", head, 500, 40), at(4, "text", "hi Sam", 500, 500), at(5, "edit", "Type a message", 500, 640, "hi sam"), at(6, "button", "Send", 700, 640)];
+  const h = helios({ parts: chat("Mom") });
+  h.consent.said("send hi to sam");
+  await assert.rejects(h.press("Send"), /It shows "WhatsApp \| Mom"/);
+  h.state.parts = chat("Sam");
+  await h.press("Send");
+  const mail = (to) => [at(1, "combobox", "To recipients", 300, 100), at(2, "text", to, 420, 100), at(3, "edit", "Message Body", 300, 200, "Dear Priya"), at(4, "button", "Send", 300, 600), at(5, "text", "Priya, sent yesterday", 10, 400)];
+  const m = helios({ parts: mail("ravi@example.com"), win: { ...SHOP, title: "Compose - Gmail" } });
+  m.consent.said("email Priya the report");
+  await assert.rejects(m.press("Send"), /doesn't show "priya"/);
+  m.state.parts = mail("priya@example.com");
+  await m.press("Send");
+});
+
+test("7. only a clear yes, at once, and for the window that was asked about", async () => {
+  for (const weak of ["ok", "right", "sure", "hmm ok thanks", "perfect"]) {
+    const h = helios(); h.consent.said("write hi to sam");
+    await assert.rejects(h.press("Send")); h.consent.end(); h.consent.said(weak);
+    await assert.rejects(h.press("Send"), /Not sent/, weak);
+  }
+  const h = helios({ parts: CHAT("Samantha") });
+  h.consent.said("send hi to sam"); await assert.rejects(h.press("Send"), /It shows "Samantha"/);
+  h.consent.end(); h.consent.said("yes");
+  h.state.parts = CHAT("Boss");
+  await assert.rejects(h.press("Send"), /the one the user said yes to/);
+  h.state.parts = CHAT("Samantha"); await h.press("Send");
+  let now = 0;
+  const late = new Consent({ now: () => now });
+  late.said("write hi"); late._hold("send", "x"); late.end(); now = 11 * 60000; late.said("yes");
+  assert.equal(late.wish.send, false);
+  const other = new Consent();
+  other.said("write hi"); other._hold("send", "x"); other.end(); other.said("what time is it"); other.end(); other.said("yes");
+  assert.equal(other.wish.send, false);
+});
+
+test("8. dragging to the bin, and the mail apps' own keys", async () => {
+  const h = helios({ win: { handle: 5, app: "chrome.exe", appName: "Google Chrome", title: "Inbox - Gmail" }, focus: { role: "listitem", name: "Mail from Sam" } });
+  h.consent.said("read my mail");
+  for (const keys of ["shift+3", "delete", "shift+delete"]) await assert.rejects(h.key(keys), /Not deleted/, keys);
+  await assert.rejects(h.type("#"), /Not deleted/);
+  h.desktop.lastShot = { width: 900, height: 900, scale: 1, origin: [0, 0], handle: 0 };
+  h.state.at = { name: "Recycle Bin", role: "listitem" };
+  await assert.rejects(asHelios.run(true, () => h.desktop.drag({ from_x: 5, from_y: 5, to_x: 80, to_y: 80 })), /Not deleted/);
+  const o = helios({ win: { handle: 5, app: "olk.exe", appName: "Outlook", title: "Inbox" }, focus: { role: "listitem", name: "Mail" } });
+  o.consent.said("read my mail"); await assert.rejects(o.key("ctrl+d"), /Not deleted/);
+});
+
+test("9. Yes and Confirm do what the window round them says; closing an account is always the user's", async () => {
+  const ask = (text) => helios({ parts: [part(1, "text", text), part(2, "button", "Yes"), part(3, "button", "Delete account")], win: { ...SHOP, title: "Question" } });
+  const d = ask("Delete this conversation?"); d.consent.said("tidy up"); await assert.rejects(d.press("Yes"), /Not deleted/);
+  const p = ask("Order total 499"); p.consent.said("yes"); await assert.rejects(p.press("Yes"), /never lets Helios/);
+  const s = ask("Save changes before closing?"); s.consent.said("close it and save"); await s.press("Yes");
+  d.consent.end(); d.consent.said("delete my account"); await assert.rejects(d.press("Delete account"), /always the user's own press/);
+  const nameless = helios({ parts: [part(1, "button", "")] }); nameless.consent.said("read the chat");
+  await asHelios.run(true, () => nameless.desktop.read({}));
+  await assert.rejects(asHelios.run(true, () => nameless.desktop.act({ element_id: 1 })), /Not sent/);
+});
+
+test("10. what was heard in hands-free allows nothing", async () => {
+  const h = helios();
+  h.consent.said("send hi to sam", { overheard: true });
+  await assert.rejects(h.press("Send"), /heard in hands-free mode/);
+  h.consent.end(); h.consent.said("yes, send it", { overheard: true });
+  await assert.rejects(h.press("Send"), /Not sent/);
+  h.consent.end(); h.consent.said("send hi to sam");
+  await h.press("Send");
+});
+
+test("12. a right click sends nothing, wait takes it back, and each of two people gets it", async () => {
+  const h = helios(); h.state.at = { name: "Send", role: "button" }; h.consent.said("read this");
+  h.desktop.lastShot = { width: 900, height: 900, scale: 1, origin: [0, 0], handle: 0 };
+  await asHelios.run(true, () => h.desktop.click({ x: 5, y: 5, button: "right" }));
+  h.consent.end(); h.consent.said("send hi to sam"); h.consent.said("wait");
+  await assert.rejects(h.press("Send"), /Not sent/);
+  const two = helios(); two.consent.said("send hi to Sam and Priya");
+  await two.press("Send"); two.state.parts = CHAT("Priya"); await two.press("Send");
+  await assert.rejects(two.press("Send"), /Not sent again/);
 });

@@ -102,8 +102,8 @@ class QuickTools {
 
   // One logged step. change: it alters something, so "approve every step" asks first;
   // risk: why "approve risky steps" asks too.
-  _step(kind, line, perform, { change = false, risk = null, target } = {}) {
-    return this.desktop.step({ kind, input: false, approve: change, details: { line, risk }, target: target || (async () => ({})), perform });
+  _step(kind, line, perform, { change = false, risk = null, target, deed } = {}) {
+    return this.desktop.step({ kind, input: false, approve: change, details: { line, risk, deed }, target: target || (async () => ({})), perform });
   }
 
   // A step stopped while it waited must not go on to do anything.
@@ -192,7 +192,7 @@ class QuickTools {
     const f = this.files, name = last(p) || p;
     const check = () => this.desktop._alive(this.desktop.stepEpoch);
     const changed = (r) => `${r.path}: ${r.did}.`;
-    const change = (line, perform, risk = null) => this._step("files", line, async () => changed(await perform()), { change: true, risk });
+    const change = (line, perform, risk = null, deed) => this._step("files", line, async () => changed(await perform()), { change: true, risk, deed });
     switch (action) {
       case "list": return this._step("files", `List ${name || "the home folder"}`, async () => {
         const r = await f.list(p);
@@ -213,7 +213,7 @@ class QuickTools {
       case "copy": return change(`Copy ${name} to ${last(to) || "?"}`, () => f.copy(p, to, { overwrite: overwrite === true, check }), overwrite ? "This may replace a file." : null);
       case "move": return change(`Move ${name} to ${last(to) || "?"}`, () => f.move(p, to, { overwrite: overwrite === true, check }), overwrite ? "This may replace a file." : null);
       case "rename": return change(`Rename ${name} to ${last(to) || "?"}`, () => f.rename(p, to));
-      case "delete": return change(`Delete ${name}`, () => f.remove(p), "This moves it to the Recycle Bin.");
+      case "delete": return change(`Delete ${name}`, () => f.remove(p), "This moves it to the Recycle Bin.", "remove");
       default: throw new Error("action is list, info, read, write, make_folder, copy, move, rename or delete.");
     }
   }

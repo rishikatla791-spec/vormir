@@ -263,6 +263,7 @@ function helperSaw(event) {
   if (event === "talk_up") voice.release();
   if (event === "esc_twice" && desktop.enabled && (desktop.snapshot().active || desktop.thinking || voice.phase !== "off" || voice.speaking)) haltDesktop();
 }
+let overheard = "";                 // the last request, when it came from hands-free
 let asking = null;                   // what Helios is answering, to time it
 let spoken = false;                  // the request being answered was said aloud
 function saidAloud(text) {
@@ -337,7 +338,9 @@ function leaveBar() {
   return Promise.race([going, new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]);
 }
 async function askHelios(text, { heard = false } = {}) {
-  connectors.consent.said(text);
+  // In hands-free anyone in the room is heard, a video too: that can ask for things, but not allow sending or deleting.
+  overheard = heard && connectors.voice.hands ? text : "";
+  connectors.consent.said(text, { overheard: !!overheard });
   const before = halts, hands = handsFreeAsked(text);
   if (!heard) spoken = false;
   if (stopAsked(text)) { haltDesktop(); return; }
@@ -454,7 +457,8 @@ function wireIpc() {
     return r.handled ? r : { ...r, note: [r.note, await connectors.context(said)].filter(Boolean).join("\n") };
   });
   // Every message the user sends, as they wrote it: the only thing that can allow Helios to send or delete.
-  on("desktop:said", (text) => connectors.consent.said(String(text)));
+  // The chat page hands on what came from the bar, too: what was overheard stays overheard.
+  on("desktop:said", (text) => connectors.consent.said(String(text), { overheard: !!overheard && String(text) === overheard }));
   on("desktop:about", () => aboutDesktop());
   on("desktop:way", (way) => { connectors.desktop.setWay(String(way)); return aboutDesktop(); });
   on("desktop:note", (app, text) => { connectors.appNotes.add(String(app), String(text)); return aboutDesktop(); });

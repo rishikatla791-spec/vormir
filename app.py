@@ -18470,20 +18470,38 @@ def _tool_summary(name: str, params) -> dict:
 
 # In the desktop app Helios uses this PC through Vormir's connectors, where desktop/desk-consent.js decides what it may
 # send, pay or delete. Its own command window is no way round that: a command that moves the mouse, presses keys or
-# sends mail ends the turn. Installing, searching or reading code that only names these tools is fine.
-_AGY_HANDS = re.compile(r"SendKeys|SendInput|keybd_event|mouse_event|SetCursorPos|pyautogui|pynput|pywinauto|uiautomation|"
-                        r"AutoHotkey|whatsapp://|api\.whatsapp\.com|Send-MailMessage|smtplib|Net\.Mail|\bsmtp[.s]|--remote-debugging-port", re.I)
-_AGY_HANDS_FINE = re.compile(r"^\s*(?:&\s*)?(?:(?:python|py)\S*\s+-m\s+pip|pip\d?|npm|npx|uv|poetry|git|gh|grep|rg|findstr|cat|type|Get-Content|Select-String|ls|dir)\b", re.I)
+# sends mail ends the turn, also when it is in a script the command runs. Installing, searching or reading code that
+# only names these tools is fine. This catches the known ways, not every possible one.
+_AGY_HANDS = re.compile(r"SendKeys|SendInput|keybd_event|mouse_event|SetCursorPos|pyautogui|pynput|pywinauto|uiautomation|AutoHotkey|"
+                        r"PostMessage[AW]?\b|whatsapp://|api\.whatsapp\.com|web\.whatsapp\.com|Send-MailMessage|smtplib|Net\.Mail|Outlook\.Application|"
+                        r"\bsmtps?://|\bsmtp\.\w|--remote-debugging-port", re.I)
+_AGY_HANDS_FINE = re.compile(r"^\s*(?:&\s*)?(?:(?:python|py)\S*\s+-m\s+pip|pip\d?|(?:npm|yarn|pnpm)\s+(?:i|install|add|ls|view)|uv\s+(?:add|pip)|poetry\s+add|"
+                             r"git|gh|grep|rg|findstr|cat|type|Get-Content|Select-String|ls|dir)\b", re.I)
+_AGY_SCRIPT = re.compile(r"[^\s\"';|&<>]+\.(?:py|ps1|js|mjs|cjs|vbs|bat|cmd|ahk|sh)\b|\"[^\"]+\.(?:py|ps1|js|mjs|cjs|vbs|bat|cmd|ahk|sh)\"", re.I)
+_AGY_SCRIPT_MAX = 400_000
 
 
-def _agy_forbidden(name: str, params) -> str:
+def _agy_forbidden(name: str, params, workspace: Path | None = None) -> str:
     """What a command of Helios's own would do by hand, or "" when it is an ordinary one."""
     if os.environ.get("VORMIR_DESKTOP") != "1" or not isinstance(params, dict) or "_vormir_" in (name or ""):
         return ""
     command = str(params.get("CommandLine") or params.get("command") or "")
-    parts = [part for part in re.split(r"&&|\|\||;|\n", command) if not _AGY_HANDS_FINE.match(part)]
+    # Each part on its own, pipes too: what reads or installs is left out, what is run is looked at.
+    parts = [part for part in re.split(r"&&|\|\|?|;|\n", command) if not _AGY_HANDS_FINE.match(part)]
     found = _AGY_HANDS.search(" ; ".join(parts))
-    return found.group(0) if found else ""
+    if found:
+        return found.group(0)
+    base = Path(str(params.get("Cwd") or params.get("cwd") or workspace or "."))
+    for part in parts:
+        for script in _AGY_SCRIPT.findall(part):
+            path = base / script.strip('"')
+            try:
+                found = path.stat().st_size <= _AGY_SCRIPT_MAX and _AGY_HANDS.search(path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue                             # not a file here: there is nothing to read
+            if found:
+                return f"{found.group(0)} in {path.name}"
+    return ""
 
 
 def _agy_kill_tree(proc) -> None:
@@ -18765,7 +18783,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                     name = su.get("tool_name") or "tool"
                     info = su.get("tool_info") or {}
                     summary = _tool_summary(name, info.get("parameters") or {})
-                    by_hand = _agy_forbidden(name, info.get("parameters") or {})
+                    by_hand = _agy_forbidden(name, info.get("parameters") or {}, workspace)
                     if by_hand:
                         logger.warning("Helios was stopped: its own command used %s", by_hand)
                         result_status, result_error = "ERROR", (

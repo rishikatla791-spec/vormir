@@ -395,8 +395,8 @@ class DesktopConnector {
         throw held;
       }
       // Not a question, and not Helios's to decide: only the user's own words allow sending or deleting.
-      const asked = helios && this.consent && spec.input ? { ...desc, role: t.role, keys: policy.normaliseKeys(desc.keys), text: desc.whole === undefined ? desc.text : desc.whole, app: `${(t.win && t.win.app) || ""} ${(t.win && t.win.appName) || ""}`, title: (t.win && t.win.title) || "",
-        words: async () => (await this._h("ui_read", { handle: Number(t.win.handle), query: "", max: 400, peek: 1 })).elements, focus: () => this._h("focused") } : null;
+      const asked = helios && this.consent && (spec.input || desc.deed) ? { ...desc, label: t.named === undefined ? desc.label : t.named, role: t.role, drop: t.drop, keys: policy.normaliseKeys(desc.keys), text: desc.whole === undefined ? desc.text : desc.whole, app: `${(t.win && t.win.app) || ""} ${(t.win && t.win.appName) || ""}`, title: (t.win && t.win.title) || "",
+        words: async () => (await this._h("ui_read", { handle: Number(((t.win && t.win.handle) || (await this._foreground()).handle)), query: "", max: 400, peek: 1 })).elements, focus: () => this._h("focused") } : null;
       const no = asked && await this.consent.refuse(asked);
       if (no) {
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "blocked", detail: clip(no.message, 200) });
@@ -558,7 +558,7 @@ class DesktopConnector {
     const kindOf = { click: "left", double_click: "double", right_click: "right" };
     return this.step({
       kind: "act", input: true, details: { action, text },
-      target: async () => ({ win: this.itemsWindow, label: item.name || item.role, role: item.role, near: pt }),
+      target: async () => ({ win: this.itemsWindow, label: item.name || item.role, named: item.name || "", role: item.role, near: pt }),
       show: () => this.hud.effect({ type: "pointer", x: pt[0], y: pt[1], kind: kindOf[action] || "move", ms: GLIDE_MS }),
       perform: async () => {
         this.hud.clearPath(pt[0], pt[1]);
@@ -619,7 +619,8 @@ class DesktopConnector {
     const b = policy.toScreen(this.lastShot, to_x, to_y);
     return this.step({
       kind: "drag", input: true,
-      target: async () => { const w = await this._landing(a); return { win: w, label: w.element && w.element.name, near: [a.x, a.y] }; },
+      // Where it is let go matters too: on the Recycle Bin, that deletes it.
+      target: async () => { const w = await this._landing(a), to = await this._at(b).catch(() => null); return { win: w, label: w.element && w.element.name, drop: to ? `${(to.element && to.element.name) || ""} ${to.title || ""}` : "", near: [a.x, a.y] }; },
       show: () => { this.hud.clearPath(b.x, b.y); this.hud.effect({ type: "drag", x1: a.x, y1: a.y, x2: b.x, y2: b.y }); },
       perform: async () => {
         this.dragging = true;
@@ -670,7 +671,7 @@ class DesktopConnector {
     const combo = String(keys).trim();
     if (!/^[\w+ \-=[\];',./`\\]{1,40}$/.test(combo)) throw new Error("Keys look like ctrl+s, alt+tab, enter or f5.");
     return this.step({
-      kind: "key", input: true, details: { keys: combo },
+      kind: "key", input: true, details: { keys: combo, repeat },
       target: async () => { const w = await this._foreground(); return { win: w, near: w.bounds ? center(w.bounds) : undefined }; },
       perform: () => this._h("key", { keys: combo, repeat: Math.max(1, Math.min(Number(repeat) || 1, 50)) }),
     });
