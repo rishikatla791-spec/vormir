@@ -239,8 +239,9 @@ function talkPressed() {
   const { voice, helper } = connectors;
   if (voice.held) return;
   voice.press();
-  // If Windows control is busy or gone, it listens until the user stops speaking instead.
-  if (voice.held) helper.call("talk").catch(() => { voice.pressedAt = Date.now(); voice.release(); });
+  // Let go already (a tap, or Windows control was busy), or nobody can tell: it listens until the user stops speaking.
+  const { id } = voice;
+  if (voice.held) helper.call("talk").then((r) => r.held, () => false).then((held) => { if (!held && voice.id === id) voice.tapped(); });
 }
 function helperSaw(event) {
   const { desktop, voice } = connectors;

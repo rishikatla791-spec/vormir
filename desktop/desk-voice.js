@@ -52,9 +52,11 @@ class Voice {
     if (!this.held) return;
     this.held = false;
     if (!this.listening) return;
-    if (this.now() - this.pressedAt < TAP_MS) this.tell({ do: "auto", id: this.id });
+    if (this.now() - this.pressedAt < TAP_MS) this.tapped();
     else this._end();
   }
+  /** The key was only tapped: listen until they stop speaking. */
+  tapped() { this.held = false; if (this.listening) this.tell({ do: "auto", id: this.id }); }
   /** The bar's microphone, or a second tap of the key. */
   toggle() { if (this.listening && !this.hands) this._end(); else this._begin(false); }
 

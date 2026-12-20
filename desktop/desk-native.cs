@@ -154,7 +154,7 @@ public static class VxDesk
         if (looking == null) { looking = new Thread(LookAtKeys) { IsBackground = true }; looking.Start(); }
         return new D { { "watching", true } };
     }
-    static bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+    static bool Down(ushort vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
     static void Tell(string name) { lock (OutLock) Out.WriteLine("{\"event\":\"" + name + "\"}"); }
     static void LookAtKeys()
     {
@@ -180,7 +180,7 @@ public static class VxDesk
         {
             case "ping": return new D { { "ok", true } };
             case "watch_keys": return WatchKeys(Str(a, "talk"));
-            case "talk": talking = true; return new D { { "ok", true } };
+            case "talk": talking = talkKeys.All(Down); return new D { { "held", talking } };
             case "displays": return Displays();
             case "cursor": { POINT p; GetCursorPos(out p); return new D { { "x", p.X }, { "y", p.Y } }; }
             case "screenshot": return Screenshot(a);
