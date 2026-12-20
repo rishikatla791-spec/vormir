@@ -335,7 +335,7 @@ const KEYBOARD = [
   (b) => { const m = /^scroll (up|down)( a lot| more)?$/.exec(b); return m ? { do: "scroll", direction: m[1], amount: m[2] ? 15 : 6, front: true } : null; },
 ];
 
-const HELPERS = { exactText, unquote, findApp, findWindows, moment, WHEN, CONDITION, VERB, POINTS, DAY };
+const HELPERS = { exactText, unquote, findApp, findWindows, site, moment, WHEN, CONDITION, VERB, POINTS, DAY };
 const RULES = [...talkRules(HELPERS), ...SOUND, ...ASKING, ...MUSIC, ...WEB, ...MESSAGES, ...REMINDERS, ...FILES, ...WINDOWS, ...OPENING, ...KEYBOARD,
   ...moreRules(HELPERS)];
 // These look for their part by its name, in whatever the step before brought up.

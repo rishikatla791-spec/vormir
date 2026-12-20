@@ -19,7 +19,7 @@ const MAX_MS = 60000;
 const FOLLOW_MS = 8000;                  // hands-free: after an answer, the name isn't needed
 const SPOKEN_MAX = 240;
 // The name, as the engine writes it when it is said.
-const NAME = /^(?:(?:hey|hi|ok|okay|hello)[, ]+)?(?:v[aeo]r ?m[aeiu]+r|vo[rl]me?r|w[oa]r ?m[aeiu]+r|four ?m[iea]+r|helios|helius|heleos|hilios|helio|heli[ao]s)\b[,.!? ]*/i;
+const NAME = /^(?:(?:hey|hi|ok|okay|hello)[, ]+)?(?:vor[ -]?m(?:i|e|ee|ie|ea)r|helios|helius|heleos)\b[,.!? ]*/i;
 const STOP = /^(?:stop|cancel|stop (?:it|that|now|everything)|cancel (?:it|that)|never ?mind|abort)$/i;
 const HUSH = /^(?:quiet|be quiet|shut up|hush|stop (?:talking|speaking))$/i;
 const SLEEP = /^(?:stop listening|go to sleep|hands[- ]?free off|turn off hands[- ]?free)$/i;
@@ -39,11 +39,11 @@ class Voice {
       prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onLevel(0 to 1), onHandsFree(on). */
   constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onLevel = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
     Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onLevel, onHandsFree, now });
-    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null, took: 0 });
+    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null, took: 0, staying: false });
   }
 
   get listening() { return this.phase === "opening" || this.phase === "listening"; }
-  state() { return { phase: this.phase, words: this.words, handsFree: this.hands, speaking: this.speaking > 0 }; }
+  state() { return { phase: this.phase, words: this.words, handsFree: this.hands && (this.staying || !this.listening), speaking: this.speaking > 0 }; }
   _to(phase, text = "") { this.phase = phase; this.words = text; this.onChange(); }
 
   /* --- the key and the button ------------------------------------------------- */
@@ -58,25 +58,29 @@ class Voice {
   /** The key was only tapped: listen until they stop speaking. */
   tapped() { this.held = false; if (this.listening) this.tell({ do: "auto", id: this.id }); }
   /** The bar's microphone, or a second tap of the key. */
-  toggle() { if (this.listening && !this.hands) this._end(); else this._begin(false); }
+  toggle() { if (this.listening && !this.staying) this._end(); else this._begin(false); }
 
   _begin(held) {
     this.hush();
-    if (this.listening && !this.hands) { this.held = false; this._end(); return; }
+    if (this.listening && !this.staying) { this.held = false; this._end(); return; }
     const s = this.settings();
     if (!this.speech.has(s.model)) { this.onNote("Voice isn't set up yet. Open Vormir, Settings, Voice, and press Get."); return; }
     this._drop();
     this.id += 1;
+    // With hands-free on, a press of the key is heard by itself, name or not, and hands-free goes on afterwards.
+    this.staying = false;
     this.held = held;
     this.pressedAt = this.now();
     this._to("opening");
     this.tell({ do: "listen", id: this.id, microphone: s.microphone, auto: !held, stay: false, endMs: END_MS, waitMs: WAIT_MS, maxMs: MAX_MS });
     this.speech.warm(s.model).catch(() => {});             // what is wrong with it is said when it is needed
   }
+  /** This listening is over: hands-free goes on, if it is on. */
+  _rest() { this._to("off"); if (this.hands) this._handsFree(); }
   _end() { this.tell({ do: "finish", id: this.id }); }
   _drop() { if (this.work) this.work.abort(); this.work = null; this.early = null; }
 
-  /** Stop was pressed, or Desktop went off: no listening, no reading, no talking. */
+  /** Stop was pressed, or Desktop went off: no listening, no reading, no talking, and no hands-free. */
   cancel() {
     this.hush();
     this._drop();
@@ -85,10 +89,10 @@ class Voice {
     this.id += 1;
     this.tell({ do: "close" });
     if (this.phase !== "off") this._to("off");
-    if (this.hands) this._handsFree();
+    if (this.hands) { this.hands = false; this.onHandsFree(false); }
   }
   /** Desktop went off. */
-  stop() { this.hands = false; this.cancel(); this.speech.stop(); }
+  stop() { this.cancel(); this.speech.stop(); }
 
   /* --- hands-free --------------------------------------------------------------- */
   setHandsFree(on) {
@@ -96,12 +100,12 @@ class Voice {
     if (on && !this.speech.has(this.settings().model)) { this.onNote("Voice isn't set up yet. Open Vormir, Settings, Voice, and press Get."); return; }
     this.hands = on;
     this.followUntil = 0;
-    if (on) this._handsFree(); else this.cancel();
-    this.onHandsFree(on);
+    if (on) { this._drop(); this._handsFree(); this.onHandsFree(true); } else { this.hands = true; this.cancel(); }
   }
   _handsFree() {
     this.id += 1;
     this.early = null;
+    this.staying = true;
     this._to("opening");
     this.tell({ do: "listen", id: this.id, microphone: this.settings().microphone, auto: true, stay: true, endMs: END_MS, waitMs: WAIT_MS, maxMs: MAX_MS });
   }
@@ -109,13 +113,13 @@ class Voice {
   /* --- what the voice window says --------------------------------------------------- */
   heard(ev) {
     if (ev.type === "spoken") { if (ev.id === this.speaking) this._spoken(); return; }
-    if (ev.type === "gone") { if (this.phase !== "off" || this.speaking) { this.speaking = 0; this.hands = false; this._drop(); this._to("off"); this.onHandsFree(false); this.onNote("The microphone window stopped. Try again."); } return; }
+    if (ev.type === "gone") { if (this.phase !== "off" || this.speaking || this.hands) { Object.assign(this, { speaking: 0, hands: false, held: false }); this._drop(); this._to("off"); this.onHandsFree(false); if (!this._tried("")) this.onNote("The microphone window stopped. Try again."); } return; }
     if (ev.id !== this.id) return;
     if (ev.type === "open") this._to("listening", this.words);
     else if (ev.type === "level") this.onLevel(this.level = ev.level);
     else if (ev.type === "sofar") this._sofar(ev);
     else if (ev.type === "clip") this._clip(ev);
-    else if (ev.type === "failed") { this._drop(); this.hands = false; this.onHandsFree(false); this._to("off"); this._tried(""); this.onNote(ev.why); }
+    else if (ev.type === "failed") { this._drop(); this.hands = this.held = false; this.onHandsFree(false); this._to("off"); this._tried(""); this.onNote(ev.why); }
   }
 
   async _read(samples) {
@@ -129,25 +133,25 @@ class Voice {
     const early = this.early = { voicedMs, done: false, id: this.id };
     early.text = this._read(samples).then((text) => {
       early.done = true;
-      if (this.early === early && this.phase === "listening" && !this.hands) this._to("listening", text);
+      if (this.early === early && this.phase === "listening" && !this.staying) this._to("listening", text);
       return text;
     });
     early.text.catch(() => { early.done = true; });
   }
 
   async _clip({ samples, voicedMs, spoke }) {
-    const { id, early, hands } = this;
+    const { id, early, staying } = this;
     this.held = false;
-    if (!spoke) { if (!hands) { this._to("off"); if (!this._tried("")) this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
+    if (!spoke) { if (!staying) { this._rest(); if (!this._tried("")) this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
     const began = this.now();
-    if (!hands) this._to("hearing", this.words);
+    if (!staying) this._to("hearing", this.words);
     let text = "";
     try {
       // Nothing was said since the last pause: that reading is the whole of it.
       text = early && early.id === id && early.voicedMs === voicedMs ? await early.text : await this._read(samples);
     } catch (err) {
       if (id !== this.id) return;
-      if (!this.hands) this._to("off");
+      if (!staying) this._rest();
       this._tried("");
       this.onNote(err.message);
       return;
@@ -155,7 +159,7 @@ class Voice {
     if (id !== this.id) return;                              // cancelled, or the user began again
     this.took = this.now() - began;
     if (this.early === early) this.early = null;
-    if (hands) this._handsFreeSaid(text); else { this.work = null; this._to("off"); this._said(text); }
+    if (staying) this._handsFreeSaid(text); else { this.work = null; this._rest(); this._said(text); }
   }
 
   _handsFreeSaid(text) {
@@ -189,7 +193,7 @@ class Voice {
     const s = this.settings(), what = aloud(text);
     if (this.hands) this.followUntil = this.now() + FOLLOW_MS;
     if (!what || s.speak === "off" || (s.speak === "voice" && !spoken)) return false;
-    if (this.listening && !this.hands) return false;
+    if (this.listening && !this.staying) return false;
     // It would hear itself.
     if (this.hands) { this.id += 1; this.early = null; this.tell({ do: "close" }); }
     this.speaking = (this.lastSpoken = (this.lastSpoken || 0) + 1);

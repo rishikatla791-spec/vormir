@@ -67,7 +67,7 @@ const words = (said) => String(said || "").replace(NOISE, " ").replace(/\s+/g, "
 class Speech {
   /** dir(): where the files are kept. files, fetch and idleMs are for tests. */
   constructor({ dir, files = FILES, fetch: get = fetch, idleMs = IDLE_MS }) {
-    Object.assign(this, { dir, files, get, idleMs, proc: null, model: null, ready: null, address: "", idle: null, busy: 0, installing: null, checked: new Map() });
+    Object.assign(this, { dir, files, get, idleMs, proc: null, model: null, ready: null, address: "", idle: null, busy: 0, installing: null, checked: new Map(), run: null });
   }
 
   _model(name) { return path.join(this.dir(), "models", path.basename(new URL(this.files.models[name].url).pathname)); }
@@ -146,7 +146,7 @@ class Speech {
     this.stop();
     if (!this.has(name)) return Promise.reject(new Error("The voice files aren't on this PC yet. Get them in Vormir's Voice settings."));
     this.model = name;
-    const ready = this._start(name);
+    const run = this.run = {}, ready = this._start(name, run);
     this.ready = ready;
     // A failed start must not stick: the next one tries again.
     ready.catch(() => { if (this.ready === ready) this.stop(); });
@@ -154,7 +154,7 @@ class Speech {
     return ready;
   }
 
-  async _start(name) {
+  async _start(name, run) {
     // A file changed since it was downloaded is never run: looked at once for each state of the file.
     const at = (file) => path.join(this.dir(), "engine", ...file.split("/"));
     const want = [[this._model(name), this.files.models[name].sha256], ...Object.entries(this.files.engine.files || {}).map(([f, hash]) => [at(f), hash])];
@@ -164,9 +164,9 @@ class Speech {
       if (!s || await sha256(file) !== hash) throw new Error("The voice files on this PC are damaged. Remove them in Vormir's Voice settings and get them again.");
       this.checked.set(file, state);
     }));
-    if (this.model !== name) throw new Error("Voice was stopped.");
     const port = await freePort(), secret = crypto.randomBytes(16).toString("hex");
-    if (this.model !== name) throw new Error("Voice was stopped.");
+    // Stopped, or begun anew, while the files were looked at: only the latest start makes an engine.
+    if (this.run !== run) throw new Error("Voice was stopped.");
     const proc = spawn(this._server(), ["-m", this._model(name), "--host", "127.0.0.1", "--port", String(port), "--request-path", `/${secret}`, "-t", String(threads()), "-sns", "-nt"],
       { windowsHide: true, stdio: ["ignore", "ignore", "pipe"], cwd: path.dirname(this._server()) });
     this.proc = proc;
@@ -211,6 +211,7 @@ class Speech {
   stop() {
     clearTimeout(this.idle);
     const { proc } = this;
+    this.run = null;
     this.proc = null;
     this.ready = null;
     this.model = null;

@@ -79,6 +79,7 @@ class ByName {
 
   async fill({ name = "", text, app, submit = false, wait } = {}) {
     if (typeof text !== "string") throw new Error("Give text: what to write in the box.");
+    if (submit && this.desktop.way === "background") throw new Error("Background mode leaves the keyboard to the user, so Enter can't be pressed. Nothing was written. Fill without submit, then press the button by name.");
     const pick = (parts) => field(parts, { name });
     const { part, read } = await this._find(app, pick, limit(wait, WAIT_MS));
     await this.desktop.act({ element_id: part.id, action: "set_value", text });

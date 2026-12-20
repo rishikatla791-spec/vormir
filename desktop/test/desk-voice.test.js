@@ -105,9 +105,40 @@ test("hands-free takes only what is for Vormir, and answers may be followed with
   await say(); assert.deepEqual([p.v.hands, p.notes.at(-1)], [false, "Hands-free is off."]);
 });
 
-test("the name, however it is written, and nothing that only looks like it", () => {
-  for (const s of ["Vormir, mute", "Hey Vormir mute", "Okay, Helios. Mute", "Vor mir mute", "Vormeer, mute", "Helius mute"]) assert.ok(NAME.test(s), s);
-  for (const s of ["Helicopter noise", "Warm water please", "Mute", "Former president", "Hello there", "Vermin in the house"]) assert.equal(NAME.test(s), false, s);
+test("the name, as the engine writes it, and nothing that only looks like it", () => {
+  for (const s of ["Vormir, mute", "Hey, Vormir, open Chrome.", "Hey, Vormer, Open Chrome.", "OK Helios, scroll down.", "Vor mir mute", "Vormeer, mute", "Helius mute"]) assert.ok(NAME.test(s), s);
+  for (const s of ["warmer clothes please", "Vermeer is my favourite painter", "Former president", "Helicopter noise", "Warm water please", "Mute", "Hello there", "Vermin in the house", "Performer"]) assert.equal(NAME.test(s), false, s);
+});
+
+test("the key works while hands-free is on, without the name, and hands-free goes on after it", async () => {
+  const p = talk({ says: "Volume 30" });
+  p.v.setHandsFree(true); p.ev("open");
+  p.v.press(); p.ev("open"); p.wait(900); p.v.release();
+  assert.deepEqual([p.log, p.v.state().handsFree], [["listen", "listen", "finish"], false]);
+  p.ev("clip", clip()); await tick(); await tick();
+  assert.deepEqual([p.said, p.log.at(-1), p.v.hands, p.v.state().handsFree, p.v.phase], [["Volume 30"], "listen", true, true, "opening"]);
+  p.v.press(); p.wait(900); p.v.release(); p.ev("clip", { spoke: false, voicedMs: 0, samples: new Int16Array(0) });
+  assert.deepEqual([p.log.at(-1), p.v.hands], ["listen", true]);
+  const q = talk({ hear: async () => { throw new Error("no"); } });
+  q.v.setHandsFree(true); q.v.press(); q.ev("clip", clip()); await tick(); await tick();
+  assert.deepEqual([q.log.at(-1), q.v.hands, q.v.phase], ["listen", true, "opening"]);
+});
+
+test("Stop, Desktop off and a crash end hands-free, and say so", () => {
+  for (const end of [(p) => p.v.cancel(), (p) => p.v.stop(), (p) => p.v.heard({ type: "gone" }), (p) => p.v.setHandsFree(false)]) {
+    const p = talk(), told = [];
+    p.v.onHandsFree = (on) => told.push(on);
+    p.v.setHandsFree(true); p.ev("open"); end(p);
+    assert.deepEqual([told, p.v.hands, p.v.phase, p.v.listening], [[true, false], false, "off", false]);
+  }
+});
+
+test("a crash while it is tried, or while the key is held, leaves nothing hanging", async () => {
+  const p = talk(), heard = p.v.tryOnce();
+  p.v.heard({ type: "gone" });
+  assert.equal(await heard, "");
+  p.v.press(); p.v.heard({ type: "gone" });
+  assert.equal(p.v.held, false);
 });
 
 test("answers are read aloud when that is wanted, short, and talking stops them", () => {

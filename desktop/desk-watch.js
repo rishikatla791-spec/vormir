@@ -56,7 +56,11 @@ class Watches {
         const open = (await look.windows()).some((x) => x.appName === w.app);
         return open === (w.kind === "opened") ? `${w.app} ${w.kind === "opened" ? "is open" : "has closed"}.` : null;
       }
-      case "text": return (await look.shows(w.app, w.text)) !== w.gone ? `${w.app} ${w.gone ? "no longer shows" : "shows"} "${w.text}".` : null;
+      case "text": {
+        const there = await look.shows(w.app, w.text);
+        // null: Vormir began something meanwhile, so nobody looked.
+        return there !== null && there !== w.gone ? `${w.app} ${w.gone ? "no longer shows" : "shows"} "${w.text}".` : null;
+      }
       case "download": {
         const files = await look.downloads();
         if (files.some((f) => w.parts.includes(f.name))) return null;

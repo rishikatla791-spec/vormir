@@ -26,14 +26,14 @@ test("what is understood", () => {
     "note for gmail: sign off with best, and then Rishi": { do: "app_note", app: "gmail", text: "sign off with best, and then Rishi" }, "when I'm in WhatsApp, always reply in Telugu": { do: "app_note", app: "WhatsApp", text: "always reply in Telugu" },
     "notes for gmail": { do: "app_notes", app: "gmail" }, "forget the notes for gmail": { do: "app_notes", app: "gmail", clear: true },
     "where is the compose button in chrome": { do: "show", name: "compose", shape: "circle", app: "Google Chrome" }, "draw an arrow to the search box": { do: "show", name: "search", shape: "arrow", front: true },
-    "a little more": { do: "again", less: true, front: true }, "check my setup": { do: "checkup" }, "how fast was that": { do: "how_fast" }, "stop watching": { do: "watches", clear: true },
+    "show me where the save button is": { do: "show", name: "save", shape: "circle", front: true }, "a little more": { do: "again", less: true, front: true }, "check my setup": { do: "checkup" }, "how fast was that": { do: "how_fast" }, "stop watching": { do: "watches", clear: true },
   };
   for (const [said, want] of Object.entries(right)) assert.deepEqual(read(said), [want], said);
 });
 
 test("what only looks like it is left to Helios", () => {
   for (const said of ["drive", "guide", "background", "open google drive in background", "guide me through python", "where is hyderabad", "where is my phone", "find the bug in the login button code", "tell me when you are done", "tell me when it's 5 pm", "tell me when my mom calls", "tell me when the match starts", "tell me when battery is 400%",
-    "tell me when notepad closes", "click it", "click that", "circle it", "note for", "only use chrome if it is fast", "notes", "show me the first link", "scroll down 0"]) {
+    "tell me when notepad closes", "click it", "click that", "circle it", "note for", "note for tomorrow: buy milk", "when I'm in a hurry, use short answers", "where is the menu", "find the button", "more", "show me the menu", "only use chrome if it is fast", "notes", "show me the first link", "scroll down 0"]) {
     const r = read(said);
     assert.ok(r === null || !["way", "show", "watch", "app_note", "click_here", "only", "again"].includes(r[0].do), `${said} -> ${JSON.stringify(r)}`);
   }
@@ -195,4 +195,26 @@ test("how Vormir works is the user's to change: Helios can't, whatever it has re
   }
   assert.deepEqual([p.desktop.way, p.desktop.only.name, p.instant.appNotes.all()], ["guide", "Google Chrome", [{ app: "gmail", notes: ["short mails"] }]]);
   assert.equal((await p.instant.handle("which mode is on", { from: "helios" })).handled, true);
+});
+
+test("background mode: what opens gives the user's window back, and nothing is half done", async () => {
+  const p = desk([part(1, "edit", "Search", { actions: ["set_value"] })]);
+  await p.say("background mode");
+  assert.match(await p.say("show desktop"), /HELIOS .*Background mode leaves/);
+  await assert.rejects(p.desktop.byName.fill({ name: "Search", text: "cats", submit: true }), /Nothing was written/);
+  assert.deepEqual(p.did(), []);
+  const open = p.instant.quick.openLink;
+  p.instant.quick.openLink = async (u) => { await open(u); p.state.front = NOTEPAD; };
+  await p.say("open github.com");
+  assert.deepEqual([p.log.links, p.did()], [["https://github.com"], ["focus 1"]]);
+});
+
+test("a look at a window's words waits for the step under way, and isn't taken for an answer when nobody looked", async () => {
+  const p = desk(), order = [];
+  const step = p.desktop.step({ kind: "read", input: false, target: async () => ({}), perform: async () => { await new Promise((r) => setTimeout(r, 30)); order.push("step"); } });
+  await Promise.all([step, p.desktop.between(async () => order.push("look"))]);
+  assert.deepEqual(order, ["step", "look"]);
+  const { w, told } = watcher({ shows: async () => null });
+  await w.add({ kind: "text", app: "Notepad", text: "done", gone: true }); await w.check();
+  assert.deepEqual([told, w.list().length], [[], 1]);
 });

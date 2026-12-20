@@ -427,11 +427,12 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       battery, online: async () => net.isOnline(),
       downloads: async () => (await quick.files.list("Downloads")).items.filter((f) => !f.folder),
       windows: async () => (await helper.call("windows")).filter((w) => canSee(desktop.levelOf(w))),
-      shows: async (name, words) => {
+      shows: (name, words) => desktop.between(async () => {
+        if (desktop.thinking || instant.running) return null;
         const w = (await helper.call("windows")).find((x) => x.appName === name && !x.minimized && canSee(desktop.levelOf(x)));
         if (!w) throw new Error(`${name} isn't open on the screen`);
         return shows((await helper.call("ui_read", { handle: Number(w.handle), query: "", max: 260 })).elements, words);
-      },
+      }),
     },
   });
   const check = () => checkup({ helper, speech, voiceSettings, voiceWindow, desktop, online: () => net.isOnline(), helios: talk.helios });

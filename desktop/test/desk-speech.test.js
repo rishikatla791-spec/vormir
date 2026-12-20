@@ -70,6 +70,17 @@ test("the ear: silence, a click and a steady fan aren't speech; speech is, and i
   assert.ok(ear(noise, tone(0.5, 0.15), noise).spoke);
 });
 
+test("stopped and begun again while it starts: there is only ever one engine", async () => {
+  const s = new Speech({ dir: () => "x", files: { engine: { server: "s.exe" }, models: { m: {} } } }), runs = [];
+  s.has = () => true;
+  s._start = async (name, run) => { runs.push(run); await new Promise((r) => setTimeout(r, 5)); if (s.run !== run) throw new Error("Voice was stopped."); return "made"; };
+  const first = s.warm("m"); s.stop(); const second = s.warm("m");
+  await assert.rejects(first, /stopped/);
+  assert.equal(await second, "made");
+  assert.equal(runs.length, 2);
+  s.stop();
+});
+
 const dir = process.env.VORMIR_VOICE_DIR, said = process.env.VORMIR_VOICE_WAV;
 test("the real engine hears a spoken request, and no web page can use it", { skip: !dir || !said }, async (t) => {
   const s = new Speech({ dir: () => dir, idleMs: 1500 });

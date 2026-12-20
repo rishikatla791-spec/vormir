@@ -377,12 +377,14 @@ function turnChanged(phase, text) {
 }
 // Stop on the bar: the step at once, then the reply behind it. Desktop stays on.
 function haltDesktop() {
+  const { hands } = connectors.voice;
   halts += 1;
   clearTimeout(askTimer);
   connectors.endTurn();
   connectors.instant.halt();
   connectors.voice.cancel();
   connectors.desktop.halt();
+  if (hands) connectors.desktop.say("Stopped. Hands-free is off.");
   // Stopping ends the helper, which watches the talk key: have it back before the next press.
   connectors.helper.start().catch(() => {});
   send("desktop:halt");

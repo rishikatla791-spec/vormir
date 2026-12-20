@@ -45,7 +45,9 @@ function awaited(said, c, h) {
 /** Requests read whole, before they are split at "and": the words of a note are the user's own. */
 function whole(said, c, h) {
   const n = NOTE.exec(said) || IN_APP.exec(said);
-  if (n && !VAGUE.test(n[1])) return { do: "app_note", app: n[1].trim(), text: n[2].trim().replace(/^"([^"]+)"$/, "$1") };
+  // Only for an app or a site that is known: "note for tomorrow: ..." and "when I'm in a hurry, ..." are not.
+  const known = n && (h.findApp(n[1], c.apps) || h.findWindows(n[1], c.windows, c.apps).length || h.site(n[1]));
+  if (known && !VAGUE.test(n[1])) return { do: "app_note", app: n[1].trim(), text: n[2].trim().replace(/^"([^"]+)"$/, "$1") };
   const t = TELL.exec(said), w = t && awaited(t[1], c, h);
   return w ? { do: "watch", ...w } : null;
 }
@@ -68,7 +70,7 @@ function talkRules(h) {
       const m = /^(?:only (?:use|work in|look at)|use only|work only in) (?:the )?(.+?)(?: app)?$/i.exec(s), open = m ? findWindows(m[1], c.windows, c.apps, { exact: true }) : [];
       return open.length ? { do: "only", app: String(open[0].app).toLowerCase(), name: open[0].appName } : null;
     },
-    (b, s, c) => (c.front && /^(?:again|once more|one more time|(?:do|scroll) (?:it |that )?again|(?:a (?:little|bit) )?more|(?:a (?:little|bit) )further)$/.test(b) ? { do: "again", less: /little|bit/.test(b), front: true } : null),
+    (b, s, c) => (c.front && /^(?:again|once more|one more time|(?:do|scroll) (?:it |that )?again|a (?:little|bit) more|(?:a (?:little|bit) )further)$/.test(b) ? { do: "again", less: /little|bit/.test(b), front: true } : null),
     (b, s, c) => {
       const m = c.front && /^(left |right |middle )?(double )?click(?: (?:here|there))?$/.exec(b);
       return m ? { do: "click_here", button: (m[1] || "left").trim(), clicks: m[2] ? 2 : 1, front: true } : null;
@@ -78,10 +80,10 @@ function talkRules(h) {
       return m && (!m[3] || Number(m[3]) > 0) ? { do: "scroll", direction: m[1], amount: m[2] ? 2 : Number(m[3]), front: true } : null;
     },
     (b, s, c) => {
-      const w = new RegExp(`^(?:where(?:'s| is)|show me|show me where|find|point (?:to|at|out)) (?:the |my )?(.+? ${SHOWABLE}(?: (?:in|on) .+)?)(?: is)?$`, "i").exec(s), p = /^(point (?:to|at)|circle|highlight|put a box (?:round|around)|draw an arrow to) (?:the |my )?(.+)$/i.exec(s);
+      const w = new RegExp(`^(?:where(?:'s| is)|show me where|show me|find|point (?:to|at|out)) (?:the |my )?(.+? ${SHOWABLE}(?: (?:in|on) .+)?)(?: is)?$`, "i").exec(s), p = /^(point (?:to|at)|circle|highlight|put a box (?:round|around)|draw an arrow to) (?:the |my )?(.+)$/i.exec(s);
       if (!w && !p) return null;
       const [said, at] = here(w ? w[1] : p[2], c), name = said.replace(new RegExp(` ${SHOWABLE}$`, "i"), "");
-      if (!name || name.length > 60 || CONDITION.test(name) || VERB.test(name) || /^(?:it|this|that|here|there|first|last|next|which|what)\b/i.test(name)) return null;
+      if (!name || name.length > 60 || CONDITION.test(name) || VERB.test(name) || /^(?:it|this|that|here|there|first|last|next|which|what|where|the|my|an?)\b/i.test(name)) return null;
       const shape = p && (/^point/i.test(p[1]) ? "point" : /arrow/i.test(p[1]) ? "arrow" : /box|highlight/i.test(p[1]) ? "box" : "circle");
       return c.front || at.app ? { do: "show", name, shape: shape || "circle", ...at } : null;
     },

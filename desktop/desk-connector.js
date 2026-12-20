@@ -34,6 +34,7 @@ const STUCK_AFTER = 3;               // the same step failing this often needs a
 const SAME_WINDOW_MS = 700;          // how long a new window of an app already in front may take
 const OTHER_WINDOW_MS = 2500;        // when to settle for a new window that isn't named like the app
 const MAX_BATCH = 30;
+const GIVE_BACK_MS = 2000;           // in the background: how long what was opened may take to come to the front
 const OPEN_READ_MS = 4000;           // how long to wait for an opened app's content
 const OPEN_MIN_PARTS = 5;
 const MAX_WAIT_MS = 5000;       // after bringing a window forward, before checking what is under a point
@@ -417,7 +418,10 @@ class DesktopConnector {
       this.emitState();
       try {
         if (spec.show) spec.show(t, text);
+        // What opens comes to the front: in the background, the user gets the window they were in back.
+        const theirs = this.way === "background" && spec.kind === "launch" ? await this._foreground().catch(() => null) : null;
         const result = await spec.perform(t);
+        if (theirs && theirs.handle) await this._giveBack(theirs.handle);
         if (spec.after) spec.after(t, result);
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "done", at: t.near });
         if (spec.input) this.failing = { text: "", times: 0 };
@@ -444,6 +448,18 @@ class DesktopConnector {
     }
     return err;
   }
+
+  /** Wait a moment for the window that was just opened, and bring the user's own back to the front. */
+  async _giveBack(handle) {
+    for (const until = Date.now() + GIVE_BACK_MS; Date.now() < until;) {
+      const now = await this._foreground().catch(() => null);
+      if (now && now.handle && String(now.handle) !== String(handle)) { await this._h("window", { handle: Number(handle), action: "focus" }).catch(() => {}); return; }
+      await new Promise((r) => setTimeout(r, OPEN_POLL_MS));
+    }
+  }
+
+  /** Something short that has to happen between two steps, never in the middle of one. */
+  between(f) { const p = this.chain.then(f, f); this.chain = p.catch(() => {}); return p; }
 
   async _window(handle) {
     const wins = await this._h("windows");
@@ -701,10 +717,6 @@ class DesktopConnector {
             break;
           }
           if (fg && fg.handle && fg.title && (!before || String(fg.handle) !== String(before.handle))) break;
-        }
-        // In the background the app opens, and the user keeps the window they were in.
-        if (this.way === "background" && before && before.handle && fg && String(fg.handle) !== String(before.handle)) {
-          await this._h("window", { handle: Number(before.handle), action: "focus" }).catch(() => {});
         }
         return { ...r, shown: !!matches(fg), window: fg && fg.handle ? { handle: fg.handle, app: fg.appName, title: fg.title } : null };
       },
