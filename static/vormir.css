@@ -849,3 +849,22 @@ html.vx .vx-sc-form input {
 html.vx .vx-sc-form input:focus { outline: none; box-shadow: inset 0 0 0 1px rgb(var(--vx-glow) / .8); }
 html.vx .vx-sc-form .vx-sc-err { color: #FF9A8A; }
 html.vx .vx-sc-form-row { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* Settings, Voice (vormir-voice.js) */
+.vx-voice .settings-list { margin: 12px 0 0; }
+.vx-voice .settings-list li { gap: 8px; }
+.vx-voice-try { display: flex; align-items: center; gap: 12px; margin: 16px 0 2px; }
+.vx-voice-try .field-help { margin: 0; }
+.vx-voice-key { display: block; width: 100%; text-align: left; cursor: pointer; }
+.vx-voice-use { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.vx-voice-progress { width: 110px; height: 6px; accent-color: var(--accent); }
+.vx-voice-hear { margin-top: 10px; }
+
+/* Settings, Desktop (vormir-desktop-settings.js) */
+.vx-desk .settings-list { margin: 8px 0 0; }
+.vx-desk-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px; margin-top: 10px; }
+.vx-desk-took { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.vx-desk-check { margin-top: 16px; }
+.vx-desk-report { margin: 10px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-line; color: var(--text); }
+@media (max-width: 520px) { .vx-desk-add { grid-template-columns: 1fr; } }
+.vx-voice .settings-list button, .vx-desk .settings-list button { flex: none; }

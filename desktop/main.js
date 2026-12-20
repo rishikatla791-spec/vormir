@@ -359,6 +359,8 @@ async function askHelios(text, { heard = false } = {}) {
 // Heard wrong, "shut down" can't be taken back: it is shown first, for a moment, with Cancel.
 function stillSure(text) {
   const { countdown } = connectors.voiceSettings.get();
+  // Hands-free hears the room, a video too: then it is done only when the user presses the button.
+  if (connectors.voice.hands) return connectors.hud.ask({ title: `\u201c${text.slice(0, 160)}\u201d`, reason: "Heard in hands-free mode. It can't be undone, so it waits for you.", heard: true });
   if (!countdown) return true;
   return connectors.hud.ask({ title: `\u201c${text.slice(0, 160)}\u201d`, reason: `It goes ahead in ${countdown} second${countdown === 1 ? "" : "s"}, unless you cancel it.`, countdown });
 }

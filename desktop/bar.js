@@ -27,7 +27,7 @@
     document.body.dataset.voice = mine ? "listening" : talking ? "hands" : "";
     $("talk").setAttribute("aria-pressed", String(talking));
     $("talk").title = v.handsFree ? "Hands-free is on: say \u201cVormir\u201d first. Click to switch it off" : `Talk to Vormir${s.talkKey ? ` (hold ${s.talkKey})` : ""}`;
-    const heard = mine ? v.words || (v.phase === "opening" ? "Opening the microphone\u2026" : "Listening\u2026") : v.phase === "hearing" ? v.words || "One moment\u2026" : "";
+    const heard = mine ? v.words || (v.phase === "opening" ? "Opening the microphone\u2026" : "Say what you want") : v.phase === "hearing" ? v.words || "One moment\u2026" : "";
     const says = heard || s.acting || s.line;
     ask.placeholder = says || (s.busy ? "Working on it. Add anything here." : HINT);
     ask.title = says || "";

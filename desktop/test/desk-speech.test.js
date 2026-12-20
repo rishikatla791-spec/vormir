@@ -15,6 +15,8 @@ const tone = (seconds, loud, freq = 220) => Float32Array.from({ length: seconds 
 test("the list of files is whole: https, pinned, with a size and a checksum", () => {
   const { engine, models, defaultModel } = require("../desk-voice-files.json");
   assert.ok(models[defaultModel]);
+  assert.ok(engine.files[engine.server]);
+  for (const hash of Object.values(engine.files)) assert.match(hash, /^[0-9a-f]{64}$/);
   for (const f of [engine, ...Object.values(models)]) {
     assert.match(f.url, /^https:\/\/(?:github\.com|huggingface\.co)\//);
     assert.match(f.sha256, /^[0-9a-f]{64}$/);

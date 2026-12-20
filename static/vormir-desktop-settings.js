@@ -23,7 +23,7 @@
     for (const w of state.ways) s.append(new Option(w.label, w.way, false, w.way === state.way));
     s.disabled = !state.enabled;
     s.addEventListener("change", () => go(() => desk.way(s.value)));
-    wrap.append(l, s, el("p", "field-help", state.enabled ? `${now.says} You can also say \u201cguide mode\u201d or \u201cdrive mode\u201d.` : "Switch Desktop on to choose. It starts in Drive."));
+    wrap.append(l, s, el("p", "field-help", state.enabled ? `${now.says} You can also say \u201cguide mode\u201d or \u201cdrive mode\u201d. With a request, Helios is told which app and window you are in, except hidden apps.` : "Switch Desktop on to choose. It starts in Drive."));
     return wrap;
   }
 

@@ -67,7 +67,7 @@ const words = (said) => String(said || "").replace(NOISE, " ").replace(/\s+/g, "
 class Speech {
   /** dir(): where the files are kept. files, fetch and idleMs are for tests. */
   constructor({ dir, files = FILES, fetch: get = fetch, idleMs = IDLE_MS }) {
-    Object.assign(this, { dir, files, get, idleMs, proc: null, model: null, ready: null, address: "", idle: null, busy: 0, installing: null });
+    Object.assign(this, { dir, files, get, idleMs, proc: null, model: null, ready: null, address: "", idle: null, busy: 0, installing: null, checked: new Map() });
   }
 
   _model(name) { return path.join(this.dir(), "models", path.basename(new URL(this.files.models[name].url).pathname)); }
@@ -126,7 +126,7 @@ class Speech {
     await fs.promises.rm(to, { recursive: true, force: true });
     await fs.promises.mkdir(to, { recursive: true });
     await new Promise((resolve, reject) => {
-      execFile(TAR, ["-xf", zip, "-C", to, ...e.take], { windowsHide: true, signal }, (err) => (err ? reject(new Error("the engine couldn't be unpacked.")) : resolve()));
+      execFile(TAR, ["-xf", zip, "-C", to, ...Object.keys(e.files)], { windowsHide: true, signal }, (err) => (err ? reject(new Error("the engine couldn't be unpacked.")) : resolve()));
     });
     await fs.promises.rm(zip, { force: true });
   }
@@ -155,12 +155,15 @@ class Speech {
   }
 
   async _start(name) {
-    // A file changed since it was downloaded is never run.
-    if (!this.checked) this.checked = new Set();
-    if (!this.checked.has(name)) {
-      if (await sha256(this._model(name)) !== this.files.models[name].sha256) throw new Error("The voice model on this PC is damaged. Remove it in Vormir's Voice settings and get it again.");
-      this.checked.add(name);
-    }
+    // A file changed since it was downloaded is never run: looked at once for each state of the file.
+    const at = (file) => path.join(this.dir(), "engine", ...file.split("/"));
+    const want = [[this._model(name), this.files.models[name].sha256], ...Object.entries(this.files.engine.files || {}).map(([f, hash]) => [at(f), hash])];
+    await Promise.all(want.map(async ([file, hash]) => {
+      const s = await fs.promises.stat(file).catch(() => null), state = s && `${s.size}|${s.mtimeMs}`;
+      if (s && this.checked.get(file) === state) return;
+      if (!s || await sha256(file) !== hash) throw new Error("The voice files on this PC are damaged. Remove them in Vormir's Voice settings and get them again.");
+      this.checked.set(file, state);
+    }));
     if (this.model !== name) throw new Error("Voice was stopped.");
     const port = await freePort(), secret = crypto.randomBytes(16).toString("hex");
     if (this.model !== name) throw new Error("Voice was stopped.");

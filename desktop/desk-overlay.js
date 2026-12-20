@@ -127,7 +127,7 @@ class Hud {
   /* --- approvals ----------------------------------------------------------- */
   /** Ask the user; resolves true (allow) or false (deny, timeout, stop).
       countdown: seconds to say no in, for what was asked by voice: then it goes on by itself. */
-  ask({ title, reason, near, countdown = 0 }) {
+  ask({ title, reason, near, countdown = 0, heard = false }) {
     const seconds = countdown || APPROVAL_SECONDS;
     this.cancelAsk();
     const display = Array.isArray(near) ? this._locate(near[0], near[1]).display : screen.getPrimaryDisplay();
@@ -155,7 +155,7 @@ class Hud {
       this.approval = { win, finish };
       win.on("closed", () => finish(false));
       win.webContents.once("did-finish-load", () => {
-        win.webContents.send("hud:event", { type: "ask", title, reason, seconds, countdown: countdown > 0 });
+        win.webContents.send("hud:event", { type: "ask", title, reason, seconds, countdown: countdown > 0, heard: heard || countdown > 0 });
         win.showInactive();
         if (countdown && !done) { clearTimeout(timer); timer = setTimeout(() => finish(true), countdown * 1000); }
       });

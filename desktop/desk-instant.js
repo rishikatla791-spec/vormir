@@ -31,6 +31,8 @@ const STOPPED = /stopped or paused|pressed Stop|said no to|is paused \(|connecto
 const PLAIN = /^(?:Nothing (?:from .+ )?is playing|This PC has no|This display|.+ isn't open\.$|.+ has \d+ windows open)/;
 // Only when the user types it: a page or a message could talk Helios into these.
 const USERS_ONLY = new Set(["install", "update_app", "power", "sleep", "screen_off", "project", "force_close", "zip", "unzip", "tidy", "untidy"]);
+// How Vormir works with the user is theirs too: something Helios read must not switch guide mode off or leave a note behind.
+const USERS_OWN = (s) => USERS_ONLY.has(s.do) || (s.do === "way" && !!s.way) || s.do === "only" || s.do === "app_note" || (["app_notes", "watches"].includes(s.do) && !!s.clear);
 // What can't be taken back, if it was misheard. Enter and closing a tab are said on purpose, and a tab comes back.
 const EASY_KEYS = new Set(["enter", "ctrl+w", "ctrl+f4"]);
 const GRAVE = (s) => (USERS_ONLY.has(s.do) && s.action !== "cancel") || (s.do === "whatsapp" && !!s.text) || (s.do === "press" && SENDS.test(s.name)) || (s.do === "window" && s.action === "close") || (s.do === "key" && RISKY_KEYS.has(s.keys) && !EASY_KEYS.has(s.keys));
@@ -104,8 +106,12 @@ class Instant {
       if (!said || from === "helios") return { handled: false };
       try { return (await this._learned(said, ms)) || { handled: false }; } catch (err) { return { handled: false, note: `The way this was done before didn't work: ${err.message}` }; }
     }
-    if (from === "helios" && steps.some((s) => USERS_ONLY.has(s.do) && s.action !== "cancel")) return { handled: false, note: `That is done only when the user types it in Vormir: "${said}". Nothing was done. Tell the user, if they asked for it.` };
-    if (sure && steps.some(GRAVE) && !(await sure())) return { handled: true, reply: "Cancelled. Nothing was done.", ms: ms() };
+    if (from === "helios" && steps.some((s) => USERS_OWN(s) && s.action !== "cancel")) return { handled: false, note: `That is done only when the user types it in Vormir: "${said}". Nothing was done. Tell the user, if they asked for it.` };
+    if (sure && steps.some(GRAVE)) {
+      const asked = performance.now(), yes = await sure();
+      started += performance.now() - asked;                  // the user's time, not ours
+      if (!yes) return { handled: true, reply: "Cancelled. Nothing was done.", ms: ms() };
+    }
     const done = [];
     const idle = this.desktop.way === "dry" || this.desktop.way === "guide";
     let planned = false;
