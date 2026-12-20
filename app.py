@@ -18571,23 +18571,24 @@ def own_windows_ready(user_id) -> bool:
     return bool(row and row["preferred_provider"] == "agy" and agy_enabled_for(bool(row["is_admin"])))
 
 
-def _agy_env(own: bool) -> dict:
+def _agy_env(own_chat: int | None) -> dict:
     """The surroundings of one agy. Its vormir tools are found by VORMIR_MCP_URL: for a task in Vormir's own
-    Windows that is the tools of that session, so it can't reach the user's desktop."""
+    Windows (own_chat: its chat) that is the tools of that session, so it can't reach the user's desktop. The
+    chat's number follows the token, so the app knows which task is calling (desktop/connectors.js)."""
     env = dict(os.environ)
-    if own:
+    if own_chat is not None:
         env["VORMIR_MCP_URL"] = os.environ.get("VORMIR_OWN_MCP_URL", "")
-        env["VORMIR_MCP_TOKEN"] = os.environ.get("VORMIR_OWN_MCP_TOKEN", "")
+        env["VORMIR_MCP_TOKEN"] = os.environ.get("VORMIR_OWN_MCP_TOKEN", "") + format(int(own_chat), "016x")
     return env
 
 
-def _tell_own_windows(chat_id, phase: str, text: str = "") -> None:
+def _tell_own_windows(chat_id, query_id: str, phase: str, text: str = "") -> None:
     """Say to the desktop app that a reply in the chat of such a task began or ended (desktop/desk-own.js)."""
     import urllib.request
     url, token = os.environ.get("VORMIR_OWN_MCP_URL", "").strip(), os.environ.get("VORMIR_OWN_MCP_TOKEN", "")
     if not url:
         return
-    body = {"jsonrpc": "2.0", "id": 1, "method": "vormir/turn", "params": {"chat_id": chat_id, "phase": phase, "text": text[:2000]}}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "vormir/turn", "params": {"chat_id": chat_id, "query_id": query_id, "phase": phase, "text": text[:2000]}}
     ask = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(ask, timeout=5):
@@ -18613,7 +18614,7 @@ def _agy_start(binary: str, chat_id, model: str, agy_mode: str, workspace: Path,
     proc = _sp.Popen(
         cmd, cwd=str(workspace), stdout=_sp.PIPE, stderr=_sp.PIPE,
         stdin=_sp.PIPE if prompt is None else _sp.DEVNULL,
-        text=True, encoding="utf-8", errors="replace", bufsize=1, env=_agy_env(own),
+        text=True, encoding="utf-8", errors="replace", bufsize=1, env=_agy_env(chat_id if own else None),
         creationflags=(_sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0))
     return helios_session.Session(proc, _agy_session_key(chat_id, model, agy_mode, workspace),
                                   conversation_id)
@@ -18935,7 +18936,7 @@ def agy_producer(r: redis.Redis, args: dict):
     phase, said = "idle", ""
     try:
         if own:
-            _tell_own_windows(chat_id, "thinking")
+            _tell_own_windows(chat_id, query_id, "thinking")
         for event in _generate_turn_agy(r, args):
             if event.get("type") == "message":
                 phase, said = "done", event.get("text") or ""
@@ -18947,7 +18948,7 @@ def agy_producer(r: redis.Redis, args: dict):
     finally:
         release_generation(chat_id, query_id, args.get("_redis_url"))
         if own:
-            _tell_own_windows(chat_id, phase, said)
+            _tell_own_windows(chat_id, query_id, phase, said)
 
 
 def chat_producer_for(args: dict):

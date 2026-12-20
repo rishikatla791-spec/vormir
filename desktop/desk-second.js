@@ -25,8 +25,16 @@ const SIGN_IN_MS = 5 * 60000;
 const WORKER_MS = 60000;                 // a fresh session's desktop takes a while
 const TRY_MS = 1000;
 const OPEN_MS = 30000;
+const GREET_MS = 10000;
 
 const shell = (args) => spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, ...args], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+
+// What runs as administrator, after the user's Yes: in the command itself, so no other program can change it first.
+// It never lets another computer in.
+const ALLOW = `if ((Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server').fDenyTSConnections -ne 1) { exit 2 }
+Start-Service TermService
+Add-Type -Namespace V -Name W -MemberDefinition '[DllImport("wtsapi32.dll")] public static extern bool WTSEnableChildSessions(bool on);'
+if (-not [V.W]::WTSEnableChildSessions($true)) { exit 3 }`;
 
 /** Run one action of the script; answers its one line of JSON. */
 function ask(...args) {
@@ -70,7 +78,7 @@ class SecondDesktop extends EventEmitter {
   /** free(): bytes of free memory; run and tell start the window and ask the script (pretended in tests). */
   constructor({ free = () => os.freemem(), run = shell, tell = ask, needs = NEEDS_FREE } = {}) {
     super();
-    Object.assign(this, { free, run, tell, needs, phase: "off", shown: false, session: 0, window: null, pipe: "", server: null, control: null, starting: null, far: new Map(), opens: new Map(), next: 1, why: "" });
+    Object.assign(this, { free, run, tell, needs, phase: "off", shown: false, session: 0, window: null, pipe: "", server: null, control: null, starting: null, closing: null, opened: null, secret: "", far: new Map(), opens: new Map(), next: 1, why: "" });
   }
 
   state() { return { phase: this.phase, shown: this.shown, why: this.why }; }
@@ -81,8 +89,7 @@ class SecondDesktop extends EventEmitter {
   /** Ask Windows to: it shows its own box, and the user presses Yes. */
   async allow() {
     await new Promise((resolve) => {
-      const file = `'"${SCRIPT.replace(/'/g, "''")}"'`;
-      const line = `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${file},'-Do','allow'`;
+      const line = `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${Buffer.from(ALLOW, "utf16le").toString("base64")}'`;
       spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", line], { windowsHide: true, stdio: "ignore" }).on("close", resolve).on("error", resolve);
     });
     if (!(await this.allowed())) throw new Error("Windows wasn't allowed to open a second session, so nothing was changed.");
@@ -91,40 +98,68 @@ class SecondDesktop extends EventEmitter {
   /** Open it, and wait until Helios can work there. The user signs in, in its window. */
   start() {
     if (this.starting) return this.starting;
-    if (this.phase === "ready") return Promise.resolve();
+    if (this.phase === "ready" && !this.closing) return Promise.resolve();
     const free = this.free(), gb = (n) => (n / GB).toFixed(1);
     if (free < this.needs) return Promise.reject(new Error(`Vormir's own Windows needs about ${gb(this.needs)} GB of free memory, and ${gb(free)} GB is free. Close something, or sign out another account on this PC.`));
-    const mine = this.starting = this._start()
+    const run = this.opened = {}, mine = this.starting = Promise.resolve(this.closing).then(() => this._start(run))
       .catch(async (err) => { await this._close(err.message); throw err; })
       .finally(() => { if (this.starting === mine) this.starting = null; });
     return mine;
   }
-  async _start() {
+  async _start(run) {
+    const still = () => { if (this.opened !== run) throw new Error("Vormir's own Windows was closed while it opened."); };
+    still();
     this._to("opening");
-    if (!(await this.allowed())) throw Object.assign(new Error("Windows doesn't allow a second session yet."), { notAllowed: true });
-    await this._listen();
-    await this._open();
-    this._to("starting");
+    const allowed = await this.allowed();
+    still();
+    if (!allowed) throw Object.assign(new Error("Windows doesn't allow a second session yet."), { notAllowed: true });
     const joined = new Promise((resolve, reject) => { this._joined = resolve; this._lost = reject; });
     joined.catch(() => {});
+    await this._listen();
+    still();
+    await this._open();
+    still();
+    this._to("starting");
     let why = null;
     // Its Explorer may not be up yet: ask until the worker has come.
     for (const until = Date.now() + WORKER_MS; Date.now() < until && !this.control && this.window;) {
       try {
-        await this.tell("start", "-Pipe", this.pipe);
+        await this.tell("start", "-Pipe", this.pipe, "-Secret", this.secret);
         why = null;
         await Promise.race([joined, new Promise((r) => { setTimeout(r, WORKER_MS / 4).unref(); })]);
       } catch (err) { why = err; await new Promise((r) => setTimeout(r, TRY_MS)); }
     }
+    still();
     if (!this.control) throw new Error(`Vormir's own Windows opened, but nothing could be started in it${why ? `: ${why.message}` : "."}`);
     this._to("ready");
   }
 
-  // The pipe the worker comes to: only this account's programs may open it, and nobody else knows its name.
+  /** Other accounts on this PC can see a pipe's name and come to it. So nothing is said to whoever comes before they
+      give the secret, as their first line; only the worker was told it. then(io): it did. */
+  _greet(io, then) {
+    const want = Buffer.from(`${this.secret}\n`);
+    let got = Buffer.alloc(0);
+    const timer = setTimeout(() => io.destroy(), GREET_MS);
+    io.on("error", () => {}).once("close", () => clearTimeout(timer));
+    const hear = (chunk) => {
+      got = Buffer.concat([got, chunk]);
+      if (got.length < want.length) return;
+      io.removeListener("data", hear);
+      io.pause();
+      clearTimeout(timer);
+      if (!crypto.timingSafeEqual(got.subarray(0, want.length), want)) { io.destroy(); return; }
+      if (got.length > want.length) io.unshift(got.subarray(want.length));
+      then(io);
+    };
+    io.on("data", hear);
+  }
+
+  // The pipe the worker comes to.
   _listen() {
     this.pipe = `vormir-${crypto.randomBytes(16).toString("hex")}`;
+    this.secret = crypto.randomBytes(24).toString("hex");
     return new Promise((resolve, reject) => {
-      this.server = net.createServer((io) => {
+      this.server = net.createServer((coming) => this._greet(coming, (io) => {
         if (this.control) { io.destroy(); return; }
         this.control = io;
         let said = "";
@@ -132,9 +167,13 @@ class SecondDesktop extends EventEmitter {
           said += t;
           for (let nl; (nl = said.indexOf("\n")) >= 0; said = said.slice(nl + 1)) this._heard(said.slice(0, nl));
         });
-        io.on("error", () => {});
-        io.on("close", () => { if (this.control === io && this.phase === "ready") this._close("Vormir's own Windows was closed."); });
-      }).on("error", reject).listen(`\\\\.\\pipe\\${this.pipe}`, resolve);
+        io.on("close", () => {
+          if (this.control !== io) return;
+          this.control = null;
+          if (this.phase === "ready") this._close("Vormir's own Windows was closed.");
+        });
+        io.resume();
+      })).on("error", reject).listen(`\\\\.\\pipe\\${this.pipe}`, resolve);
     });
   }
   _heard(line) {
@@ -184,7 +223,7 @@ class SecondDesktop extends EventEmitter {
     const far = new FarProcess(() => send({ kill: id }));
     if (!this.control) { setImmediate(() => far.emit("error", new Error("Vormir's own Windows isn't open."))); return far; }
     this.far.set(id, far);
-    const door = net.createServer((io) => { door.close(); far._join(io); });
+    const door = net.createServer((coming) => this._greet(coming, (io) => { if (far.io) { io.destroy(); return; } door.close(); far._join(io); }));
     door.on("error", (err) => { this.far.delete(id); far.emit("error", err); });
     far.once("exit", () => door.close());
     // Only what differs from Vormir's own surroundings: the rest is that session's.
@@ -209,8 +248,14 @@ class SecondDesktop extends EventEmitter {
 
   /** Close it, with everything in it. What isn't saved there is lost, so it is only done when the work is over. */
   end() { return this._close(); }
-  async _close(why = "") {
+  _close(why = "") {
+    const before = this.closing || Promise.resolve(), mine = this.closing = before.then(() => this._closeNow(why)).finally(() => { if (this.closing === mine) this.closing = null; });
+    this.opened = null;               // whatever is still opening is for nothing
+    return mine;
+  }
+  async _closeNow(why) {
     const { window, control, server, session } = this, text = why || "Vormir's own Windows was closed.";
+    if (this.phase === "ready") this._to("closing");
     Object.assign(this, { window: null, control: null, server: null, session: 0, shown: false });
     if (this._lost) this._lost(new Error(text));
     const far = [...this.far.values()];

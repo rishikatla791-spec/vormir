@@ -20,8 +20,11 @@ const { Consent } = require("./desk-consent");
 const IDLE_MS = 10 * 60000;              // nothing to do and no window open there: it is closed
 const CONTROL_MS = 90000;                // how long a step waits while the user has that mouse
 const LOOK_MS = 15000;
+const BEGIN_MS = 60000;                  // how long the page may take to send a task
 const MAX_WAITING = 10;
-const NOT_HERE = new Set(["desktop_instant", "desktop_show"]);      // these are about the user's own screen
+// About the user's own screen, or the whole PC: volume, brightness, Wi-Fi and what is playing are the same for both.
+const NOT_HERE = new Set(["desktop_instant", "desktop_show", "desktop_system", "desktop_media"]);
+const ONLY_LOOKS = new Set(["info", "processes"]);
 
 // "in your own windows, make ...", "make ... in your own windows", "in the background: make ..."
 const PLACE = "(?:in|on|inside) (?:your|its|vormir'?s|the) (?:own |second |other )?(?:windows|desktop|computer|space)";
@@ -68,6 +71,12 @@ class OwnHelper extends DeskHelper {
   }
 }
 
+/** The helper for the PC itself, for looking only: a task here must not turn down the user's sound, nor end their helper. */
+const lookOnly = (system) => ({ start: async () => {}, kill() {}, call: async (op, args, ms) => {
+  if (!system || !ONLY_LOOKS.has(op)) throw new Error("That would change the user's own PC while they work on it, so it isn't done from Vormir's own Windows.");
+  return system.call(op, args, ms);
+} });
+
 // Nothing is drawn over the user's screen for what happens there.
 const NO_LAYERS = Object.freeze({ show() {}, hide() {}, state() {}, effect() {}, clearPath() {}, cancelAsk() {}, ask: async () => false, handles: () => new Set() });
 
@@ -86,19 +95,20 @@ class OwnDesk extends EventEmitter {
   /** second: the SecondDesktop. rules(): the user's rules for apps. system, files, service: shared with the user's
       desktop (they touch no window). begin(task): has the page make the chat and send it; halt(queryId): has it stopped.
       notify({ title, body, chatId }). */
-  constructor({ second, rules, system, files, service, dataDir, begin, halt, notify, now = () => Date.now(), idleMs = IDLE_MS }) {
+  constructor({ second, rules, system, files, service, dataDir, begin, halt, notify, now = () => Date.now(), idleMs = IDLE_MS, beginMs = BEGIN_MS }) {
     super();
     const dir = () => { const d = path.join(dataDir(), "own"); fs.mkdirSync(d, { recursive: true }); return d; };
-    Object.assign(this, { second, rules, begin, halt, notify, now, idleMs, dir });
-    Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null });
+    Object.assign(this, { second, rules, begin, halt, notify, now, idleMs, beginMs, dir });
+    Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, sending: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null });
 
+    const pc = lookOnly(system);
     this.browser = new OwnBrowser({ dir, open: (file, args) => second.open(file, args) });
     this.helper = new OwnHelper(second, this.browser);
     const office = new DeskHelper({ script: path.join(__dirname, "desk-office.ps1"), spawn: (...a) => second.spawn(...a) });
     const painter = new Painter({ start: (...a) => second.spawn(...a), look: runThere(second) });
-    this.desktop = new DesktopConnector({ helper: this.helper, system, office, painter, hud: NO_LAYERS, dataDir: dir, send: () => this._emit(), selfPids: () => new Set(), alone: true });
+    this.desktop = new DesktopConnector({ helper: this.helper, system: pc, office, painter, hud: NO_LAYERS, dataDir: dir, send: () => this._emit(), selfPids: () => new Set(), alone: true });
     this.office = office;
-    this.quick = new QuickTools({ desktop: this.desktop, system, office, service, files,
+    this.quick = new QuickTools({ desktop: this.desktop, system: pc, office, service, files,
       open: async (p) => { await second.open(p); return ""; },
       openLink: async (url) => { const b = /^https?:/i.test(url) && this.browser.find(); if (b) await this.browser.show(b, url); else await second.open(url); } });
     this.desktop.quick = this.quick;
@@ -149,7 +159,9 @@ class OwnDesk extends EventEmitter {
     const t = this.waiting[0];
     try { await this.open(); } catch (err) {
       // Windows hasn't been asked yet: the task waits for the user's Yes. Anything else ends it.
-      if (!err.notAllowed) { this.waiting = this.waiting.filter((x) => x !== t); this._done(t, false, err.message); }
+      if (err.notAllowed) return;
+      if (this.waiting.includes(t)) { this.waiting = this.waiting.filter((x) => x !== t); this._done(t, false, err.message); }
+      this._go();
       return;
     }
     if (this.doing || this.waiting[0] !== t) { if (!this.doing) this._go(); return; }
@@ -158,6 +170,9 @@ class OwnDesk extends EventEmitter {
     this._consent(new Consent());
     this.consent.said(t.text, { overheard: t.overheard });
     this._emit();
+    clearTimeout(this.sending);
+    this.sending = setTimeout(() => { if (this.doing && this.doing.id === t.id && this.doing.chatId === null) this._over(false, "Vormir's page didn't take the task. Open Vormir and give it again."); }, this.beginMs);
+    if (this.sending.unref) this.sending.unref();
     this.begin({ id: t.id, text: t.text });
   }
 
@@ -173,7 +188,7 @@ class OwnDesk extends EventEmitter {
 
   /** The page sent the message of a task (id), or the user wrote again in its chat (no id). */
   began({ id = null, chatId, queryId }) {
-    if (!this.doing || (id !== null && this.doing.id !== id)) return;
+    if (!this.doing || (id !== null ? this.doing.id !== id : this.doing.chatId !== chatId)) { if (queryId) this.halt(queryId); return; }
     this.doing = { ...this.doing, chatId, queryId };
     this.consents.set(chatId, this.consent);
     this._emit();
@@ -198,20 +213,23 @@ class OwnDesk extends EventEmitter {
     return t.id;
   }
 
-  /** The server: a reply in a task's chat began ("thinking") or ended ("done", "failed", "idle"). */
-  turn(chatId, phase, text = "") {
+  /** The server: the reply queryId in a task's chat began ("thinking") or ended ("done", "failed", "idle"). */
+  turn(chatId, queryId, phase, text = "") {
     if (!this.doing) return;
-    if (phase === "thinking" && [null, chatId].includes(this.doing.chatId)) { this.doing = { ...this.doing, chatId }; this.consents.set(chatId, this.consent); this.desktop.asked(); this._emit(); return; }
+    if (phase === "thinking" && [null, chatId].includes(this.doing.chatId)) { this.doing = { ...this.doing, chatId, queryId: this.doing.queryId || queryId }; this.consents.set(chatId, this.consent); this.desktop.asked(); this._emit(); return; }
     // Only the end of this task's own reply: one that was stopped may still be reporting.
-    if (this.doing.chatId !== chatId || phase === "thinking") return;
+    if (this.doing.chatId !== chatId || this.doing.queryId !== queryId || phase === "thinking") return;
     this._over(phase === "done", text || (phase === "idle" ? "It was stopped." : ""));
   }
+  /** Only the Helios of the task under way may use the tools here, not one that was stopped but hasn't noticed. */
+  mayUse(chatId) { return !!this.doing && this.doing.chatId === chatId; }
   /** Vormir's server went away while it worked. */
   lost() { if (this.doing) this._over(false, "Vormir's server restarted while it worked. Ask again."); }
 
   _over(ok, text) {
     const t = this.doing;
     if (!t) return;
+    clearTimeout(this.sending);
     this.doing = null;
     this.turnAbort.abort();
     this.turnAbort = new AbortController();
@@ -260,8 +278,10 @@ class OwnDesk extends EventEmitter {
   }
   /** Sign out there. What isn't saved in it is lost, so only the user, or an empty desktop, closes it. */
   async close() {
-    if (this.doing) this.stop();
+    const left = this.waiting;
     this.waiting = [];
+    if (this.doing) this.stop();
+    for (const t of left) this._done(t, false, "Vormir's own Windows was closed before it began.");
     await this.second.end();
     this._emit();
   }

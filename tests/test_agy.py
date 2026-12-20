@@ -629,9 +629,9 @@ class OwnWindowsTasks(AgyProvider):
     def test_it_gets_the_other_desktops_tools_and_says_when_it_is_over(self):
         _, notified = self.turn(self.GOOD)
         command, env = self.started[0]
-        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:2/mcp", "own"))
+        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:2/mcp", "own" + "0" * 15 + "1"))
         self.assertIn(A.AGY_OWN_NOTE, command[1])
-        self.assertEqual(self.told, [(1, "thinking"), (1, "done", "Drawn.")])
+        self.assertEqual(self.told, [(1, "q", "thinking"), (1, "q", "done", "Drawn.")])
         self.assertFalse(notified)
 
     def test_an_ordinary_chat_is_as_before(self):
@@ -644,8 +644,8 @@ class OwnWindowsTasks(AgyProvider):
     def test_stopped_or_failed(self):
         self.turn(self.GOOD, stop=True)
         self.turn([init("c"), _line({"event": "result", "result": {"status": "ERROR", "error": "quota", "conversation_id": "c"}})])
-        self.assertEqual([t[1] for t in self.told], ["thinking", "idle", "thinking", "failed"])
-        self.assertIn("quota", self.told[-1][2])
+        self.assertEqual([t[2] for t in self.told], ["thinking", "idle", "thinking", "failed"])
+        self.assertIn("quota", self.told[-1][3])
 
     def test_the_chat_is_made_only_where_it_can_work(self):
         with self.app.test_client() as client:

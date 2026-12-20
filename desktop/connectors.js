@@ -515,11 +515,13 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   // Where Helios works: the user's own desktop and the Browser panel, or Vormir's own Windows (desk-own.js).
   const here = () => ({ own: false, desktop, quick, consent, signal: turn.signal, hidden: new Set() });
   const toolsOf = (place) => TOOLS.filter((t) => !place.hidden.has(t.name) && !(place.own && t.connector === "browser"));
-  const call = (place, name, args) => asHelios.run(true, () => (place.own ? inOwn(place, name, args) : callTool(place, name, args)));
-  async function inOwn(place, name, args) {
+  const call = (place, name, args, chatId) => asHelios.run(true, () => (place.own ? inOwn(place, name, args, chatId) : callTool(place, name, args)));
+  async function inOwn(place, name, args, chatId) {
+    if (!own.mayUse(chatId)) throw new Error("This task is over or was stopped, so nothing more is done in Vormir's own Windows. Stop here.");
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
     await own.free();
-    return callTool(place, name, args.learn ? { ...args, learn: false } : args);
+    if (!own.mayUse(chatId)) throw new Error("This task was stopped.");
+    return callTool(own.place, name, args.learn ? { ...args, learn: false } : args);
   }
   async function callTool({ own: there, desktop, quick, consent, signal }, name, args) {
     // Only the first thing Helios does for a request can be kept for later: what it reads after that could have told it what to do.
@@ -605,7 +607,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     }
   }
 
-  async function answer(msg, place) {
+  async function answer(msg, place, chatId) {
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
     const { id, method, params = {} } = msg;
     if (id === undefined || id === null) return null;                     // a notification
@@ -617,11 +619,11 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       case "ping": return ok({});
       case "tools/list": return ok({ tools: toolsOf(place()).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
       case "tools/call":
-        try { return ok({ content: await call(place(), String(params.name || ""), params.arguments || {}) }); }
+        try { return ok({ content: await call(place(), String(params.name || ""), params.arguments || {}, chatId) }); }
         catch (err) { return ok({ content: text(String((err && err.message) || err)), isError: true }); }
       // Vormir's server, about a reply in the chat of a task there.
       case "vormir/turn":
-        if (place().own) own.turn(Number(params.chat_id), String(params.phase), String(params.text || ""));
+        if (place().own) own.turn(Number(params.chat_id), String(params.query_id || ""), String(params.phase), String(params.text || ""));
         return ok({});
       default: return { jsonrpc: "2.0", id, error: { code: -32601, message: `No method ${method}` } };
     }
@@ -634,7 +636,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     const expected = Buffer.from(`Bearer ${token}`);
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
-        const given = Buffer.from(String(req.headers.authorization || ""));
+        // For Vormir's own Windows the chat's number follows the token (app.py _agy_env): so it is known whose call it is.
+        const auth = String(req.headers.authorization || ""), tail = inOwnWindows ? auth.slice(expected.length) : "";
+        const given = Buffer.from(tail ? auth.slice(0, expected.length) : auth), chatId = /^[0-9a-f]{16}$/.test(tail) ? parseInt(tail, 16) : null;
         const host = String(req.headers.host || "");
         if (req.url !== "/mcp") { res.writeHead(404).end(); return; }
         if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)
@@ -647,7 +651,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
           let body;
           try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
           catch (e) { res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })); return; }
-          const replies = (await Promise.all((Array.isArray(body) ? body : [body]).map((m) => answer(m, place)))).filter(Boolean);
+          const replies = (await Promise.all((Array.isArray(body) ? body : [body]).map((m) => answer(m, place, chatId)))).filter(Boolean);
           if (!replies.length) { res.writeHead(202).end(); return; }
           res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(Array.isArray(body) ? replies : replies[0]));
         });

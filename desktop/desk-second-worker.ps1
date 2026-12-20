@@ -1,7 +1,7 @@
 # Vormir's hand in its own Windows: runs in the second session, and starts there the programs Vormir asks for
 # (desk-helper.ps1, paint.py), with their input and output carried over a named pipe. It does nothing by itself, and
 # ends, with everything it started, when Vormir does. desk-second.js is the other side.
-param([Parameter(Mandatory)][string]$Pipe, [int]$Session = -1)
+param([Parameter(Mandatory)][string]$Pipe, [Parameter(Mandatory)][string]$Secret, [int]$Session = -1)
 Add-Type -ReferencedAssemblies System.Web.Extensions, System.Core -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -17,7 +17,10 @@ public static class SecondWorker
 {
     static readonly Dictionary<int, Process> Running = new Dictionary<int, Process>();
     static readonly object Lock = new object();
+    static readonly HashSet<int> Asked = new HashSet<int>();
     static StreamWriter say;
+    static string secret;
+    static readonly HashSet<int> Stopped = new HashSet<int>();     // told to end before it had begun
 
     static void Tell(object o)
     {
@@ -28,6 +31,10 @@ public static class SecondWorker
     {
         var p = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         p.Connect(15000);
+        // Vormir says nothing to anyone who doesn't know this.
+        var hello = Encoding.ASCII.GetBytes(secret + "\n");
+        p.Write(hello, 0, hello.Length);
+        p.Flush();
         return p;
     }
     // One argument as Windows programs read them: quoted, with the backslashes before a quote doubled.
@@ -64,7 +71,9 @@ public static class SecondWorker
                 foreach (var e in (Dictionary<string, object>)env) info.EnvironmentVariables[e.Key] = Convert.ToString(e.Value);
             if (r.TryGetValue("cwd", out cwd) && cwd != null) info.WorkingDirectory = (string)cwd;
             p = Process.Start(info);
-            lock (Running) Running[id] = p;
+            bool over;
+            lock (Running) { Running[id] = p; over = Stopped.Remove(id); }
+            if (over) End(p);
             string last = "";
             p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) last = e.Data; };
             p.BeginErrorReadLine();
@@ -83,7 +92,7 @@ public static class SecondWorker
             if (p != null) End(p);
             Tell(new { exit = id, code = -1, why = e.Message });
         }
-        finally { lock (Running) Running.Remove(id); }
+        finally { lock (Running) { Running.Remove(id); Asked.Remove(id); Stopped.Remove(id); } }
     }
     // As a double-click would: a document in its program, an address in its app. It goes on without Vormir.
     static void Open(int id, Dictionary<string, object> r)
@@ -106,8 +115,9 @@ public static class SecondWorker
         }
         catch (Exception) { }
     }
-    public static void Run(string pipe)
+    public static void Run(string pipe, string known)
     {
+        secret = known;
         var me = Process.GetCurrentProcess();
         using (var control = Join(pipe))
         {
@@ -123,7 +133,8 @@ public static class SecondWorker
                     if (r.ContainsKey("kill"))
                     {
                         Process p;
-                        lock (Running) Running.TryGetValue(Convert.ToInt32(r["kill"]), out p);
+                        int gone = Convert.ToInt32(r["kill"]);
+                        lock (Running) { if (!Running.TryGetValue(gone, out p) && Asked.Contains(gone)) Stopped.Add(gone); }
                         if (p != null) End(p);
                     }
                     else if (r.ContainsKey("open"))
@@ -134,6 +145,7 @@ public static class SecondWorker
                     else if (r.ContainsKey("start"))
                     {
                         int id = Convert.ToInt32(r["start"]);
+                        lock (Running) Asked.Add(id);
                         new Thread(() => Start(pipe, id, r)) { IsBackground = true }.Start();
                     }
                 }
@@ -148,4 +160,4 @@ public static class SecondWorker
 '@
 $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId
 if ($Session -ge 0 -and $Session -ne $mine) { exit 1 }           # never in the user's own session by mistake
-[SecondWorker]::Run($Pipe)
+[SecondWorker]::Run($Pipe, $Secret)

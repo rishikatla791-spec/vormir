@@ -103,3 +103,49 @@ test("if it is closed while Helios works there, the helper ends with it and it s
   assert.match(s.why, /was closed/);
   await assert.rejects(helper.call("ping"));
 });
+
+test("nobody gets in without the secret, and they don't keep the worker out", onWindows, async (t) => {
+  const net = require("node:net"), { s, worker } = second();
+  cleanUp(t, worker);
+  const begun = s.start();
+  assert.ok(await until(() => s.server && s.server.listening));
+  const stranger = net.connect(`\\\\.\\pipe\\${s.pipe}`);
+  let heard = "", gone = false;
+  stranger.on("data", (d) => { heard += d; }).on("close", () => { gone = true; }).on("error", () => {});
+  stranger.write(`${"0".repeat(48)}\n{"hello":1}\n`);
+  await begun;
+  assert.ok(await until(() => gone));
+  assert.deepEqual([heard, s.phase], ["", "ready"]);
+  await s.end();
+});
+
+test("closed while it opens: it stays closed; opened while it closes: it opens afterwards", onWindows, async (t) => {
+  const a = second();
+  cleanUp(t, a.worker);
+  const opening = a.s.start();
+  await a.s.end();
+  await assert.rejects(opening, /closed while it opened/);
+  assert.deepEqual([a.s.phase, a.s.window], ["off", null]);
+  const b = second();
+  cleanUp(t, b.worker);
+  await b.s.start();
+  const closing = b.s.end();
+  const again = b.s.start();
+  await closing;
+  // The pretended window can be opened only once, so it is enough that it asks for a new one.
+  again.catch(() => {});
+  assert.ok(await until(() => b.log.filter((x) => x === "check").length === 2));
+  await b.s.end();
+});
+
+test("ended before it had begun: it ends all the same", onWindows, async (t) => {
+  const { s, worker } = second();
+  cleanUp(t, worker);
+  await s.start();
+  for (let i = 0; i < 5; i += 1) {
+    const p = s.spawn(process.execPath, ["-e", "setInterval(()=>{},1e3)"]), gone = new Promise((r) => p.on("exit", r));
+    setTimeout(() => p.kill(), i);
+    await gone;
+  }
+  await s.end();
+});
