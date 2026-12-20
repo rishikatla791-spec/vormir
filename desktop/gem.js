@@ -12,6 +12,7 @@
   // Which stone each state shows, the light it gives off, and the colour of its hottest part.
   const STONES = {
     ready:      { stone: "space",   glow: [0.07, 0.38, 1.00], hot: [0.45, 0.80, 1.00] },
+    listening:  { stone: "space",   glow: [0.07, 0.38, 1.00], hot: [0.45, 0.80, 1.00] },
     thinking:   { stone: "mind",    glow: [1.00, 0.66, 0.05], hot: [1.00, 0.93, 0.55] },
     acting:     { stone: "soul",    glow: [1.00, 0.33, 0.04], hot: [1.00, 0.78, 0.40] },
     paused:     { stone: "power",   glow: [0.66, 0.10, 1.00], hot: [1.00, 0.62, 1.00] },
@@ -23,6 +24,7 @@
      light breathes. drift: how far it floats. motes: sparks circling it, and their speed. */
   const MOODS = {
     ready:      { spin: 0.55, life: 0.92, beat: 0.9, drift: 1,    motes: 0,    rush: 1 },
+    listening:  { spin: 0.30, life: 1.20, beat: 1.6, drift: 0.4,  motes: 0.5,  rush: 1.4 },
     thinking:   { spin: 1.00, life: 1.00, beat: 2.2, drift: 0.8,  motes: 1,    rush: 2.1 },
     acting:     { spin: 2.10, life: 1.25, beat: 4.2, drift: 0.5,  motes: 0.75, rush: 4.6 },
     paused:     { spin: 0.12, life: 0.45, beat: 0.6, drift: 0.45, motes: 0,    rush: 0.4 },

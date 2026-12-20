@@ -16,7 +16,8 @@
     if (!ev || ev.type !== "ask") return;
     $("ask").textContent = ev.title || "take a step on this PC";
     $("why").textContent = ev.reason || "";
-    document.documentElement.style.setProperty("--secs", `${Math.max(5, Number(ev.seconds) || 90)}s`);
+    document.documentElement.style.setProperty("--secs", `${Math.max(1, Number(ev.seconds) || 90)}s`);
+    if (ev.countdown) { $("who").textContent = "You said"; $("deny").textContent = "Cancel"; $("allow").textContent = "Do it now"; $("stop").hidden = true; }
   });
   $("allow").addEventListener("click", () => answer(true));
   $("deny").addEventListener("click", () => answer(false));

@@ -45,6 +45,17 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
     onHalt: listen("desktop:halt"),
     onStopped: listen("connector:desktop-stopped"),
   },
+  voice: {
+    state: () => ipcRenderer.invoke("voice:state"),
+    set: (changes) => ipcRenderer.invoke("voice:set", changes),
+    install: (model) => ipcRenderer.invoke("voice:install", String(model)),
+    cancelInstall: () => ipcRenderer.invoke("voice:cancel-install"),
+    remove: (model) => ipcRenderer.invoke("voice:remove", String(model)),
+    tryOnce: () => ipcRenderer.invoke("voice:try"),
+    hearVoice: (text) => ipcRenderer.invoke("voice:hear-voice", String(text)),
+    onProgress: listen("voice:progress"),
+    onHandsFree: listen("voice:hands-free"),
+  },
   browser: {
     show: (bounds) => ipcRenderer.invoke("browser:show", bounds),
     hide: () => ipcRenderer.invoke("browser:hide"),

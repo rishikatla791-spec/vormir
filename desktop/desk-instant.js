@@ -14,6 +14,7 @@ const { asked } = require("./desk-recipes");
 const { SITES } = require("./desk-names");
 const { daysTo } = require("./desk-answers");
 const { MORE, SENDS } = require("./desk-instant-more");
+const { RISKY_KEYS } = require("./desk-policy");
 
 const PLAN_MS = 2500;
 const OPEN_SHOWN_MS = 900;             // how long the last "open" waits to say the window is there
@@ -29,6 +30,9 @@ const STOPPED = /stopped or paused|pressed Stop|said no to|is paused \(|connecto
 const PLAIN = /^(?:Nothing (?:from .+ )?is playing|This PC has no|This display|.+ isn't open\.$|.+ has \d+ windows open)/;
 // Only when the user types it: a page or a message could talk Helios into these.
 const USERS_ONLY = new Set(["install", "update_app", "power", "sleep", "screen_off", "project", "force_close", "zip", "unzip", "tidy", "untidy"]);
+// What can't be taken back, if it was misheard. Enter and closing a tab are said on purpose, and a tab comes back.
+const EASY_KEYS = new Set(["enter", "ctrl+w", "ctrl+f4"]);
+const GRAVE = (s) => (USERS_ONLY.has(s.do) && s.action !== "cancel") || (s.do === "whatsapp" && !!s.text) || (s.do === "press" && SENDS.test(s.name)) || (s.do === "window" && s.action === "close") || (s.do === "key" && RISKY_KEYS.has(s.keys) && !EASY_KEYS.has(s.keys));
 const SKY = { 0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
   61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "light showers", 81: "showers", 82: "heavy showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail" };
 
@@ -69,11 +73,12 @@ class Instant {
     return parse(text, { ...base, apps: [].concat(apps || []), windows: open });
   }
 
-  /** from: "bar" or "chat", where the user wrote it, or "helios", using it as one of its tools. */
-  async handle(text, { from = "bar" } = {}) {
+  /** from: "bar" or "chat", where the user wrote it, or "helios", using it as one of its tools.
+      sure(): for what was said aloud and may have been misheard: asked before a step that can't be undone. */
+  async handle(text, { from = "bar", sure = null } = {}) {
     const started = performance.now();
     // One at a time: the bar and the chat could both ask.
-    const turn = this.last.then(() => this._handle(text, from, started));
+    const turn = this.last.then(() => this._handle(text, from, started, sure));
     this.last = turn.catch(() => {});
     this.running += 1;
     try {
@@ -84,7 +89,7 @@ class Instant {
     } finally { this.running -= 1; }
   }
 
-  async _handle(text, from, started) {
+  async _handle(text, from, started, sure) {
     const ms = () => Math.round(performance.now() - started), said = bare(text);
     const mine = from === "helios" || !said ? null : this._own(said, from);
     if (mine) return { handled: true, reply: mine, ms: ms() };
@@ -98,6 +103,7 @@ class Instant {
       try { return (await this._learned(said, ms)) || { handled: false }; } catch (err) { return { handled: false, note: `The way this was done before didn't work: ${err.message}` }; }
     }
     if (from === "helios" && steps.some((s) => USERS_ONLY.has(s.do) && s.action !== "cancel")) return { handled: false, note: `That is done only when the user types it in Vormir: "${said}". Nothing was done. Tell the user, if they asked for it.` };
+    if (sure && steps.some(GRAVE) && !(await sure())) return { handled: true, reply: "Cancelled. Nothing was done.", ms: ms() };
     const done = [];
     for (const [i, step] of steps.entries()) {
       try { done.push(await this.DO[step.do].call(this, step, { last: i === steps.length - 1, before: steps.slice(0, i).reverse().find((s) => s.opens) })); } catch (err) {

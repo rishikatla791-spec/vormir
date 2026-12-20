@@ -26,6 +26,7 @@ const CLOSE_BY = 160;
 const LINGER_MS = 450;               // how long the bar stays once the pointer has left
 const MARGIN = 10;                   // this close to the bar still counts as on it
 const CLEAR_MS = 1500;               // how long clicks go through after Helios clicks under it
+const ANSWER_MS = 4000;              // how long what came of a spoken request can be read
 const GOODBYE_MS = 2400;             // the red stone, before it goes (bar-stage.js)
 const MAX_ASK = 8000;
 
@@ -36,7 +37,7 @@ function touches(p, open, width, margin = 0) {
 }
 
 class DeskBar {
-  constructor({ protect, onAsk, onHalt, onResume, onClose, onOpenApp, onLeave, onWriting = () => {} }) {
+  constructor({ protect, onAsk, onHalt, onResume, onClose, onOpenApp, onLeave, onWriting = () => {}, onTalk = () => {} }) {
     this.protect = protect;
     this.onLeave = onLeave;
     this.win = null;
@@ -49,6 +50,8 @@ class DeskBar {
     this.near = false;
     this.catching = null;              // the window takes the mouse (null: not set yet)
     this.leftAt = 0;
+    this.talking = false;              // the user is speaking to Vormir
+    this.holdUntil = 0;                // the bar stays at least until then, so an answer can be read
     this.watch = this.clearTimer = this.goodbye = null;
 
     const on = (channel, fn) => ipcMain.on(channel, (e, ...args) => {
@@ -64,6 +67,7 @@ class DeskBar {
     on("bar:close", () => onClose());
     on("bar:open-app", () => onOpenApp());
     on("bar:leave", () => this._leave());
+    on("bar:talk", () => onTalk());
     on("bar:writing", (yes) => { this.writing = yes === true; if (this.writing) onWriting(); });
     screen.on("display-metrics-changed", () => this._place());
     screen.on("display-removed", () => this._place());
@@ -105,7 +109,7 @@ class DeskBar {
   _sync() {
     if (!this._alive() || !this.ready) return;
     if (this.last) this.win.webContents.send("bar:state", this.last);
-    if (this.covered) {
+    if (this.covered && !this.talking) {
       this._fold();
       this.win.webContents.send("bar:shown", false);
       this.win.hide();
@@ -138,21 +142,31 @@ class DeskBar {
   }
   // The bar stays while the pointer is on it or the user is writing.
   _linger(p, width) {
-    if ((this.writing && this.win.isFocused()) || touches(p, true, width, MARGIN)) { this.leftAt = 0; return; }
+    if (this.talking || Date.now() < this.holdUntil || (this.writing && this.win.isFocused()) || touches(p, true, width, MARGIN)) { this.leftAt = 0; return; }
     if (!this.leftAt) this.leftAt = Date.now();
     else if (Date.now() - this.leftAt >= LINGER_MS) this._leave();
   }
 
   /* --- the bar ------------------------------------------------------------------ */
-  _open() {
-    if (this.open || this.covered || !this.ready || (this.last && this.last.bye)) return;
+  // quiet: opened by the voice. The focus stays in the app the user is in, so what they ask for happens there.
+  _open({ quiet = false } = {}) {
+    if (this.open || (this.covered && !this.talking) || !this.ready || (this.last && this.last.bye)) return;
     this.open = true;
     this.leftAt = 0;
-    this.win.focus();
-    this.win.webContents.focus();
-    this.win.webContents.send("bar:open", true);
+    if (!quiet) { this.win.focus(); this.win.webContents.focus(); }
+    this.win.webContents.send("bar:open", true, quiet);
     this._look();
   }
+  /** The user is speaking, or has finished. The bar opens to show the words, and stays a moment for the answer. */
+  listen(on) {
+    if (on === this.talking) return;
+    this.talking = on;
+    if (!on) this.holdUntil = Date.now() + ANSWER_MS;
+    this._sync();
+    if (on) this._open({ quiet: true });
+  }
+  /** How loud they are, 0 to 1: the ring round the stone follows it. */
+  level(l) { if (this._alive() && this.ready) this.win.webContents.send("bar:level", l); }
   _fold() {
     if (!this.open || !this._alive()) return;
     this.open = false;
@@ -170,6 +184,8 @@ class DeskBar {
   hide() {
     if (!this._alive()) return;
     this.state({ state: "terminated", line: "Desktop is off", bye: true });
+    this.talking = false;
+    this.holdUntil = 0;
     this._leave();
     clearTimeout(this.goodbye);
     this.goodbye = setTimeout(() => this.destroy(), GOODBYE_MS);
@@ -192,7 +208,7 @@ class DeskBar {
     this.last = {
       state: s.state, stone: FILES[s.state], label: LABELS[s.state], acting: s.acting || "",
       line: s.paused ? `Paused: ${s.paused}` : s.line || "",
-      busy: s.state === "thinking" || s.state === "acting", shortcut: s.shortcut || "", bye: s.bye === true,
+      busy: s.state === "thinking" || s.state === "acting", voice: s.voice || null, talkKey: s.talkKey || "", shortcut: s.shortcut || "", bye: s.bye === true,
     };
     this._sync();
   }

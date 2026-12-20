@@ -36,10 +36,10 @@ function aloud(text) {
 
 class Voice {
   /** speech: desk-speech.js. tell(o): does something in the voice window. settings(): desk-voice-settings.js's.
-      prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onHandsFree(on). */
-  constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
-    Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onHandsFree, now });
-    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, said: 0 });
+      prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onLevel(0 to 1), onHandsFree(on). */
+  constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onLevel = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
+    Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onLevel, onHandsFree, now });
+    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null });
   }
 
   get listening() { return this.phase === "opening" || this.phase === "listening"; }
@@ -78,6 +78,7 @@ class Voice {
   cancel() {
     this.hush();
     this._drop();
+    this._tried("");
     this.held = false;
     this.id += 1;
     this.tell({ do: "close" });
@@ -109,10 +110,10 @@ class Voice {
     if (ev.type === "gone") { if (this.phase !== "off" || this.speaking) { this.speaking = 0; this.hands = false; this._drop(); this._to("off"); this.onHandsFree(false); this.onNote("The microphone window stopped. Try again."); } return; }
     if (ev.id !== this.id) return;
     if (ev.type === "open") this._to("listening", this.words);
-    else if (ev.type === "level") this.level = ev.level;
+    else if (ev.type === "level") this.onLevel(this.level = ev.level);
     else if (ev.type === "sofar") this._sofar(ev);
     else if (ev.type === "clip") this._clip(ev);
-    else if (ev.type === "failed") { this._drop(); this.hands = false; this.onHandsFree(false); this._to("off"); this.onNote(ev.why); }
+    else if (ev.type === "failed") { this._drop(); this.hands = false; this.onHandsFree(false); this._to("off"); this._tried(""); this.onNote(ev.why); }
   }
 
   async _read(samples) {
@@ -135,7 +136,7 @@ class Voice {
   async _clip({ samples, voicedMs, spoke }) {
     const { id, early, hands } = this;
     this.held = false;
-    if (!spoke) { if (!hands) { this._to("off"); this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
+    if (!spoke) { if (!hands) { this._to("off"); if (!this._tried("")) this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
     if (!hands) this._to("hearing", this.words);
     let text = "";
     try {
@@ -144,6 +145,7 @@ class Voice {
     } catch (err) {
       if (id !== this.id) return;
       if (!this.hands) this._to("off");
+      this._tried("");
       this.onNote(err.message);
       return;
     }
@@ -160,13 +162,20 @@ class Voice {
     this._said(rest);
   }
 
+  /** Listen once and answer the words, doing nothing with them: the settings' "Try it". */
+  tryOnce() {
+    this.cancel();
+    return new Promise((resolve) => { this.trial = resolve; this._begin(false); if (!this.listening) this._tried(""); });
+  }
+  _tried(text) { const f = this.trial; this.trial = null; if (f) f(text); return !!f; }
+
   _said(text) {
+    if (this._tried(text)) return;
     const plain = bare(text.replace(NAME, ""));
     if (!plain) { this.onNote("I didn't catch that. Try again."); return; }
     if (HUSH.test(plain)) { this.hush(); return; }
     if (SLEEP.test(plain)) { this.setHandsFree(false); this.onNote("Hands-free is off."); return; }
     if (STOP.test(plain)) { this.onStop(); return; }
-    this.said += 1;
     this.onSaid(text);
   }
 
@@ -197,4 +206,10 @@ class Voice {
   }
 }
 
-module.exports = { Voice, aloud, NAME };
+/** "hands-free on", typed or said: true, "hands-free off": false, anything else: null. */
+function handsFreeAsked(text) {
+  const t = bare(String(text).replace(NAME, ""));
+  return /^(?:turn on hands[- ]?free(?: mode)?|hands[- ]?free(?: mode)?(?: on)?|start listening|keep listening)$/i.test(t) ? true : SLEEP.test(t) ? false : null;
+}
+
+module.exports = { Voice, aloud, handsFreeAsked, NAME };

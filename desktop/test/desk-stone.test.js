@@ -10,7 +10,7 @@ const idle = { enabled: true, halted: false, paused: null, waiting: null, acting
 const at = (over, now = 100) => stoneState({ ...idle, ...over }, now);
 
 test("each state shows its own stone, and every picture is there", () => {
-  assert.deepEqual({ ...FILES }, { ready: "space.png", thinking: "mind.png", acting: "soul.png", paused: "power.png",
+  assert.deepEqual({ ...FILES }, { ready: "space.png", listening: "space.png", thinking: "mind.png", acting: "soul.png", paused: "power.png",
     completed: "time.png", terminated: "reality.png", off: null });
   for (const state of Object.keys(LABELS)) {
     assert.ok(fs.existsSync(path.join(__dirname, "..", "assets", "helios", "stones", FILES[state])), state);

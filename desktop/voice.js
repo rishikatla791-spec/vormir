@@ -11,10 +11,19 @@
   const LEVEL_MS = 70;
   const KEEP_MS = 600, FORGET_MS = 2500; // hands-free: silence isn't kept
   let mic = null;                        // { id, stream, context, ear, chunks, auto, stay, ... }
+  let sound = null;                      // the sound system, made ready before it is needed: setting it up takes the first words
   let line = 0;                          // which thing is being said: an older one ending says nothing
 
-  const close = (m) => { if (!m) return; m.closed = true; for (const t of m.stream ? m.stream.getTracks() : []) t.stop(); if (m.context) m.context.close().catch(() => {}); if (mic === m) mic = null; };
+  const close = (m) => { if (!m) return; m.closed = true; for (const t of m.stream ? m.stream.getTracks() : []) t.stop(); if (m.source) m.source.disconnect(); if (m.tap) m.tap.disconnect(); if (mic === m) { mic = null; if (sound) sound.then((c) => { if (!mic) c.suspend(); }).catch(() => {}); } };
   const fresh = (m) => { m.ear = new Ear(); m.chunks = []; m.told = 0; m.since = performance.now(); };
+
+  function prepare() {
+    if (!sound) {
+      sound = (async () => { const c = new AudioContext({ sampleRate: RATE }); await c.audioWorklet.addModule("voice-tap.js"); return c; })();
+      sound.catch(() => { sound = null; });                  // the next try starts afresh
+    }
+    return sound;
+  }
 
   async function listen(o) {
     close(mic);
@@ -24,16 +33,19 @@
       const want = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
       const open = (device) => navigator.mediaDevices.getUserMedia({ audio: device ? { ...want, deviceId: { exact: device } } : want });
       // The chosen microphone may be unplugged: then the usual one.
+      const ready = prepare();
+      ready.catch(() => {});
       const stream = await open(o.microphone).catch((err) => { if (o.microphone && /NotFound|Overconstrained/.test(err.name)) return open(""); throw err; });
       if (m.closed) { for (const t of stream.getTracks()) t.stop(); return; }
       m.stream = stream;
       stream.getAudioTracks()[0].addEventListener("ended", () => { if (!m.closed) { close(m); vx.tell({ type: "failed", id: m.id, why: "The microphone was unplugged." }); } });
-      m.context = new AudioContext({ sampleRate: RATE });
-      await m.context.audioWorklet.addModule("voice-tap.js");
+      const context = await ready;
       if (m.closed) return;
-      const tap = new AudioWorkletNode(m.context, "vormir-tap", { numberOfOutputs: 0 });
-      tap.port.onmessage = (e) => hear(m, e.data);
-      m.context.createMediaStreamSource(stream).connect(tap);
+      m.tap = new AudioWorkletNode(context, "vormir-tap", { numberOfOutputs: 0 });
+      m.tap.port.onmessage = (e) => hear(m, e.data);
+      m.source = context.createMediaStreamSource(stream);
+      m.source.connect(m.tap);
+      await context.resume();
     } catch (err) {
       if (m.closed) return;
       close(m);
@@ -105,6 +117,5 @@
     else if (o.do === "shush") shush();
     else if (o.do === "about") about();
   });
-  vx.tell({ type: "ready" });
-  about();
+  prepare().then((c) => { if (!mic) c.suspend(); }, () => {}).finally(() => { vx.tell({ type: "ready" }); about(); });
 })();

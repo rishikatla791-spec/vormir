@@ -21,7 +21,12 @@
     document.body.dataset.state = s.state;
     stage.state(s.state, s.stone, s.bye);
     if (word.textContent !== s.label) word.textContent = s.label;
-    const says = s.acting || s.line;
+    const v = s.voice || {}, talking = v.phase === "opening" || v.phase === "listening", mine = talking && !v.handsFree;
+    document.body.dataset.voice = mine ? "listening" : talking ? "hands" : "";
+    $("talk").setAttribute("aria-pressed", String(talking));
+    $("talk").title = v.handsFree ? "Hands-free is on: say \u201cVormir\u201d first. Click to switch it off" : `Talk to Vormir${s.talkKey ? ` (hold ${s.talkKey})` : ""}`;
+    const heard = mine ? v.words || (v.phase === "opening" ? "Opening the microphone\u2026" : "Listening\u2026") : v.phase === "hearing" ? v.words || "One moment\u2026" : "";
+    const says = heard || s.acting || s.line;
     ask.placeholder = says || (s.busy ? "Working on it. Add anything here." : HINT);
     ask.title = says || "";
     row.classList.toggle("says", !!says);
@@ -30,13 +35,14 @@
   }
 
   vx.onState(render);
-  vx.onOpen((open) => {
+  vx.onLevel((l) => document.documentElement.style.setProperty("--level", l.toFixed(2)));
+  vx.onOpen((open, quiet) => {
     stage.open(open);
     row.inert = !open;
     stone.setAttribute("aria-expanded", String(open));
     stone.setAttribute("aria-label", open ? "Close the bar" : "Ask Helios");
-    if (open) ask.focus();             // at once: typing before it has landed is not lost
-    else ask.blur();
+    if (open && !quiet) ask.focus();   // at once: typing before it has landed is not lost
+    else if (!open) ask.blur();
   });
   vx.onShown((on) => stage.show(on));
   vx.onNear((on) => stage.point(on));
@@ -59,6 +65,7 @@
     if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault();
     if (e.key === "Escape") vx.leave();
   });
+  $("talk").addEventListener("click", () => vx.talk());
   $("halt").addEventListener("click", () => vx.halt());
   $("resume").addEventListener("click", () => vx.resume());
   $("close").addEventListener("click", () => vx.close());

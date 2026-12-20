@@ -1,6 +1,6 @@
 /* Which Infinity Stone shows what Helios is doing (bar.html).
 
-     space    Ready        switched on, waiting for the user
+     space    Ready        switched on, waiting for the user; Listening, with a ring that follows the voice
      mind     Thinking     answering, between steps
      soul     Acting       doing a step on the screen
      power    Paused       the user took the mouse (or a step waits for their OK)
@@ -16,20 +16,21 @@ const FILES = Object.freeze(require("./assets/helios/stones/states.json"));
 const FLASH_MS = 6000;               // how long Completed and Terminated stay before Ready
 
 const LABELS = Object.freeze({
-  ready: "Ready", thinking: "Thinking", acting: "Acting", paused: "Paused", completed: "Completed", terminated: "Terminated",
+  ready: "Ready", listening: "Listening", thinking: "Thinking", acting: "Acting", paused: "Paused", completed: "Completed", terminated: "Terminated",
 });
 
 /**
  * @param {{ enabled: boolean, halted: boolean, paused: string|null, waiting: string|null, acting: string|null,
- *   thinking: boolean, flash: { state: string, until: number }|null }} s
+ *   thinking: boolean, listening?: boolean, flash: { state: string, until: number }|null }} s
  * @param {number} now
- * @returns {"off"|"ready"|"thinking"|"acting"|"paused"|"completed"|"terminated"}
+ * @returns {"off"|"ready"|"listening"|"thinking"|"acting"|"paused"|"completed"|"terminated"}
  */
 function stoneState(s, now) {
   if (!s.enabled) return "off";
   const flash = s.flash && now < s.flash.until ? s.flash.state : null;
   if (flash === "terminated" || (s.halted && s.thinking)) return "terminated";
   if (s.paused || s.waiting) return "paused";
+  if (s.listening) return "listening";
   if (s.acting) return "acting";
   if (s.thinking) return "thinking";
   return flash || "ready";

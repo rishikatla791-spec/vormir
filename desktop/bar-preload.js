@@ -6,7 +6,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vxBar", {
   onState: (fn) => { ipcRenderer.on("bar:state", (_e, s) => fn(s)); },
-  onOpen: (fn) => { ipcRenderer.on("bar:open", (_e, open) => fn(open === true)); },
+  onOpen: (fn) => { ipcRenderer.on("bar:open", (_e, open, quiet) => fn(open === true, quiet === true)); },
+  onLevel: (fn) => { ipcRenderer.on("bar:level", (_e, l) => fn(Number(l) || 0)); },
   onShown: (fn) => { ipcRenderer.on("bar:shown", (_e, on) => fn(on === true)); },
   onNear: (fn) => { ipcRenderer.on("bar:near", (_e, on) => fn(on === true)); },
   press: () => ipcRenderer.send("bar:press"),
@@ -17,4 +18,5 @@ contextBridge.exposeInMainWorld("vxBar", {
   close: () => ipcRenderer.send("bar:close"),
   openApp: () => ipcRenderer.send("bar:open-app"),
   leave: () => ipcRenderer.send("bar:leave"),
+  talk: () => ipcRenderer.send("bar:talk"),
 });

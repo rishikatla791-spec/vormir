@@ -26,6 +26,9 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 const { createConnectors } = require("./connectors");
+const VOICE_FILES = require("./desk-voice-files.json");
+const { shown, watched, SPEAK } = require("./desk-voice-settings");
+const { handsFreeAsked } = require("./desk-voice");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.VORMIR_PYTHON || path.join(ROOT, ".venv", "Scripts", "python.exe");
@@ -209,7 +212,73 @@ function syncStopKey() {
     connectors.desktop.shortcut = "";
   }
   if (!on) keepAwake(false);
+  syncTalkKey();
   connectors.desktop.emitState();
+}
+
+/* Voice (desk-voice.js): while Desktop is on and the voice files are here, holding the talk key listens. */
+let talkKey = "";
+function syncTalkKey() {
+  const { voiceSettings, speech, desktop } = connectors, { shortcut, model } = voiceSettings.get();
+  const want = desktop.enabled && speech.has(model) ? shortcut : "";
+  if (want === talkKey) return;
+  if (talkKey) globalShortcut.unregister(talkKey);
+  talkKey = "";
+  if (want) {
+    let ok = false;
+    try { ok = globalShortcut.register(want, talkPressed); } catch (e) { ok = false; }
+    if (ok) { talkKey = want; watchKeys(); } else desktop.note(`The talk key ${shown(want)} is used by another app: pick another in Vormir's Voice settings.`);
+  }
+  desktop.talkKey = talkKey ? shown(talkKey) : "";
+  if (talkKey) connectors.voiceWindow.warm();
+  desktop.emitState();
+}
+// The helper tells when the talk key is let go, and when Esc is pressed twice.
+const watchKeys = () => connectors.helper.call("watch_keys", { talk: watched(connectors.voiceSettings.get().shortcut) }).catch((err) => connectors.desktop.note(`Keys can't be watched: ${err.message}`));
+function talkPressed() {
+  const { voice, helper } = connectors;
+  if (voice.held) return;
+  voice.press();
+  // If Windows control is busy or gone, it listens until the user stops speaking instead.
+  if (voice.held) helper.call("talk").catch(() => { voice.pressedAt = Date.now(); voice.release(); });
+}
+function helperSaw(event) {
+  const { desktop, voice } = connectors;
+  if (event === "talk_up") voice.release();
+  if (event === "esc_twice" && desktop.enabled && (desktop.snapshot().active || desktop.thinking || voice.phase !== "off" || voice.speaking)) haltDesktop();
+}
+let spoken = false;                  // the request being answered was said aloud
+function saidAloud(text) {
+  if (!connectors.desktop.enabled) return;
+  spoken = true;
+  askHelios(text, { heard: true }).catch((err) => turnChanged("failed", err.message));
+}
+/** Something voice has to say: on the bar, and aloud when the user wants that. */
+function voiceNote(text) {
+  connectors.desktop.say(text);
+  connectors.voice.answer(text, { spoken: true });
+}
+async function voiceState() {
+  const { speech, voiceSettings, voiceWindow, voice, desktop } = connectors, settings = voiceSettings.get();
+  const known = speech.has(settings.model) ? await voiceWindow.about() : { voices: [], microphones: [] };
+  return { settings, ...speech.state(), ...known, languages: VOICE_FILES.languages, speakChoices: SPEAK, ready: speech.has(settings.model), shortcut: shown(settings.shortcut), keyFree: !desktop.enabled || talkKey === settings.shortcut, desktop: desktop.enabled, handsFree: voice.hands };
+}
+async function setVoice(changes) {
+  const was = connectors.voiceSettings.get(), next = connectors.voiceSettings.set(changes);
+  if (next.model !== was.model) connectors.speech.stop();
+  if (next.microphone !== was.microphone) connectors.voice.cancel();
+  syncTalkKey();
+  return voiceState();
+}
+async function installVoice(model) {
+  await connectors.speech.install(model, (p) => send("voice:progress", p));
+  return setVoice({ model });
+}
+async function removeVoice(model) {
+  connectors.voice.stop();
+  await connectors.speech.remove(model);
+  const left = connectors.speech.state().models.find((m) => m.installed);
+  return setVoice(left ? { model: left.name } : {});
 }
 // Minimised, Vormir's page slows right down, which keeps the computer cool. It runs at
 // full speed only while Helios is answering, so the reply still reaches the bar.
@@ -218,12 +287,13 @@ function keepAwake(yes) {
 }
 function setDesktop(on) {
   const state = connectors.desktop.setEnabled(on === true);
-  if (on !== true) connectors.instant.halt();
+  if (on !== true) { connectors.instant.halt(); connectors.voice.stop(); }
   syncStopKey();
   return state;
 }
 function stopDesktop(why) {
   connectors.instant.halt();
+  connectors.voice.stop();
   connectors.desktop.stop(why);
   syncStopKey();
   if (win && !win.isDestroyed()) send("connector:desktop-stopped", { why });
@@ -243,8 +313,15 @@ function leaveBar() {
     .catch((err) => connectors.desktop.note(`Couldn't give the focus back: ${err.message}`));
   return Promise.race([going, new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]);
 }
-async function askHelios(text) {
-  const before = halts;
+async function askHelios(text, { heard = false } = {}) {
+  const before = halts, hands = handsFreeAsked(text);
+  if (!heard) spoken = false;
+  if (hands !== null) {
+    connectors.voice.setHandsFree(hands);
+    const done = connectors.voice.hands === hands;
+    if (done) turnChanged("done", hands ? "Hands-free is on. Say \u201cVormir\u201d, then what you want." : "Hands-free is off.");
+    return;
+  }
   const busy = connectors.desktop.thinking && !connectors.instant.running;      // then it belongs to the reply under way
   connectors.desktop.asked();
   clearTimeout(askTimer);
@@ -252,7 +329,7 @@ async function askHelios(text) {
   if (!connectors.desktop.enabled) return;
   // What a ready-made function does (desk-instant.js) is over before Helios would have read it.
   if (busy) connectors.recipes.begin(null);               // its words lean on what is being done
-  const quick = busy || halts !== before ? { handled: false } : await connectors.instant.handle(text, { from: "bar" });
+  const quick = busy || halts !== before ? { handled: false } : await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null });
   if (halts !== before) { connectors.desktop.turn("idle"); return; }
   if (quick.handled) {
     turnChanged("done", quick.reply);
@@ -263,12 +340,21 @@ async function askHelios(text) {
   askTimer = setTimeout(() => turnChanged("failed", "Vormir's chat isn't ready. Open Vormir and try again."), ASK_TIMEOUT_MS);
   send("desktop:ask", { text, note: quick.note || "" });
 }
+// Heard wrong, "shut down" can't be taken back: it is shown first, for a moment, with Cancel.
+function stillSure(text) {
+  const { countdown } = connectors.voiceSettings.get();
+  if (!countdown) return true;
+  return connectors.hud.ask({ title: `\u201c${text.slice(0, 160)}\u201d`, reason: `It goes ahead in ${countdown} second${countdown === 1 ? "" : "s"}, unless you cancel it.`, countdown });
+}
 function turnChanged(phase, text) {
   if (!TURN_PHASES.includes(phase)) return;
   clearTimeout(askTimer);
   if (phase !== "thinking") connectors.endTurn();
   keepAwake(phase === "thinking" && connectors.desktop.enabled);
   connectors.desktop.turn(phase, text);
+  if (phase === "thinking" || !connectors.desktop.enabled) return;
+  if (phase !== "idle") connectors.voice.answer(text, { spoken });
+  spoken = false;
 }
 // Stop on the bar: the step at once, then the reply behind it. Desktop stays on.
 function haltDesktop() {
@@ -276,7 +362,10 @@ function haltDesktop() {
   clearTimeout(askTimer);
   connectors.endTurn();
   connectors.instant.halt();
+  connectors.voice.cancel();
   connectors.desktop.halt();
+  // Stopping ends the helper, which watches the talk key: have it back before the next press.
+  connectors.helper.start().catch(() => {});
   send("desktop:halt");
 }
 function openVormir() {
@@ -335,6 +424,13 @@ function wireIpc() {
   on("folders:reveal", (folder) => (readFolders().includes(folder) ? shell.openPath(folder) : ""));
   on("connectors:bridge", () => bridgeState());
   on("connectors:register", () => registerBridge());
+  on("voice:state", () => voiceState());
+  on("voice:set", (changes) => setVoice(changes));
+  on("voice:install", (model) => installVoice(String(model)));
+  on("voice:cancel-install", () => connectors.speech.cancelInstall());
+  on("voice:remove", (model) => removeVoice(String(model)));
+  on("voice:try", () => connectors.voice.tryOnce());
+  on("voice:hear-voice", (text) => connectors.voice.answer(String(text).slice(0, 200), { spoken: true }));
   // Windows' own voice typing (Win+H) writes into the focused message box. The user's
   // own click, so it goes straight to the helper, not through Helios's rules.
   on("dictate", () => connectors.helper.call("key", { keys: "win+h" }).then(() => true));
@@ -451,7 +547,7 @@ function watchSource() {
   };
   watch(path.join(ROOT, "static"), () => "page");
   watch(path.join(ROOT, "templates"), () => "page");       // serve.py turns template caching off
-  watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+)\.js$|^desk-native\.cs$|^desk-[a-z]+\.ps1$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
+  watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-native\.cs$|^desk-[a-z]+\.ps1$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
     : f === "serve.py" ? "server" : null));
   fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "")) mark("server"); });
 }
@@ -462,7 +558,11 @@ async function start() {
 
   connectors = createConnectors({ getWindow: () => win, send, dataDir: () => dataDir, onStop: (why) => stopDesktop(why), service: callService,
     bar: { onAsk: askHelios, onWriting: () => send("desktop:writing"), onHalt: haltDesktop, onClose: () => setDesktop(false), onOpenApp: openVormir,
-      onLeave: leaveBar, onResume: () => leaveBar().then(() => connectors.desktop.resume()) } });
+      onLeave: leaveBar, onTalk: () => { if (connectors.voice.hands) connectors.voice.setHandsFree(false); else connectors.voice.toggle(); },
+      onResume: () => leaveBar().then(() => connectors.desktop.resume()) },
+    talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, onHandsFree: (on) => send("voice:hands-free", on) } });
+  connectors.helper.onEvent = helperSaw;
+  connectors.helper.onStart = () => { if (talkKey) watchKeys(); };
   wireIpc();
   createWindow();
   connectors.reminders.start();
@@ -495,7 +595,7 @@ app.on("before-quit", () => {
   app.isQuitting = true;
   stopServer();
   removeConnection();
-  if (connectors) { connectors.desktop.painter.kill(); connectors.helper.kill(); connectors.system.kill(); connectors.office.kill(); connectors.hud.destroy(); }
+  if (connectors) { connectors.desktop.painter.kill(); connectors.helper.kill(); connectors.system.kill(); connectors.office.kill(); connectors.voice.stop(); connectors.voiceWindow.destroy(); connectors.hud.destroy(); }
 });
 app.on("will-quit", () => globalShortcut.unregisterAll());
 app.on("window-all-closed", () => app.quit());

@@ -43,6 +43,9 @@ class VoiceWindow {
     if (this.ready) this.win.webContents.send("voice:do", o); else this.queue.push(o);
   }
 
+  /** Have it ready, so the first words aren't lost while it starts. The microphone stays closed. */
+  warm() { this._open(); }
+
   /** The microphones and voices of this PC. */
   about(ms = 4000) {
     return new Promise((resolve) => {

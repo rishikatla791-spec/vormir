@@ -73,9 +73,11 @@ class DesktopConnector {
     this.halted = false;               // the user pressed Stop: no steps until they ask again
     this.haltTimer = null;
     this.thinking = false;             // a Vormir chat is answering
+    this.voice = null;                 // { phase, words, handsFree } of desk-voice.js
     this.flash = null;                 // { state: "completed" | "terminated", until }
     this.line = "";                    // what the bar says: the reply's start, or what went wrong
     this.shortcut = "";
+    this.talkKey = "";                 // how the talk key is written, while it works
     this.lastShot = null;              // how the last screenshot maps to the screen
     this.epoch = 0;                    // bumped by stop, pause and switching: a step started before is dead
     this.stepEpoch = null;             // the epoch the running step started in
@@ -117,7 +119,7 @@ class DesktopConnector {
     const acting = this.acting || (this.painter.busy ? `Draw in Paint${this.painter.layer ? `: ${this.painter.layer}` : ""}` : null);
     const s = {
       enabled: this.enabled, paused: this.paused, halted: this.halted, acting, waiting: this.waiting,
-      thinking: this.thinking, flash: this.flash, line: this.line, shortcut: this.shortcut,
+      thinking: this.thinking, voice: this.voice, listening: !!this.voice && !this.voice.handsFree && !["off", "hearing"].includes(this.voice.phase), flash: this.flash, line: this.line, shortcut: this.shortcut, talkKey: this.talkKey,
       active: this.enabled && (!!acting || !!this.waiting || Date.now() - this.lastStepAt < IDLE_AFTER_MS),
     };
     return { ...s, state: stoneState(s, Date.now()) };
@@ -291,6 +293,10 @@ class DesktopConnector {
     this.emitState();
     return this.snapshot();
   }
+
+  /** What voice is doing, or something it has to say (say). */
+  heard(voice) { this.voice = voice; this.emitState(); }
+  say(text) { if (!this.enabled) return; this.line = clip(text, MAX_LINE); this.emitState(); }
 
   note(text) { this._record({ kind: "session", text, status: "info" }); }
 

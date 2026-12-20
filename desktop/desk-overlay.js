@@ -17,6 +17,7 @@ const { DeskBar } = require("./desk-bar");
 
 const PRELOAD = path.join(__dirname, "hud-preload.js");
 const APPROVAL_SECONDS = 90;
+const CARD_WAIT_S = 10;                  // how long the countdown card may take to show
 const CARD = { width: 420, height: 214 };
 // The layers are kept out of screen captures, so Helios's screenshots show only the apps.
 // VORMIR_HUD_CAPTURE=1 lets recordings show them (for demos and testing).
@@ -117,8 +118,10 @@ class Hud {
   }
 
   /* --- approvals ----------------------------------------------------------- */
-  /** Ask the user; resolves true (allow) or false (deny, timeout, stop). */
-  ask({ title, reason, near }) {
+  /** Ask the user; resolves true (allow) or false (deny, timeout, stop).
+      countdown: seconds to say no in, for what was asked by voice: then it goes on by itself. */
+  ask({ title, reason, near, countdown = 0 }) {
+    const seconds = countdown || APPROVAL_SECONDS;
     this.cancelAsk();
     const display = Array.isArray(near) ? this._locate(near[0], near[1]).display : screen.getPrimaryDisplay();
     const wa = display.workArea;
@@ -140,12 +143,14 @@ class Hud {
         setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 240);
         resolve(allow);
       };
-      const timer = setTimeout(() => finish(false), APPROVAL_SECONDS * 1000);
+      // A countdown starts when the card can be seen.
+      let timer = setTimeout(() => finish(false), (countdown ? CARD_WAIT_S : APPROVAL_SECONDS) * 1000);
       this.approval = { win, finish };
       win.on("closed", () => finish(false));
       win.webContents.once("did-finish-load", () => {
-        win.webContents.send("hud:event", { type: "ask", title, reason, seconds: APPROVAL_SECONDS });
+        win.webContents.send("hud:event", { type: "ask", title, reason, seconds, countdown: countdown > 0 });
         win.showInactive();
+        if (countdown && !done) { clearTimeout(timer); timer = setTimeout(() => finish(true), countdown * 1000); }
       });
       win.loadFile(path.join(__dirname, "approval.html"));
     });

@@ -25,6 +25,13 @@ body[data-state="terminated"] { --gem: 255 92 92; }
 .seat button { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; padding: 0; border: 0; outline: 0; border-radius: 50%; background: none; cursor: pointer; }
 .seat button:focus-visible { outline: 2px solid rgb(var(--gem)); }
 
+/* While the user speaks, a ring round the stone that is as wide as they are loud. */
+.voice { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; opacity: 0; pointer-events: none; transform: scale(calc(.82 + var(--level, 0) * .42));
+  border: 1.5px solid rgb(var(--gem)); box-shadow: 0 0 10px rgb(var(--gem) / .55); transition: transform .09s linear, opacity .2s ease; }
+body[data-voice="listening"] .voice { opacity: .95; }
+body[data-voice="hands"] .voice { opacity: .4; }
+@media (prefers-reduced-motion: reduce) { .voice { transform: none; transition: none; } }
+
 /* The light that runs out from where the stone lands. */
 .ring {
   position: absolute; left: 50%; width: 96px; height: 26px; margin: 0 0 0 -48px; border-radius: 50%; opacity: 0; pointer-events: none;
@@ -59,5 +66,6 @@ body[data-state="terminated"] { --gem: 255 92 92; }
 .row .halt { color: var(--night); background: rgb(255 92 92); }
 .row .resume { color: var(--night); background: rgb(190 116 255); }
 .row .quiet { color: var(--dim); }
+.row .talk[aria-pressed="true"] { color: var(--night); background: rgb(var(--gem)); }
 .row .quiet:hover { color: var(--ink); background: rgb(255 255 255 / .09); }
 .row .quiet + .quiet { margin-left: -8px; }
