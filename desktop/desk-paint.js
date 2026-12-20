@@ -30,6 +30,7 @@ const HAND_ACTIONS = ["marks", "draw"];
 const PLAN_ACTIONS = ["plan", "fix"];
 const MAX_MINUTES = 30;
 const MAX_FOCUS = 12;
+const PAPERS = ["own", "white"];         // one even colour, the paper's own, or left white
 const LOOK_ACTIONS = ["windows", "layout", "check"];
 
 const whole = (v, name) => {
@@ -69,7 +70,11 @@ function pictureArgs({ action, image, hwnd, minutes, focus = [], crop, paper } =
   if (!Array.isArray(boxes) || boxes.length > MAX_FOCUS) throw new Error(`focus is a list of up to ${MAX_FOCUS} boxes, each [left, top, right, bottom].`);
   for (const b of boxes) args.push(`--focus=${box(b, "Each focus box")}`);
   if (action === "plan" && crop !== undefined) args.push(`--crop=${box(crop, "crop")}`);
-  if (action === "plan" && paper === true) args.push("--paper");
+  if (action === "plan" && paper) {
+    const kind = paper === true ? "own" : String(paper);
+    if (!PAPERS.includes(kind)) throw new Error("paper is own or white.");
+    args.push("--paper", kind);
+  }
   return args;
 }
 

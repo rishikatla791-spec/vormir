@@ -34,8 +34,8 @@ SCREEN = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 DC = user32.GetDC(None)
 MOVED = 40                                                # px of real mouse movement within a second: the user wants it
 TASKBAR = 48                                              # at 100 % scaling: it can slide over the canvas
-# Seconds, fitted to the log of a real 3,748-stroke run on a 1920x1080 laptop (it predicted 214 s of 214 s).
-COST = dict(colour=1.14, size=.61, stroke=.0116, point=.00145)
+# Seconds, fitted to the group times of 14,143 strokes that Vormir drew on a 1920x1080 laptop (561 s of 564 s).
+COST = dict(colour=1.43, size=1.05, stroke=.0207, point=.00074)
 
 
 class Stop(RuntimeError):

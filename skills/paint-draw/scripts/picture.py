@@ -1,6 +1,6 @@
 """Turns any picture into a stroke plan for paint.py, by itself: photo, painting, drawing, logo, cartoon, screenshot.
 
-  py -3.12 picture.py plan IMAGE WORKDIR --hwnd H [--minutes 5] [--focus x0,y0,x1,y1]... [--crop x0,y0,x1,y1] [--paper]
+  py -3.12 picture.py plan IMAGE WORKDIR --hwnd H [--minutes 5] [--focus x0,y0,x1,y1]... [--crop x0,y0,x1,y1] [--paper [white]]
   py -3.12 picture.py fix WORKDIR --hwnd H [--minutes 1.5] [--focus ...]        after drawing: repairs what differs
 
 plan writes target.png (the picture at drawing size), plan.json (for paint.py draw), preview.png (what Paint will show) and
@@ -8,7 +8,8 @@ compare.jpg (target, preview, and where they differ), and prints how close they 
 starting from white paper, says how close the drawing came, and writes fix.json, fix.png and compare.jpg. --hwnd is the
 Paint window: the picture is made as big as its canvas shows (--size WxH instead works without Paint). --focus, up to
 several times, gives a face, eyes or a sign three times the care. --focus and --crop are in the pixels of IMAGE. --paper
-is for a photo or scan of a pencil drawing: the paper becomes white and the lines grey.
+is for a photo or scan of a drawing on paper: uneven light and stains go, pencil becomes grey, and real colours stay. The paper
+gets one even colour, its own; --paper white leaves it white.
 
 How: the picture is painted in coats, wide brush to fine. Each coat reduces it to a few colours, and every patch of one colour
 becomes a long zigzag along the grain of the picture, then its edge. Last come thin lines along hair, outlines and folds. Every candidate
@@ -19,12 +20,15 @@ import argparse, json, os, sys
 
 import cv2
 import numpy as np
+from scipy.spatial import cKDTree
 
-from strokes import Sketch, follow, grain, thin, tones, zigzag
+from strokes import Sketch, follow, grain, thin, zigzag
 
 SIZE = 1280, 765                                          # fits the canvas in view on a 1920x1080 screen at 125 %
-COLOUR, WIDTH, STROKE, POINT = 1.14, .61, .0116, .00145   # seconds in Paint, measured (see paint.py)
-POWER = 1.3                                               # above 1: one big mistake counts for more than many small ones
+COLOUR, WIDTH, STROKE, POINT = 1.43, 1.05, .0207, .00074  # seconds in Paint, measured (see paint.py)
+GAP, INSET = 4, .45                                       # in brushes: how far apart ends may be joined; where the zigzag starts inside an edge
+FEWEST, MOST = .5, 1.                                      # of the colours in STEPS, for a grey and for a colourful picture
+POWER = 1.15                                              # above 1: one big mistake counts for more than many small ones
 # what, brush, colours, share of the time; for a coat also the blur of the picture and the smallest patch in px
 STEPS = (("ground", 16, 1, .05, 3, 1500), ("coat", 16, 12, .10, 5, 250), ("coat", 8, 18, .14, 2.5, 60), ("coat", 4, 24, .18, 1.1, 14), ("coat", 2, 28, .22, .4, 4),
          ("lines", 2, 14, .08), ("lines", 1, 18, .12), ("coat", 1, 28, .16, .01, 2))
@@ -40,8 +44,34 @@ def wrong(off):
     """How much a colour difference matters: a big one far more than many small ones, as to the eye."""
     return off ** POWER / 10 ** (POWER - 1)
 
+def frame(m):
+    """The mask with one more pixel all round, so that the brush really covers the edge of the picture, then one empty pixel."""
+    return cv2.copyMakeBorder(cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_REPLICATE), 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+
 def cost(p):
     return STROKE + POINT * len(p)
+
+def chain(strokes, gap):
+    """Joins strokes whose ends nearly touch, nearest first: every stroke saved is time for another one, and a hair broken by
+    a speck is whole again."""
+    if len(strokes) < 2 or gap <= 0: return strokes
+    ends = np.array([e for q in strokes for e in (q[0], q[-1])], float); pairs = cKDTree(ends).query_pairs(gap, output_type="ndarray")
+    if not len(pairs): return strokes
+    pairs = pairs[np.argsort(np.hypot(*(ends[pairs[:, 0]] - ends[pairs[:, 1]]).T), kind="stable")]; link, root = {}, list(range(len(strokes)))
+    def top(i):
+        while root[i] != i: root[i] = root[root[i]]; i = root[i]
+        return i
+    for a, b in pairs.tolist():
+        if a in link or b in link or top(a // 2) == top(b // 2): continue
+        link[a], link[b] = b, a; root[top(a // 2)] = top(b // 2)
+    out, done = [], set()
+    for i in range(len(strokes)):
+        if i in done or (2 * i in link and 2 * i + 1 in link): continue       # start from a loose end
+        e = 2 * i if 2 * i not in link else 2 * i + 1; line = []
+        while e is not None:
+            q = strokes[e // 2]; done.add(e // 2); line.append(q if e % 2 == 0 else q[::-1]); e = link.get(e ^ 1)
+        out.append(np.vstack(line))
+    return out
 
 def load(path, crop=None, size=SIZE, white=255):
     """The picture as BGR at drawing size, see-through parts on white paper; and its scale and corner."""
@@ -54,6 +84,22 @@ def load(path, crop=None, size=SIZE, white=255):
     x0, y0, x1, y1 = crop or (0, 0, im.shape[1], im.shape[0]); im = im[max(0, y0):y1, max(0, x0):x1]; h, w = im.shape[:2]
     k = min(size[0] / w, size[1] / h); to = max(8, round(w * k)), max(8, round(h * k))
     return cv2.resize(im, to, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC), k, (max(0, x0), max(0, y0))
+
+
+def even_paper(im, white=False):
+    """A photo of a drawing with its paper made even, in the paper's own middle colour or white. Pencil becomes pure grey;
+    anything really coloured keeps its colour."""
+    f = im.astype(np.float32); h, w = f.shape[:2]; grey = lambda a: a @ np.float32((.114, .587, .299)); small = cv2.morphologyEx(cv2.resize(f, (max(1, w // 4), max(1, h // 4))), cv2.MORPH_CLOSE, np.ones((61, 61)))
+    paper = np.maximum(cv2.resize(cv2.GaussianBlur(small, (0, 0), 12), (w, h)), 1); own = np.clip(f / paper * 1.02, 0, 1)
+    c = lab(own * 255); colour = cv2.GaussianBlur(np.clip((np.hypot(c[..., 1], c[..., 2]) - 12) / 12, 0, 1), (0, 0), 1)[..., None]
+    sheet = np.full(3, 255, np.float32) if white else np.median(paper.reshape(-1, 3), 0)
+    t = cv2.bilateralFilter(np.clip(1 - np.clip(1 - grey(own) - .045, 0, 1) * 1.1, .03, 1), 5, .08, 2)      # paper grain goes, pencil stays
+    return np.round((t[..., None] * (1 - colour) + own * colour) * sheet).astype(np.uint8)
+
+def on_paper(im):
+    """Whether most of the picture is plain, light, nearly grey but not white: a photo of a drawing, or a studio wall."""
+    c = lab(cv2.resize(im, (160, 160), interpolation=cv2.INTER_AREA)); near = cv2.blur(c[..., 0], (41, 41)) - c[..., 0] < 8
+    plain = near & (np.hypot(c[..., 1], c[..., 2]) < 10) & (c[..., 0] > 55); return plain.mean() > .6 and np.median(c[..., 0][plain]) < 96
 
 
 class Painter:
@@ -95,18 +141,22 @@ class Painter:
             used += o[2] + (COLOUR if o[0] not in seen else 0); seen.add(o[0])
             if used > left: floor = pays(o); break
         for k in sorted(best):
-            keep = [o for o in best[k] if pays(o) >= floor]; t = sum(o[2] for o in keep)
+            keep = [o for o in best[k] if pays(o) >= floor]; st = chain([q for o in keep for q in o[3]], GAP * width if width < 4 else 0); t = sum(map(cost, st))
             if not keep or sum(o[1] for o in keep) < floor * (t + COLOUR) or t + COLOUR > left * 1.05: continue
-            self.s.lay(f"{name} {k}", width, [(q, names[k]) for o in keep for q in o[3]]); left -= t + COLOUR; self.spent += t + COLOUR
+            self.s.lay(f"{name} {k}", width, [(q, names[k]) for q in st]); left -= t + COLOUR; self.spent += t + COLOUR
         self.spent += WIDTH
 
-    def patch(self, m, width, angle):
+    def patch(self, m, width, angle, inset=INSET):
         """One patch as strokes: round its edge with the brush inside it, then zigzags over the middle."""
         core = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (width, width))) if width > 1 else m; out = []
         for c in cv2.findContours(core, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)[0]:
             c = c[:, 0].astype(np.float32); out.append(thin(np.vstack([c, c[:1]])) if len(c) > 2 else np.vstack([c, c[-1:] + (1, 0)]))
-        r = max(1, round(width * .6)); mid = cv2.erode(core, np.ones((2 * r + 1,) * 2, np.uint8))
-        if mid.any(): out += [thin(q) for q in zigzag(mid, width, angle)]
+        r = max(1, round(width * inset)); mid = cv2.erode(core, np.ones((2 * r + 1,) * 2, np.uint8)); loops = len(out); used = set()
+        for q in zigzag(mid, width, angle) if mid.any() else []:              # an edge and the zigzag inside it are one stroke
+            q = thin(q); near = [(np.hypot(*(c - q[0]).T).min(), i) for i, c in enumerate(out[:loops]) if i not in used]
+            d, i = min(near, default=(1e9, 0))
+            if d > 2.5 * width: out.append(q); continue
+            c = out[i][:-1]; n = int(np.hypot(*(c - q[0]).T).argmin()); out[i] = np.vstack([c[n:], c[:n + 1], q]); used.add(i)
         return out
 
     def ground(self, n, width, colours, share, blur, least):
@@ -116,7 +166,7 @@ class Painter:
         m = np.isin(labels, [i for i in range(1, cnt) if stat[i, 4] >= least]).astype(np.uint8) * 255
         if not m.any(): return
         _, names = self.palette(np.median(self.lab[m > 0], 0)[None].repeat(9, 0), 1)
-        m = cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_CONSTANT); st = [q - 1 for q in self.patch(m, width, -58)]; t = sum(map(cost, st))
+        st = [q - 2 for q in self.patch(frame(m), width, -58, .2)]; t = sum(map(cost, st))
         if t < share: self.s.lay("ground", width, [(q, names[0]) for q in st]); self.spent += t + COLOUR + WIDTH
 
     def coat(self, n, width, colours, share, blur, least):
@@ -139,8 +189,7 @@ class Painter:
             p = width + spread + 2; x0, y0, x1, y1 = max(0, x - p), max(0, y - p), min(self.w, x + w + p), min(self.h, y + h + p); cut = np.s_[y0:y1, x0:x1]
             m = (labels[cut] == i).astype(np.uint8); ax, ay = self.turn[cut][m > 0].mean(0); angle = np.degrees(np.arctan2(ay, ax)) / 2 if np.hypot(ax, ay) > .25 else -58
             if spread: m = cv2.dilate(m, np.ones((2 * spread + 1,) * 2, np.uint8)) & (near[cut] >= k) & free[cut]      # under its darker neighbours, never over what is right already
-            m = cv2.copyMakeBorder(m.astype(np.uint8) * 255, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
-            st = [q + (x0 - 1, y0 - 1) for q in self.patch(m, width, angle)]
+            st = [q + (x0 - 2, y0 - 2) for q in self.patch(frame(m.astype(np.uint8) * 255), width, angle)]
             if st: c = sum(map(cost, st)); made.append((k, worth, c, st)); t += c
         self.take(f"coat {n}", width, names, made, share)
 
@@ -165,7 +214,8 @@ class Painter:
         self.take(f"lines {n}", width, names, offers, share)
 
     def paint(self, seconds):
-        self.few = min(1, (seconds / 300) ** .8)           # in a short drawing, changing colours would eat all the time
+        rich = min(1, np.hypot(*(self.lab[..., i].std() for i in (1, 2))) / 8)         # 0: only greys, which need half as many pencils
+        self.few = min(1, (seconds / 300) ** .8) * (FEWEST + (MOST - FEWEST) * rich)    # in a short drawing, changing colours would eat all the time
         for n, step in enumerate(STEPS):
             self.step(n, step, (seconds - self.spent) * step[3] / sum(q[3] for q in STEPS[n:]))      # what an easy step leaves over goes to the rest
         for n, step in enumerate((STEPS[4], STEPS[6], STEPS[7], STEPS[6]), len(STEPS)):             # and what is left at the end to more detail
@@ -208,7 +258,8 @@ def main(o):
     if o.do == "plan":
         target, k, corner = load(o.image, o.crop, o.size or (canvas(o.hwnd) if o.hwnd else SIZE))
         o.about = f"One pixel of the picture is drawn as {k:.2f} px; focus and crop count in the picture's own pixels."
-        if o.paper: target = cv2.cvtColor((tones(target) * 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+        if o.paper: target = even_paper(target, o.paper == "white")
+        elif on_paper(target): o.about += " Most of it is plain and grey: if this is a drawing on paper, plan again with paper, so that all the time goes to the drawing."
         cv2.imwrite(f"{o.folder}/target.png", target); json.dump(dict(scale=k, corner=corner), open(where, "w"))
     else:
         if not os.path.exists(where): sys.exit(f"STOPPED: {o.folder} holds no plan made by picture.py plan")
@@ -225,7 +276,7 @@ def main(o):
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser(); box = lambda s: tuple(int(float(v)) for v in s.split(",")); sub = a.add_subparsers(dest="do", required=True)
-    p = sub.add_parser("plan"); p.add_argument("image"); p.add_argument("folder"); p.add_argument("--crop", type=box); p.add_argument("--size", type=lambda s: tuple(map(int, s.lower().split("x")))); p.add_argument("--minutes", type=float, default=5); p.add_argument("--paper", action="store_true")
+    p = sub.add_parser("plan"); p.add_argument("image"); p.add_argument("folder"); p.add_argument("--crop", type=box); p.add_argument("--size", type=lambda s: tuple(map(int, s.lower().split("x")))); p.add_argument("--minutes", type=float, default=5); p.add_argument("--paper", nargs="?", const="own", choices=("own", "white"))
     f = sub.add_parser("fix"); f.add_argument("folder"); f.add_argument("--canvas"); f.add_argument("--minutes", type=float, default=1.5)
     for q in (p, f): q.add_argument("--focus", type=box, action="append", default=[]); q.add_argument("--hwnd", type=int)
     try: main(a.parse_args())

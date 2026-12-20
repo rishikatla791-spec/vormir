@@ -168,12 +168,14 @@ test("windows says which Python to plan with; a script that breaks says why", as
 test("a plan request becomes picture.py's arguments", () => {
   const yes = () => true, img = path.resolve("cat.png");
   assert.deepEqual(pictureArgs({ action: "plan", image: img, hwnd: "42", minutes: 8, focus: [[10, 20, 30.4, 40], [-5, 0, 9, 9]], crop: [0, 0, 5, 5], paper: true }, "W", yes),
-    ["plan", img, "W", "--hwnd", "42", "--minutes", "8", "--focus=10,20,30,40", "--focus=-5,0,9,9", "--crop=0,0,5,5", "--paper"]);
+    ["plan", img, "W", "--hwnd", "42", "--minutes", "8", "--focus=10,20,30,40", "--focus=-5,0,9,9", "--crop=0,0,5,5", "--paper", "own"]);
+  assert.deepEqual(pictureArgs({ action: "plan", image: img, hwnd: 42, paper: "white" }, "W", yes).slice(-2), ["--paper", "white"]);
   assert.deepEqual(pictureArgs({ action: "fix", hwnd: 42, focus: [1, 2, 3, 4] }, "W", yes), ["fix", "W", "--hwnd", "42", "--focus=1,2,3,4"]);
   const no = (request, why, exists = yes, folder = "W") => assert.throws(() => pictureArgs(request, folder, exists), why);
   no({ action: "plan", image: "cat.png", hwnd: 42 }, /full path/);
   no({ action: "plan", image: img, hwnd: 42 }, /no picture at/, () => false);
   no({ action: "plan", image: img }, /Give hwnd/);
+  no({ action: "plan", image: img, hwnd: 42, paper: "blue" }, /paper is own or white/);
   no({ action: "plan", image: img, hwnd: 42, minutes: 500 }, /minutes/);
   no({ action: "plan", image: img, hwnd: 42, focus: [[5, 5, 1, 1]] }, /Each focus box/);
   no({ action: "plan", image: img, hwnd: 42, focus: "face" }, /focus is a list/);
