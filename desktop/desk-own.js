@@ -43,6 +43,10 @@ function ownTask(text) {
 // WhatsApp draws its window with WebView2: the window in front of its own, where the mouse lands.
 const WEBVIEW = /webview/i;
 const WHATSAPP = /^whatsapp/i, MESSAGE_BOX = /^type a message/i, SEND_BUTTON = /^send$/i;
+// A close-up of a picture: big enough to see, small enough to send quickly.
+const SHOT_MAX = 1280, SHOT_QUALITY = 85;
+// The part of WhatsApp's window where messages are seen (under its heading, over the box), and how a wheel turn moves them.
+const VIEW_TOP = 130, VIEW_BOTTOM = 110, WHEEL_PX = 100, VIEW_TRIES = 4, SETTLE_MS = 350;
 const FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300, THINK_MS = 15 * 60000;
 // The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
 const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
@@ -112,7 +116,7 @@ class OwnDesk extends EventEmitter {
     const dir = () => { const d = path.join(dataDir(), "own"); fs.mkdirSync(d, { recursive: true }); return d; };
     Object.assign(this, { second, newConsent, rules, begin, say, halt, notify, now, idleMs, beginMs, dir });
     Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, sending: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null, words: new Map(), talkIn: null, saying: false, reopenedAt: 0 });
-    this.talk = new WhatsAppTalk({ read: ({ peek = false } = {}) => this._chat({ reopen: !peek }), send: (text) => this._write(text), think: (text) => this._think(text),
+    this.talk = new WhatsAppTalk({ read: ({ peek = false } = {}) => this._chat({ reopen: !peek }), send: (text) => this._write(text), think: (text, more) => this._think(text, more),
       cut: () => this._cut("You ended it on WhatsApp."),
       free: () => !this.doing && !this.opening && !this.control && this.second.phase === "ready", change: () => this._emit(),
       ended: (why) => { if (why) this.notify({ title: "The WhatsApp chat has ended", body: why, chatId: this.talkIn && this.talkIn.chatId }); } });
@@ -333,6 +337,7 @@ class OwnDesk extends EventEmitter {
   /** Write one answer in the user's own chat and send it. Looked at again before the press: nobody else may get it. */
   async _write(text) {
     this.saying = true;
+    let pressed = false;
     try {
       const { own } = await this._chat();
       if (!own) throw new Error("your own chat isn't the one that is open.");
@@ -348,12 +353,58 @@ class OwnDesk extends EventEmitter {
       const send = await this._part(handle, /button/i, SEND_BUTTON);
       const last = await this._chat({ reopen: false });
       if (!last.own || bare(last.draft) !== bare(text)) throw new Error("the chat changed before it was sent.");
+      pressed = true;
       await this.desktop.act({ element_id: send.id, action: "click" });
       if (!await this._until(async () => bare((await this._chat({ reopen: false })).draft) !== bare(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
+    } catch (err) {
+      // Before the press nothing went, so it may be tried again; after it, it may have gone.
+      throw Object.assign(err, { unsent: !pressed });
     } finally { this.saying = false; this._go(); }
   }
-  /** Helios's answer to what the user wrote there: a message in the same chat of Vormir. */
-  _think(text) {
+  /** Close-ups of the pictures the user sent, for Helios to look at, as JPEG in base64; and how many couldn't be taken. */
+  async _shots(pictures) {
+    const images = [], win = pictures.length ? await this._window().catch(() => null) : null;
+    let moved = false;
+    for (const p of pictures) {
+      if (!Array.isArray(p.bounds) || p.bounds.length !== 4) continue;
+      try {
+        const seen = await this._inView(p, win);
+        moved = moved || seen.moved;
+        const shot = await this.helper.call("screenshot", { region: seen.bounds, max: SHOT_MAX, quality: SHOT_QUALITY }, LOOK_MS);
+        if (shot && shot.image) images.push(shot.image);
+      } catch (err) {
+        console.warn(`[own] a picture in WhatsApp couldn't be looked at: ${err.message}`);
+      }
+    }
+    // Back to the newest messages: what comes next is read there.
+    if (moved && win) await this.helper.call("scroll", { ...this._chatMiddle(win), direction: "down", amount: 50 }).catch(() => {});
+    return { images, unseen: pictures.length - images.length };
+  }
+  _chatMiddle(win) { const [x, y, w, h] = win.bounds; return { x: x + Math.round(w * 0.7), y: y + Math.round(h / 2) }; }
+  /** Where a picture is once it is in sight: the user may have scrolled, or it is above the newest ones. */
+  async _inView(p, win) {
+    let bounds = p.bounds, moved = false, step = WHEEL_PX;
+    if (!win || !Array.isArray(win.bounds)) return { bounds, moved };
+    const top = win.bounds[1] + VIEW_TOP, bottom = win.bounds[1] + win.bounds[3] - VIEW_BOTTOM, room = bottom - top;
+    // Aimed at the middle of the view; how far one turn of the wheel moves the messages is learnt from the first one.
+    const aim = top + Math.max(0, Math.round((room - Math.min(bounds[3], room)) / 2));
+    const inSight = (b) => b[1] >= top && b[1] + Math.min(b[3], room) <= bottom;
+    for (let i = 0; i < VIEW_TRIES && !inSight(bounds); i += 1) {
+      const off = bounds[1] - aim, turns = Math.max(1, Math.min(20, Math.round(Math.abs(off) / step)));
+      await this.helper.call("scroll", { ...this._chatMiddle(win), direction: off < 0 ? "up" : "down", amount: turns });
+      moved = true;
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+      const now = (await this.helper.call("chat_read", { handle: Number(win.handle) }, LOOK_MS)).messages || [];
+      const same = now.filter((m) => m.media && m.time === p.time && tidy(m.text) === tidy(p.text) && Array.isArray(m.bounds));
+      if (!same.length) break;
+      const next = same[same.length - 1].bounds, went = Math.abs(next[1] - bounds[1]) / turns;
+      if (went > 0) step = went;
+      bounds = next;
+    }
+    return { bounds, moved };
+  }
+  /** Helios's answer to what the user wrote there: a message in the same chat of Vormir, with what they sent. */
+  _think(text, { pictures = [] } = {}) {
     const { chatId } = this.talkIn;
     return new Promise((resolve, reject) => {
       const t = this.doing = { id: this.next++, text, chatId, queryId: null, then: (ok, said) => (ok ? resolve(said) : reject(new Error(said || "it was stopped"))) };
@@ -362,12 +413,15 @@ class OwnDesk extends EventEmitter {
       // It may ask Helios for things, but only what is written in Vormir allows sending to others or deleting.
       this.consent.said(text, { overheard: "whatsapp" });
       this._emit();
-      clearTimeout(this.sending);
-      this.sending = setTimeout(() => { if (this.doing === t) this._over(false, "Vormir's page didn't answer"); }, this.beginMs);
-      if (this.sending.unref) this.sending.unref();
-      const late = setTimeout(() => { if (this.doing && this.doing.id === t.id) this._cut("it took too long"); }, THINK_MS);
-      if (late.unref) late.unref();
-      this.say({ id: t.id, chatId, text });
+      this._shots(pictures).then(({ images, unseen }) => {
+        if (this.doing !== t) return;                       // stopped while it looked
+        clearTimeout(this.sending);
+        this.sending = setTimeout(() => { if (this.doing === t) this._over(false, "Vormir's page didn't answer"); }, this.beginMs);
+        if (this.sending.unref) this.sending.unref();
+        const late = setTimeout(() => { if (this.doing && this.doing.id === t.id) this._cut("it took too long"); }, THINK_MS);
+        if (late.unref) late.unref();
+        this.say({ id: t.id, chatId, text, ...(pictures.length ? { pictures: images, unseen } : {}) });
+      });
     });
   }
 

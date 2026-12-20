@@ -30,6 +30,8 @@ const key = (m) => `${m.time}|${m.media ? "+" : ""}|${tidy(m.text)}`;
 /* WhatsApp doesn't show a text as it was written: *bold* loses its stars, an emoji and a link stand apart, a link gets a
    preview with words of its own, and a long text is cut. So only letters, digits and emoji are compared. */
 const bare = (s) => { const t = String(s || "").normalize("NFKC").toLowerCase(); return t.replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}]+/gu, "") || t.replace(/\s+/g, ""); };
+// A picture is looked at; more than a few at once are too many to wait for.
+const MAX_PICTURES = 3;
 const ENOUGH = 12, START = 60, CHANGED = 6;
 /** Is what WhatsApp shows the text that was sent? */
 function shows(shown, sent, enough = ENOUGH) {
@@ -163,16 +165,17 @@ class WhatsAppTalk {
 
   async _answer(run) {
     const asked = run.waiting, words = asked.map((m) => m.text).filter(Boolean).join("\n"), bye = this._wantsEnd(run);
+    const pictures = asked.filter((m) => m.media).slice(-MAX_PICTURES);
     run.waiting = [];
     if (bye) { await this._say(run, GOODBYE); if (this.run === run) this.stop(BY_PHONE); return; }
-    if (!words) { await this._say(run, "I can only read text here, not pictures or voice messages. Write it to me?"); return; }
+    if (!words && !pictures.length) return;
     run.answers = run.answers.filter((t) => this.now() - t < MANY.ms);
     if (run.answers.length >= MANY.answers) { this.stop("There were too many messages at once, so it stopped, in case something was answering itself."); return; }
     run.thinking = run.listening = true;
     this.change();
     this._listen(run);
     let reply = "";
-    try { reply = plain(await this.think(words)); } catch (err) { reply = `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
+    try { reply = plain(await this.think(words, { pictures })); } catch (err) { reply = `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
     run.listening = false;
     if (run.byPhone) await this.send(GOODBYE).catch(() => {});
     if (this.run === run) await this._say(run, reply || "Sorry, I have no answer to that.");
@@ -185,7 +188,8 @@ class WhatsAppTalk {
     const mine = { text, at: this.now() };
     run.mine = [...run.mine, mine];
     try {
-      await this.send(text);
+      // Once more when it surely didn't go (it failed before Send was pressed): WhatsApp may only have been slow.
+      await this.send(text).catch(async (err) => { if (!err.unsent || this.run !== run) throw err; await this.send(text); });
       mine.at = this.now();
       run.answers = [...run.answers, this.now()];
       run.total += 1;

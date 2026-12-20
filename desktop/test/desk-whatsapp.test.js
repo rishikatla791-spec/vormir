@@ -106,10 +106,13 @@ test("something that answers itself is stopped", async () => {
 });
 
 test("a picture, an error, and Helios's way of writing", async () => {
+  const seen = [];
   const t = talk({ think: async () => { throw new Error("quota"); } });
-  await t.w.start(); t.add("", "01:02", { media: true }); await t.run(4); t.add("hi", "01:03"); await t.run(4);
-  assert.match(t.log.sent[0], /only read text/);
-  assert.match(t.log.sent[1], /couldn't answer that \(quota\)/);
+  const think = t.w.think;
+  t.w.think = (words, more) => { seen.push([words, (more.pictures || []).map((x) => x.bounds)]); return think(words, more); };
+  await t.w.start(); t.add("", "01:02", { media: true, bounds: [600, 300, 240, 160] }); await t.run(4); t.add("hi", "01:03"); await t.run(4);
+  assert.deepEqual(seen, [["", [[600, 300, 240, 160]]], ["hi", []]], "the picture goes to Helios to look at");
+  assert.match(t.log.sent[0], /couldn't answer that \(quota\)/);
   assert.equal(plain("# Hi\n\n**Two** things:\n- one `a`\n- [two](https://x.y)\n"), "Hi Two things: \u2022 one a \u2022 two https://x.y");
   assert.doesNotMatch(plain("a\nb\r\nc"), /[\r\n]/);
   assert.ok(plain("word ".repeat(900)).length <= 1500);
@@ -192,3 +195,14 @@ test("a task that began while it looked goes first; the message is answered afte
   t.w.stop();
 });
 
+test("an answer that surely didn't go is tried once more; one that may have gone isn't", async () => {
+  for (const [unsent, sent, on] of [[true, 1, true], [false, 0, false]]) {
+    let tries = 0;
+    const t = talk();
+    const send = t.w.send;
+    t.w.send = async (text) => { tries += 1; if (tries === 1) throw Object.assign(new Error("slow"), { unsent }); return send(text); };
+    await t.w.start(); await t.run(); t.add("hi", "01:02"); await t.run(6);
+    assert.deepEqual([t.log.sent.length, t.w.on, tries], [sent, on, unsent ? 2 : 1], `unsent=${unsent}`);
+    t.w.stop();
+  }
+});

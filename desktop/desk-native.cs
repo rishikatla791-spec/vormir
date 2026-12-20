@@ -1172,6 +1172,8 @@ public static class VxDesk
                 try { Words(row.GetUpdatedCache(raw), m, words, 0); } catch (ElementNotAvailableException) { continue; }
                 string text = string.Join(" ", words).Trim();
                 m["text"] = text.Length > CHAT_TEXT ? text.Substring(0, CHAT_TEXT) : text;
+                // Where a picture is, so that it can be looked at.
+                if ((bool)m["media"]) { var rb = row.Cached.BoundingRectangle; m["bounds"] = new[] { (int)rb.X, (int)rb.Y, (int)rb.Width, (int)rb.Height }; }
                 if (((string)m["from"]).Length > 0) messages.Add(m);
             }
             object draft = Cached(box, ValuePattern.ValueProperty);

@@ -260,6 +260,8 @@ async function whatsapp(t, { own: mine = true } = {}) {
     if (op === "key" && a.keys === "ctrl+a" && chat.typing) { chat.selected = true; return {}; }
     if (op === "type" && chat.typing) { chat.draft = chat.selected ? a.text : chat.draft + a.text; chat.selected = false; if (chat.after) chat.after(); return { typed: a.text.length, via: "keys" }; }
     if (op === "ui_act" && a.element === 3) { chat.sent.push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; return { via: "invoke" }; }
+    if (op === "scroll") { chat.scrolls = [...(chat.scrolls || []), [a.direction, a.amount]]; const by = (a.direction === "up" ? 1 : -1) * a.amount * 180; chat.messages = chat.messages.map((m) => (m.bounds ? { ...m, bounds: [m.bounds[0], m.bounds[1] + by, m.bounds[2], m.bounds[3]] } : m)); return {}; }
+    if (op === "screenshot") { chat.shots = [...(chat.shots || []), a.region]; if (chat.blind) throw new Error("not on screen"); return { image: "UElDVFVSRQ==", width: 720, height: 480 }; }
     return before(op, a, ms);
   };
   d.talk.every = 1e6; d.talk.more = 0;
@@ -384,3 +386,37 @@ test("a number that isn't the user's own is not kept", async (t) => {
   assert.deepEqual([d.talkIn, chat.sent], [null, []]);
 });
 
+test("a picture the user sends there is looked at: a close-up of it goes to Helios with the words", async (t) => {
+  for (const blind of [false, true]) {
+    const { d, log, chat, begin } = await whatsapp(t);
+    await begin("chat with me in my whatsapp 9876543210", { phone: "9876543210" });
+    chat.blind = blind;
+    chat.messages = [...chat.messages, { from: "You", time: "01:01", media: true, text: "look at this", bounds: [600, 300, 240, 160] }];
+    const looking = d.talk.look().then(() => d.talk.look());
+    await tick(30);
+    assert.deepEqual(chat.shots, [[600, 300, 240, 160]], "a close-up of where the picture is");
+    const said = log.said.at(-1);
+    assert.deepEqual([said.text, said.pictures, said.unseen], ["look at this", blind ? [] : ["UElDVFVSRQ=="], blind ? 1 : 0]);
+    d.began({ chatId: 40, queryId: next(40) });
+    d.turn(40, Q(40), "done", "A donkey in a sombrero!");
+    await looking;
+    assert.deepEqual(chat.sent, ["A donkey in a sombrero!"]);
+    d.talk.stop();
+  }
+});
+
+test("a picture out of sight is scrolled to, looked at, and the chat goes back to the newest", async (t) => {
+  const { d, log, chat, begin } = await whatsapp(t);
+  await begin("chat with me in my whatsapp 9876543210", { phone: "9876543210" });
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: true, text: "", bounds: [600, -500, 240, 160] }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  for (let i = 0; i < 200 && !log.said.some((x) => x.pictures); i += 1) await new Promise((r) => setTimeout(r, 20));
+  const shot = chat.shots.at(-1);
+  assert.ok(shot[1] >= 130 && shot[1] + shot[3] <= 590, `in sight: ${JSON.stringify(shot)}`);
+  assert.deepEqual(chat.scrolls.at(-1), ["down", 50], "back to the newest messages");
+  assert.deepEqual([log.said.at(-1).pictures.length, log.said.at(-1).unseen], [1, 0]);
+  d.began({ chatId: 40, queryId: next(40) });
+  d.turn(40, Q(40), "done", "Nice one!");
+  await looking;
+  assert.deepEqual(chat.sent, ["Nice one!"]);
+});

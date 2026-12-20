@@ -109,8 +109,8 @@
     try { await desk.began({ id, ...(await window.vormirChats.startOwn(text)) }); } catch (err) { desk.refused(id, plain(err).message); }
   });
   // Written on WhatsApp, for the chat that holds the conversation.
-  desk.onSay(async ({ id, chatId, text }) => {
-    try { await desk.began(await window.vormirChats.sayInOwn(chatId, text)); } catch (err) { desk.refused(id, plain(err).message); }
+  desk.onSay(async ({ id, chatId, text, pictures = [], unseen = 0 }) => {
+    try { await desk.began(await window.vormirChats.sayInOwn(chatId, text, { pictures, unseen })); } catch (err) { desk.refused(id, plain(err).message); }
   });
   desk.onHalt(({ queryId }) => { if (window.vormirStopReply) window.vormirStopReply(queryId); });
   desk.onShowChat(({ chatId }) => window.vormirChats.select(chatId));

@@ -2493,9 +2493,24 @@ async function startOwnTask(text) {
 }
 /* What the user wrote in their WhatsApp chat (desktop/desk-whatsapp.js), as a message in the chat that holds the
    conversation. With that chat open it is followed like any reply. */
-async function sayInOwn(chatId, text) {
-  const here = state.chatId === chatId && !state.turn;
-  return { chatId, queryId: await sendUnseen(chatId, { message: text, via: "whatsapp" }, here) };
+async function sayInOwn(chatId, text, { pictures = [], unseen = 0 } = {}) {
+  const here = state.chatId === chatId && !state.turn, ids = [];
+  let lost = unseen;
+  for (const [i, image] of pictures.entries()) {
+    try { ids.push(await attachPicture(chatId, image, `whatsapp-picture-${i + 1}.jpg`)); } catch (err) { lost += 1; console.warn("A picture from WhatsApp wasn't attached:", err.message); }
+  }
+  const missing = lost ? `(They sent ${lost === 1 ? "a picture or voice message" : `${lost} pictures or voice messages`} that couldn't be shown to you.)` : "";
+  const message = [text, missing].filter(Boolean).join("\n");
+  return { chatId, queryId: await sendUnseen(chatId, { message, attachment_ids: ids, via: "whatsapp" }, here) };
+}
+/* A picture (JPEG, base64) as an attachment of the chat: its id. */
+async function attachPicture(chatId, image, name) {
+  const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0)), fd = new FormData();
+  fd.append("file", new Blob([bytes], { type: "image/jpeg" }), name);
+  const res = await fetch(`/api/chats/${chatId}/uploads`, { method: "POST", body: fd, headers: { Accept: "application/json", "X-CSRF-Token": CSRF_TOKEN } });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || !body[0]) throw new Error((body && body.error) || `the server answered ${res.status}`);
+  return body[0].id;
 }
 async function sendUnseen(chatId, message, follow = false) {
   const { query_id } = await api(`/api/chats/${chatId}/query`, { method: "POST", body: JSON.stringify({ attachment_ids: [], background: true, mode: "develop", ...message }) });
