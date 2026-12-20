@@ -13,8 +13,10 @@ const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_LINE = 64 * 1024 * 1024;
 
 class DeskHelper {
-  constructor({ script = path.join(__dirname, "desk-helper.ps1") } = {}) {
+  /** spawn: how it is started; for Vormir's own Windows it is started there (desk-second.js). */
+  constructor({ script = path.join(__dirname, "desk-helper.ps1"), spawn: begin = spawn } = {}) {
     this.script = script;
+    this.begin = begin;
     this.proc = null;
     this.ready = null;
     this.pending = new Map();
@@ -27,7 +29,7 @@ class DeskHelper {
 
   start() {
     if (this.ready) return this.ready;
-    const proc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", this.script],
+    const proc = this.begin("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", this.script],
       { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     this.proc = proc;
     this.buffer = "";
