@@ -196,4 +196,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, plain, ENDS };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, ENDS };

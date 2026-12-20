@@ -16,7 +16,7 @@ const { DesktopConnector } = require("./desk-connector");
 const { QuickTools } = require("./desk-quick");
 const { Painter } = require("./desk-paint");
 const { Consent, asHelios } = require("./desk-consent");
-const { WhatsAppTalk, NOT_OWN } = require("./desk-whatsapp");
+const { WhatsAppTalk, NOT_OWN, bare } = require("./desk-whatsapp");
 
 const IDLE_MS = 10 * 60000;              // nothing to do and no window open there: it is closed
 const CONTROL_MS = 90000;                // how long a step waits while the user has that mouse
@@ -40,8 +40,10 @@ function ownTask(text) {
 }
 
 /* --- a conversation on WhatsApp ------------------------------------------------ */
+// WhatsApp draws its window with WebView2: the window in front of its own, where the mouse lands.
+const WEBVIEW = /webview/i;
 const WHATSAPP = /^whatsapp/i, MESSAGE_BOX = /^type a message/i, SEND_BUTTON = /^send$/i;
-const FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, THINK_MS = 15 * 60000;
+const FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300, THINK_MS = 15 * 60000;
 // The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
 const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
 const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
@@ -310,21 +312,44 @@ class OwnDesk extends EventEmitter {
   }
   async _until(look, ms) { for (const end = this.now() + ms; ;) { const v = await look(); if (v || this.now() > end) return v; await new Promise((r) => setTimeout(r, 150)); } }
 
+  /** WhatsApp's window, in front: the one its page is drawn in. */
+  async _front() {
+    const all = await this.helper.call("windows"), open = all.filter((w) => !w.minimized);
+    const win = open.find((w) => WEBVIEW.test(`${w.app} ${w.appName}`) && /whatsapp/i.test(String(w.title))) || open.find((w) => WHATSAPP.test(String(w.app)));
+    if (!win) throw new Error("WhatsApp isn't open in Vormir's Windows.");
+    await this.desktop.window({ window_handle: String(win.handle), action: "focus" });
+    return String(win.handle);
+  }
+  /** Something over the message box (the taskbar, where WhatsApp's window reaches under it): the window then ends where
+      that begins. True when it was moved. */
+  async _uncover(handle, box) {
+    const [x, y, w, h] = box.bounds, over = await this.helper.call("at", { x: x + Math.round(w / 2), y: y + Math.round(h / 2) }).catch(() => null);
+    if (!over || !over.bounds || String(over.handle) === handle || /whatsapp|webview/i.test(`${over.app} ${over.appName}`)) return false;
+    const win = (await this.helper.call("windows")).find((v) => String(v.handle) === handle), top = over.bounds[1];
+    if (!win || top < win.bounds[1] + FIT_MIN) return false;
+    await this.desktop.window({ window_handle: handle, action: "move", x: win.bounds[0], y: win.bounds[1], width: win.bounds[2], height: top - win.bounds[1] });
+    return true;
+  }
   /** Write one answer in the user's own chat and send it. Looked at again before the press: nobody else may get it. */
   async _write(text) {
     this.saying = true;
     try {
-      const { handle, own } = await this._chat();
-      if (!own || !handle) throw new Error("your own chat isn't the one that is open.");
-      const box = await this._part(handle, /edit/i, MESSAGE_BOX);
-      await this.desktop.act({ element_id: box.id, action: "set_value", text });
-      const there = await this._until(async () => { const c = await this._chat({ reopen: false }); return c.own && tidy(c.draft) === tidy(text); }, FILL_MS);
+      const { own } = await this._chat();
+      if (!own) throw new Error("your own chat isn't the one that is open.");
+      // WhatsApp's box takes only what is typed into it: a value given to it from outside is ignored.
+      const handle = await this._front();
+      let box = await this._part(handle, /edit/i, MESSAGE_BOX);
+      if (await this._uncover(handle, box)) box = await this._part(handle, /edit/i, MESSAGE_BOX);
+      await this.desktop.act({ element_id: box.id, action: "click" });
+      await this.desktop.key({ keys: "ctrl+a" });
+      await this.desktop.type({ text });
+      const there = await this._until(async () => { const c = await this._chat({ reopen: false }); return c.own && bare(c.draft) === bare(text); }, FILL_MS);
       if (!there) throw new Error("the message box didn't take the words.");
       const send = await this._part(handle, /button/i, SEND_BUTTON);
       const last = await this._chat({ reopen: false });
-      if (!last.own || tidy(last.draft) !== tidy(text)) throw new Error("the chat changed before it was sent.");
+      if (!last.own || bare(last.draft) !== bare(text)) throw new Error("the chat changed before it was sent.");
       await this.desktop.act({ element_id: send.id, action: "click" });
-      if (!await this._until(async () => tidy((await this._chat({ reopen: false })).draft) !== tidy(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
+      if (!await this._until(async () => bare((await this._chat({ reopen: false })).draft) !== bare(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
     } finally { this.saying = false; this._go(); }
   }
   /** Helios's answer to what the user wrote there: a message in the same chat of Vormir. */

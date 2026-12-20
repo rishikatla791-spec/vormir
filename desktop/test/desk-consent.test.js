@@ -466,3 +466,15 @@ test("only me: what people do all day still works", async () => {
   assert.deepEqual(mail.did(), ["act 3"]);
 });
 
+test("only me: the own chat is still known when its messages are scrolled", async () => {
+  const scrolled = { id: 70, role: "button", name: "00:12 Read", value: "", bounds: [1149, -62, 49, 16] };
+  const h = locked(placed("+91 98765 43210", [scrolled, you(650, 50), heading(515, 72)]));
+  h.consent.said("send hi to myself");
+  await h.press("Send");
+  assert.deepEqual(h.did(), ["act 3"]);
+  // The two lines far apart are no heading.
+  const apart = locked(placed("Sam", [you(650, 50), heading(515, 400)]));
+  apart.consent.said("send hi to sam");
+  await assert.rejects(apart.press("Send"), /only sends messages to the user/);
+});
+

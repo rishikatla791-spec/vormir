@@ -256,7 +256,9 @@ async function whatsapp(t, { own: mine = true } = {}) {
       const at = (id, role, name, y, value = "") => ({ id, role, name, value, bounds: [600, y, 200, 24], actions: ["click"] });
       return { window: WIN, total: 4, elements: [...(chat.own ? [at(4, "text", "(You)", 50), at(1, "text", "Message yourself", 72)] : []), at(2, "edit", "Type a message to +91 98765 43210", 750, chat.draft), at(3, "button", "Send", 750)] };
     }
-    if (op === "ui_act" && a.element === 2) { chat.draft = a.text; if (chat.after) chat.after(); return { via: "value" }; }
+    if (op === "ui_act" && a.element === 2) { if (a.action === "set_value") return { via: "value" }; chat.typing = true; return { via: "mouse" }; }
+    if (op === "key" && a.keys === "ctrl+a" && chat.typing) { chat.selected = true; return {}; }
+    if (op === "type" && chat.typing) { chat.draft = chat.selected ? a.text : chat.draft + a.text; chat.selected = false; if (chat.after) chat.after(); return { typed: a.text.length, via: "keys" }; }
     if (op === "ui_act" && a.element === 3) { chat.sent.push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; return { via: "invoke" }; }
     return before(op, a, ms);
   };

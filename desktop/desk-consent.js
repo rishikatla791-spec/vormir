@@ -119,14 +119,18 @@ function toOneself(title, parts) {
 /* WhatsApp's heading over the open chat: "(You)", and under it "Message yourself". Anyone can give a group one of these
    names, but not both lines. The same words in a message, or in the list beside it, don't count. Nor does it say who gets
    something that is being forwarded: the window for that lies over the chat, with a Send button of its own. */
+const HEADING_GAP = 40;
 const FORWARDS = /^(?:forward|share)\b.*\b(?:to|messages?|contacts?)\b|^send to\b/i, SAME_ROW = 40;
 function withOneself(parts) {
   const box = parts.find((p) => WRITES.has(p.role) && /^type a message/i.test(p.name || "") && p.bounds);
   if (!box) return false;
-  const over = parts.filter((p) => p.bounds && p.bounds[1] < box.bounds[1] && p.bounds[0] + p.bounds[2] > box.bounds[0]), top = Math.min(...over.map((p) => p.bounds[1]));
-  const says = (words) => over.some((p) => p.role === "text" && p.name === words && p.bounds[1] < top + HEADER);
+  // Over the box, in its column; the words of messages aren't parts of their own. Messages scrolled out of sight are
+  // still there, above the heading, so where the heading is is told by the two lines being together.
+  const over = parts.filter((p) => p.role === "text" && p.bounds && p.bounds[1] < box.bounds[1] && p.bounds[0] + p.bounds[2] > box.bounds[0]);
+  const lines = (words) => over.filter((p) => p.name === words), you = lines("(You)"), self = lines("Message yourself");
+  const says = () => you.some((a) => self.some((b) => Math.abs(a.bounds[1] - b.bounds[1]) <= HEADING_GAP));
   const beside = (p) => p.bounds && p.bounds[1] < box.bounds[1] + box.bounds[3] + SAME_ROW && p.bounds[1] + p.bounds[3] > box.bounds[1] - SAME_ROW;
-  return says("(You)") && says("Message yourself") && !parts.some((p) => !["button", "listitem", "dataitem"].includes(p.role) && !WRITES.has(p.role) && FORWARDS.test(p.name || ""))
+  return says() && !parts.some((p) => !["button", "listitem", "dataitem"].includes(p.role) && !WRITES.has(p.role) && FORWARDS.test(p.name || ""))
     && parts.every((p) => p.role !== "button" || !/^send$/i.test((p.name || "").trim()) || beside(p));
 }
 /** Is one of these people named there? */
