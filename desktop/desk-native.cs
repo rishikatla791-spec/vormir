@@ -43,6 +43,16 @@ public static class VxDesk
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
+    [StructLayout(LayoutKind.Sequential)] struct KBDLLHOOKSTRUCT { public uint vk, scan, flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint message; public IntPtr w, l; public uint time; public POINT p; }
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookExW(int id, HookProc f, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr info);
+    [DllImport("user32.dll")] static extern int GetMessageW(out MSG m, IntPtr h, uint low, uint high);
+    [DllImport("user32.dll")] static extern bool PostThreadMessageW(uint thread, uint message, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out UIntPtr result);
@@ -174,12 +184,70 @@ public static class VxDesk
         }
     }
 
+    /* The talk key, when another app has it too. Windows gives a shortcut to whoever asked first, so this one is caught
+       before Windows looks for its owner, and goes no further: {"event": "talk_down"}. It compares each key with the
+       talk key and nothing else, keeps nothing, and passes everything else on untouched. */
+    const int KEYBOARD_HOOK = 13, HOOK_WAIT_MS = 3000;
+    const uint WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104, WM_QUIT = 0x12;
+    static HookProc catching;                   // kept here, or it would be cleaned up while Windows still calls it
+    static uint hookThread;
+    static bool caught;                         // the key is down and was ours
+
+    static object TakeKey(bool on)
+    {
+        if (hookThread != 0) { PostThreadMessageW(hookThread, WM_QUIT, IntPtr.Zero, IntPtr.Zero); hookThread = 0; }
+        caught = false;
+        if (!on) return new D { { "taken", false } };
+        bool set = false;
+        var ready = new ManualResetEvent(false);
+        var t = new Thread(() =>
+        {
+            catching = Catch;
+            IntPtr hook = SetWindowsHookExW(KEYBOARD_HOOK, catching, GetModuleHandleW(null), 0);
+            set = hook != IntPtr.Zero;
+            if (set) hookThread = GetCurrentThreadId();
+            ready.Set();
+            if (!set) return;
+            MSG m;
+            while (GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) { }
+            UnhookWindowsHookEx(hook);
+        }) { IsBackground = true, Priority = ThreadPriority.Highest };
+        t.Start();
+        ready.WaitOne(HOOK_WAIT_MS);
+        if (!set) throw new InvalidOperationException("Windows wouldn't share its keyboard.");
+        return new D { { "taken", true } };
+    }
+    static IntPtr Catch(int code, IntPtr what, IntPtr info)
+    {
+        var keys = talkKeys;
+        if (code >= 0 && keys.Length > 1)
+        {
+            var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(info, typeof(KBDLLHOOKSTRUCT));
+            if (k.vk == keys[keys.Length - 1] && k.extra != MARK)
+            {
+                uint w = unchecked((uint)what.ToInt64());
+                bool down = w == WM_KEYDOWN || w == WM_SYSKEYDOWN;
+                // Held, it repeats: the first is the press, and all of them are ours until it goes up.
+                if (caught) { if (!down) caught = false; return new IntPtr(1); }
+                if (down && OnlyThese(keys)) { caught = true; ThreadPool.QueueUserWorkItem(_ => Tell("talk_down")); return new IntPtr(1); }
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, what, info);
+    }
+    // Ctrl, Alt, Shift and Win: those of the talk key are down, and the others aren't.
+    static bool OnlyThese(ushort[] keys)
+    {
+        foreach (ushort m in new ushort[] { 0x11, 0x12, 0x10 }) if (Down(m) != keys.Contains(m)) return false;
+        return (Down(0x5B) || Down(0x5C)) == keys.Contains((ushort)0x5B);
+    }
+
     static object Dispatch(string op, D a)
     {
         switch (op)
         {
             case "ping": return new D { { "ok", true } };
             case "watch_keys": return WatchKeys(Str(a, "talk"));
+            case "take_key": return TakeKey(Int(a, "on", 1) == 1);
             case "talk": talking = talkKeys.All(Down); return new D { { "held", talking } };
             case "displays": return Displays();
             case "cursor": { POINT p; GetCursorPos(out p); return new D { { "x", p.X }, { "y", p.Y } }; }

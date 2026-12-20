@@ -218,15 +218,30 @@ function syncStopKey() {
 }
 
 /* Voice (desk-voice.js): while Desktop is on and the voice files are here, holding the talk key listens. */
-let talkKey = "", talkWanted = "";      // the key that works, and the one the user chose
-function syncTalkKey() {
+let talkKey = "", talkWanted = "", talkCaught = false, talkTry = 0;      // the key that works, the one the user chose, and whether it is caught before another app gets it
+async function syncTalkKey() {
   const { voiceSettings, speech, desktop } = connectors, { shortcut, model } = voiceSettings.get();
   const want = desktop.enabled && speech.has(model) ? shortcut : "";
   if (want === talkWanted && (talkKey || !want)) { if (desktop.enabled) watchKeys(); return; }
-  if (talkKey) globalShortcut.unregister(talkKey);
+  const mine = ++talkTry, ask = (key) => { try { return globalShortcut.register(key, talkPressed); } catch (e) { return false; } };
+  if (talkKey && !talkCaught) globalShortcut.unregister(talkKey);
+  if (talkCaught && desktop.enabled) connectors.helper.call("take_key", { on: 0 }).catch(() => {});
   talkWanted = want;
-  talkKey = want && freeKey(want, (key) => { try { return globalShortcut.register(key, talkPressed); } catch (e) { return false; } });
-  if (want && talkKey !== want) desktop.note(talkKey ? `Another app uses ${shown(want)}, so the talk key is ${shown(talkKey)}.` : "Every talk key is used by other apps: pick another in Vormir's Voice settings.");
+  talkCaught = false;
+  talkKey = want && ask(want) ? want : "";
+  if (want && !talkKey) {
+    // Another app asked Windows for it first. It is the user's talk key, so Vormir catches it before that app does.
+    talkKey = want;
+    talkCaught = true;
+    const got = await watchKeys().then(() => connectors.helper.call("take_key", { on: 1 })).then((r) => r.taken === true, () => false);
+    if (mine !== talkTry) return;
+    if (got) desktop.note(`Another app uses ${shown(want)} too. While Desktop is on, it is Vormir's.`);
+    else {
+      talkCaught = false;
+      talkKey = freeKey("", (key) => !!key && key !== want && ask(key));
+      desktop.note(talkKey ? `Another app uses ${shown(want)}, so the talk key is ${shown(talkKey)}.` : "Every talk key is used by other apps: pick another in Vormir's Voice settings.");
+    }
+  }
   if (desktop.enabled) watchKeys();                      // Esc twice works with no talk key, too
   desktop.talkKey = talkKey ? shown(talkKey) : "";
   if (talkKey) connectors.voiceWindow.warm();
@@ -244,6 +259,7 @@ function talkPressed() {
 }
 function helperSaw(event) {
   const { desktop, voice } = connectors;
+  if (event === "talk_down" && talkCaught && desktop.enabled) talkPressed();
   if (event === "talk_up") voice.release();
   if (event === "esc_twice" && desktop.enabled && (desktop.snapshot().active || desktop.thinking || voice.phase !== "off" || voice.speaking)) haltDesktop();
 }
@@ -267,13 +283,13 @@ function aboutDesktop() {
 async function voiceState() {
   const { speech, voiceSettings, voiceWindow, voice, desktop } = connectors, settings = voiceSettings.get();
   const known = speech.has(settings.model) ? await voiceWindow.about() : { voices: [], microphones: [] };
-  return { settings, ...speech.state(), ...known, languages: VOICE_FILES.languages, speakChoices: SPEAK, ready: speech.has(settings.model), shortcut: shown(settings.shortcut), keyFree: !desktop.enabled || talkKey === settings.shortcut, keyNow: talkKey ? shown(talkKey) : "", desktop: desktop.enabled, handsFree: voice.hands };
+  return { settings, ...speech.state(), ...known, languages: VOICE_FILES.languages, speakChoices: SPEAK, ready: speech.has(settings.model), shortcut: shown(settings.shortcut), keyFree: !desktop.enabled || talkKey === settings.shortcut, keyNow: talkKey ? shown(talkKey) : "", keyShared: talkCaught, desktop: desktop.enabled, handsFree: voice.hands };
 }
 async function setVoice(changes) {
   const was = connectors.voiceSettings.get(), next = connectors.voiceSettings.set(changes);
   if (next.model !== was.model) connectors.speech.stop();
   if (next.microphone !== was.microphone) connectors.voice.cancel();
-  syncTalkKey();
+  await syncTalkKey();
   return voiceState();
 }
 async function installVoice(model) {
@@ -587,7 +603,11 @@ async function start() {
       onResume: () => leaveBar().then(() => connectors.desktop.resume()) },
     talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, helios: bridgeState, onHandsFree: (on) => send("voice:hands-free", on) } });
   connectors.helper.onEvent = helperSaw;
-  connectors.helper.onStart = () => { if (connectors.desktop.enabled) watchKeys(); };
+  connectors.helper.onStart = () => {
+    if (!connectors.desktop.enabled) return;
+    const again = talkCaught;
+    watchKeys().then(() => (again && talkCaught ? connectors.helper.call("take_key", { on: 1 }) : null)).catch((err) => connectors.desktop.note(`The talk key isn't Vormir's now: ${err.message}`));
+  };
   wireIpc();
   createWindow();
   connectors.reminders.start();
