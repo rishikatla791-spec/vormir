@@ -33,10 +33,10 @@ const PLAIN = /^(?:Nothing (?:from .+ )?is playing|This PC has no|This display|.
 // Only when the user types it: a page or a message could talk Helios into these.
 const USERS_ONLY = new Set(["install", "update_app", "power", "sleep", "screen_off", "project", "force_close", "zip", "unzip", "tidy", "untidy"]);
 // How Vormir works with the user is theirs too: something Helios read must not switch guide mode off or leave a note behind.
-const USERS_OWN = (s) => USERS_ONLY.has(s.do) || (s.do === "way" && !!s.way) || s.do === "only" || s.do === "app_note" || (["app_notes", "watches"].includes(s.do) && !!s.clear);
+const USERS_OWN = (s) => USERS_ONLY.has(s.do) || (s.do === "way" && !!s.way) || s.do === "only" || s.do === "only_me" || s.do === "app_note" || (["app_notes", "watches"].includes(s.do) && !!s.clear);
 // What can't be taken back, if it was misheard. Enter and closing a tab are said on purpose, and a tab comes back.
 const EASY_KEYS = new Set(["enter", "ctrl+w", "ctrl+f4"]);
-const GRAVE = (s) => (USERS_ONLY.has(s.do) && s.action !== "cancel") || (s.do === "whatsapp" && !!s.text) || (s.do === "press" && SENDS.test(s.name)) || (s.do === "window" && s.action === "close") || (s.do === "key" && RISKY_KEYS.has(s.keys) && !EASY_KEYS.has(s.keys));
+const GRAVE = (s) => (s.do === "only_me" && !s.on) || (USERS_ONLY.has(s.do) && s.action !== "cancel") || (s.do === "whatsapp" && !!s.text) || (s.do === "press" && SENDS.test(s.name)) || (s.do === "window" && s.action === "close") || (s.do === "key" && RISKY_KEYS.has(s.keys) && !EASY_KEYS.has(s.keys));
 const SKY = { 0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
   61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "light showers", 81: "showers", 82: "heavy showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail" };
 
@@ -53,8 +53,8 @@ class Instant {
       save(shot) keeps a screenshot and answers its path; run(file, args, { timeout }) runs a program
       and answers what it wrote; notify(text) tells the user something later; watches, appNotes: desk-watch.js and
       desk-app-notes.js; checkup(): is everything ready, in words; times: how long the last requests took. */
-  constructor({ desktop, quick, reminders, recipes, watches = null, appNotes = null, checkup = null, times = new Times(), region = "", save, run, notify = () => {}, fetch: get = fetch, now = () => new Date() }) {
-    Object.assign(this, { desktop, quick, reminders, recipes, watches, appNotes, checkup, times, scrolled: null, region, save, run, notify, get, now, last: Promise.resolve(), running: 0, work: new AbortController() });
+  constructor({ desktop, quick, reminders, recipes, watches = null, appNotes = null, onlyMe = null, checkup = null, times = new Times(), region = "", save, run, notify = () => {}, fetch: get = fetch, now = () => new Date() }) {
+    Object.assign(this, { desktop, quick, reminders, recipes, watches, appNotes, onlyMe, checkup, times, scrolled: null, region, save, run, notify, get, now, last: Promise.resolve(), running: 0, work: new AbortController() });
   }
 
   /** Stop was pressed, or the desktop was switched off: nothing of this goes on in the background. */

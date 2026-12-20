@@ -64,6 +64,12 @@ function talkRules(h) {
       if (m && (m[2] || /^dry/.test(name))) return { do: "way", way: WAY[name] };
       return /^(?:turn off|switch off|stop|exit|leave|end|disable) (?:the )?(?:dry[- ]?run|guide|background)(?: mode)?$/.test(b) ? { do: "way", way: "drive" } : null;
     },
+    // Whom messages may go to. Only these plain sentences, so nothing else opens it by accident.
+    (b) => {
+      const others = "(?:others|other people|anyone|anybody|everyone|the people i name)";
+      if (new RegExp(`^(?:(?:now )?you (?:can|may)|allow|i allow you to|start) (?:send|sending)(?: messages?)? to ${others}(?: (?:again|now))?$`).test(b)) return { do: "only_me", on: false };
+      return new RegExp(`^(?:(?:only |just )?send(?: messages?)? (?:only )?to (?:me|myself)(?: only)?|(?:don'?t|do not|never|stop|no) send(?:ing)?(?: (?:anything|messages?))? to (?:${others}|any other people))$`).test(b) && /\b(?:only|just|don'?t|do not|never|stop|no)\b/.test(b) ? { do: "only_me", on: true } : null;
+    },
     (b) => (/^(?:what|which) mode(?: (?:is (?:it|this|on)|are you in|am i in|is on))?$/.test(b) ? { do: "way" } : null),
     (b, s, c) => {
       if (/^(?:use|you can use|you may use) (?:all|every|any) (?:the |my )?apps?(?: again)?$/.test(b)) return { do: "only" };

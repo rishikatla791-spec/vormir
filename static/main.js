@@ -2462,6 +2462,7 @@ window.vormirChats = {
   did: keepInstant,
   isOwn,
   startOwn: startOwnTask,
+  sayInOwn,
   warm: (chatId) => api(`/api/chats/${chatId}/warm`, { method: "POST", body: JSON.stringify({ mode: state.mode }) }).catch(() => { /* the message starts it then */ }),
   stop: stopGeneration,
 };
@@ -2488,14 +2489,28 @@ async function startOwnTask(text) {
   const chat = await api("/api/chats", { method: "POST", body: JSON.stringify({ own: true }) });
   state.chats.unshift({ id: chat.id, name: text.slice(0, 60), generating: true, mode: "develop", folder: null, own: true });
   renderChatList();
-  const { query_id } = await api(`/api/chats/${chat.id}/query`, { method: "POST", body: JSON.stringify({ message: text, attachment_ids: [], background: true, mode: "develop" }) });
+  return { chatId: chat.id, queryId: await sendUnseen(chat.id, { message: text }) };
+}
+/* What the user wrote in their WhatsApp chat (desktop/desk-whatsapp.js), as a message in the chat that holds the
+   conversation. With that chat open it is followed like any reply. */
+async function sayInOwn(chatId, text) {
+  const here = state.chatId === chatId && !state.turn;
+  return { chatId, queryId: await sendUnseen(chatId, { message: text, via: "whatsapp" }, here) };
+}
+async function sendUnseen(chatId, message, follow = false) {
+  const { query_id } = await api(`/api/chats/${chatId}/query`, { method: "POST", body: JSON.stringify({ attachment_ids: [], background: true, mode: "develop", ...message }) });
+  if (follow && state.chatId === chatId && !state.turn) {
+    setGenerating(chatId, true);
+    runTurn(query_id, chatId);
+    return query_id;
+  }
   // Opening its stream starts the reply; nobody has to go on listening.
   const stop = new AbortController();
   const res = await fetch(`/api/stream/${query_id}?from=0`, { credentials: "same-origin", signal: stop.signal });
   if (!res.ok) throw new Error(`The server answered ${res.status}.`);
   await res.body.getReader().read();
   stop.abort();
-  return { chatId: chat.id, queryId: query_id };
+  return query_id;
 }
 /* A message from the desktop app's bar (vormir-desktops.js): into the running reply, or
    as a new one. What is half-written in this page's own box stays there. */

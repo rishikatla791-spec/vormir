@@ -27,6 +27,15 @@
     return wrap;
   }
 
+  function sending() {
+    const wrap = el("div"), l = el("label", "field-label", "Send messages to"), s = el("select", "field");
+    s.id = "set-desk-send"; l.htmlFor = s.id;
+    s.append(new Option("Only me", "me", false, state.onlyMe), new Option("People I name, when I ask for it", "others", false, !state.onlyMe));
+    s.addEventListener("change", () => go(() => desk.onlyMe(s.value === "me"), "Saved."));
+    wrap.append(l, s, el("p", "field-help", state.onlyMe ? "Nothing goes to anyone else from a chat or mail app, whoever asks for it." : "Only when you ask for it in your own words, and only to the person you name."));
+    return wrap;
+  }
+
   function notes() {
     const wrap = el("div"), list = el("ul", "settings-list");
     wrap.append(el("span", "field-label", "Notes for an app"), el("p", "field-help", "How you want things done there. Helios gets them only when that app is in front, or you name it."));
@@ -72,7 +81,7 @@
 
   function draw() {
     if (!state) return;
-    body.replaceChildren(ways(), notes(),
+    body.replaceChildren(ways(), sending(), notes(),
       ...(state.watches.length ? [lines("Watching for", state.watches.map((w) => [w]))] : []),
       ...(state.times.length ? [lines("The last requests", state.times.map((t) => [t.text, `${t.by}, ${took(t.heard + t.ms)}`]))] : []), check());
   }

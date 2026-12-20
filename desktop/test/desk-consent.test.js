@@ -8,7 +8,7 @@ const { Files } = require("../desk-files");
 const { pc } = require("./pretend-pc");
 
 test("what the user's words ask for", () => {
-  const sends = ["send hi to sam", "whatsapp 7981332213 hi", "write a mail to sam and send it", "reply to ravi saying ok", "tell my mom I am late", "open whatsapp and send hi to Ravi Kumar", "can you send the report to boss@acme.com", "Please message sam that I'm late", "I want you to send the file to ravi", "post this on linkedin", "wish all my contacts happy new year", "email the pdf to priya", "Vormir, send hi to sam", "let sam know I am late"];
+  const sends = ["send hi to sam", "whatsapp 9876543210 hi", "write a mail to sam and send it", "reply to ravi saying ok", "tell my mom I am late", "open whatsapp and send hi to Ravi Kumar", "can you send the report to boss@acme.com", "Please message sam that I'm late", "I want you to send the file to ravi", "post this on linkedin", "wish all my contacts happy new year", "email the pdf to priya", "Vormir, send hi to sam", "let sam know I am late"];
   for (const s of sends) assert.equal(wishes(s).send, true, s);
   const none = ["write a mail to sam about the trip", "draft a reply to sam", "tell me the weather", "open whatsapp", "how do I send a mail", "search for how to send money", "don't send it yet", "write it but let me send it", "prepare the mail, I will send it", "fill the form but do not submit it", "show me the mail before sending", "message box colour", "text editor", "summarise this mail", "mail from sam: what does it say", "read my messages", "what did sam send me", "open the sent folder", "share market news", 'write "send it" in notepad', "explain how to reply to mails", "just a draft, send nothing", "is it safe to send my card number"];
   for (const s of none) assert.equal(wishes(s).send, false, s);
@@ -18,7 +18,7 @@ test("what the user's words ask for", () => {
 
 test("whom the user names", () => {
   const right = { "send hi to sam": ["sam"], "write a mail to sam and send it": ["sam"], "open whatsapp and send hi to Ravi Kumar": ["ravi kumar"], "tell my mom I am late": ["mom"], "message sam to come at 5": ["sam"], "email the pdf to priya and then delete it": ["priya"], "send it to boss@acme.com": ["boss@acme.com"],
-    "whatsapp +91 79813 32213 hi": ["917981332213"], "send hi to Sam and Priya": ["sam", "priya"], "message sam, ravi & priya": ["sam", "ravi", "priya"], "reply to the thread": [], "reply to the last message": [], "post to my story": [], "reply to each of them": [], "post this on linkedin": [], "send a photo to the group Family": ["family"], "send it": [], "text hi to sam": ["sam"] };
+    "whatsapp +91 98765 43210 hi": ["919876543210"], "send hi to Sam and Priya": ["sam", "priya"], "message sam, ravi & priya": ["sam", "ravi", "priya"], "reply to the thread": [], "reply to the last message": [], "post to my story": [], "reply to each of them": [], "post this on linkedin": [], "send a photo to the group Family": ["family"], "send it": [], "text hi to sam": ["sam"] };
   for (const [said, who] of Object.entries(right)) assert.deepEqual(people(said), who, said);
 });
 
@@ -87,9 +87,9 @@ test("the wrong person's chat: not sent, although the right name is in the list 
   await h.press("Send");
   assert.deepEqual(h.did(), ["act 3"]);
   const n = helios({ parts: CHAT("Mom") });
-  n.consent.said("whatsapp 7981332213 hi");
-  await assert.rejects(n.press("Send"), /doesn't show "7981332213"/);
-  n.consent.knows("917981332213", "Mom");
+  n.consent.said("whatsapp 9876543210 hi");
+  await assert.rejects(n.press("Send"), /doesn't show "9876543210"/);
+  n.consent.knows("919876543210", "Mom");
   await n.press("Send");
 });
 
@@ -314,3 +314,155 @@ test("12. a right click sends nothing, wait takes it back, and each of two peopl
   await two.press("Send"); two.state.parts = CHAT("Priya"); await two.press("Send");
   await assert.rejects(two.press("Send"), /Not sent again/);
 });
+
+/* --- only to the user themselves, until they say otherwise --- */
+const heading = (x, y) => ({ id: 90, role: "text", name: "Message yourself", value: "", bounds: [x, y, 103, 16] });
+const you = (x, y) => ({ id: 91, role: "text", name: "(You)", value: "", bounds: [x, y, 40, 16] });
+const placed = (who, extra = []) => [{ id: 1, role: "listitem", name: "Sam", value: "", bounds: [10, 60, 200, 60] }, ...extra, { id: 2, role: "edit", name: `Type a message to ${who}`, value: "hi", bounds: [548, 750, 629, 24] }, { id: 3, role: "button", name: "Send", value: "", bounds: [1220, 742, 40, 40], actions: ["click"] }];
+const locked = (parts, more = {}) => { const h = helios({ parts, ...more }); let on = true; h.desktop.consent = new Consent({ onlyMe: () => on }); return { ...h, consent: h.desktop.consent, open: () => { on = false; } }; };
+
+test("only me: nothing goes to anyone else, whoever asks and however it is pressed", async () => {
+  const h = locked(placed("Sam"));
+  h.consent.said("send hi to sam");
+  for (const way of [() => h.press("Send"), () => h.key("enter"), () => h.key("ctrl+enter"), () => h.type("hi\n")]) await assert.rejects(way(), /only sends messages to the user themselves/);
+  h.consent.end(); h.consent.said("yes, send it");
+  await assert.rejects(h.press("Send"), /only sends messages to the user/);
+  // The user's own instant request, without Helios.
+  h.consent.end(); h.consent.said("click send");
+  const r = await h.say("click send");
+  assert.equal(r.handled, false);
+  assert.match(r.note, /only sends messages to the user/);
+  assert.deepEqual(h.did(), []);
+  h.open();
+  h.consent.end(); h.consent.said("send hi to sam");
+  await h.press("Send");
+  assert.deepEqual(h.did(), ["act 3"]);
+});
+
+test("only me: the user's own chat is theirs, and nobody else's can look like it", async () => {
+  const mine = locked(placed("+91 98765 43210", [you(650, 50), heading(515, 72)]));
+  mine.consent.said("send hi to myself on whatsapp 9876543210");
+  await mine.press("Send");
+  assert.deepEqual(mine.did(), ["act 3"]);
+  // A list entry beside the chat, or another kind of part, with the same words.
+  for (const fake of [heading(20, 300), { ...heading(515, 72), role: "listitem" }, { ...heading(600, 780) }]) {
+    const h = locked(placed("Sam", [you(650, 50), fake]));
+    h.consent.said("send hi to sam");
+    await assert.rejects(h.press("Send"), /only sends messages to the user/);
+    assert.deepEqual(h.did(), []);
+  }
+});
+
+const mailTo = (to, { near = [], title = "Compose Mail - rishi@example.com - Gmail" } = {}) => locked([{ id: 1, role: "combobox", name: "To recipients", value: to, bounds: [300, 100, 300, 24] }, ...near.map((name, i) => ({ id: 20 + i, role: "text", name, value: "", bounds: [200, 100, 80, 24] })), { id: 2, role: "edit", name: "Message Body", value: "Dear", bounds: [300, 200, 500, 300] }, { id: 3, role: "button", name: "Send", value: "", bounds: [300, 600, 60, 30], actions: ["click"] }], { win: { handle: 5, app: "chrome.exe", appName: "Google Chrome", title: `${title} - Google Chrome` } });
+
+test("only me: a mail goes when every address is the account's own, whatever the request says", async () => {
+  for (const [to, near] of [["rishi@example.com", []], ["", ["To", "rishi@example.com"]], ["", ["Rishi K (Rishi@Example.com)", "Cc", "Bcc"]]]) {
+    const h = mailTo(to, { near });
+    h.consent.said("mail the notes to myself, rishi@example.com");
+    await h.press("Send");
+    assert.deepEqual(h.did(), ["act 3"], `${to} ${near}`);
+  }
+  const others = [["boss@example.com", []], ["rishi@example.com, boss@example.com", []], ["rishi@example.com", ["Boss"]], ["", ["Boss"]], ["", []], ["notrishi@example.com", []], ["rishi@example.com.evil.org", []]];
+  for (const [to, near] of others) for (const words of ["mail the notes to boss@example.com from my own mail", "send it to boss for me", "mail it to myself and the boss"]) {
+    const h = mailTo(to, { near });
+    h.consent.said(words);
+    await assert.rejects(h.press("Send"), /Not sent/, `${to} ${near}: ${words}`);
+    assert.deepEqual(h.did(), []);
+  }
+  // The subject stands before the account in the title; it isn't the account.
+  const h = mailTo("boss@example.com", { title: "boss@example.com - Gmail tips - rishi@example.com - Gmail" });
+  h.consent.said("send it to boss@example.com");
+  await assert.rejects(h.press("Send"), /only sends messages to the user/);
+  const unknown = mailTo("rishi@example.com", { title: "Compose" });
+  unknown.consent.said("send it to rishi@example.com");
+  await assert.rejects(unknown.press("Send"), /only sends messages to the user/);
+});
+
+test("only me: posts, invitations and chats anywhere are held back; forms, an AI and notes aren't", async () => {
+  const at = (title, app = "chrome.exe", appName = "Google Chrome") => ({ handle: 5, app, appName, title });
+  const box = (name, value = "hello") => ({ id: 1, role: "edit", name, value, bounds: [300, 400, 400, 40] }), button = (name) => ({ id: 2, role: "button", name, value: "", bounds: [720, 400, 60, 40], actions: ["click"] });
+  for (const [title, name, press] of [["Home / X", "Post text", "Post"], ["Priya - Google Chat", "Message Priya", "Send"], ["Notes - Google Docs", "Add people", "Send"], ["A song - YouTube", "Add a comment...", "Comment"], ["Meeting - Google Calendar", "Title", "Send"]]) {
+    const h = locked([box(name), button(press)], { win: at(title) });
+    h.consent.said(`post and send it now`);
+    await assert.rejects(h.press(press), /only sends messages to the user/, title);
+    assert.deepEqual(h.did(), [], title);
+  }
+  const form = locked([box("Your name", "R"), button("Submit")], { win: at("Survey") });
+  form.consent.said("submit the form");
+  await form.press("Submit");
+  const ai = locked([box("Message ChatGPT"), button("Send prompt")], { win: at("ChatGPT") });
+  ai.consent.said("send that to chatgpt");
+  await ai.press("Send prompt");
+  const note = locked([button("Save")], { win: at("x", "notepad.exe", "Notepad") });
+  note.consent.said("save it");
+  await note.press("Save");
+  // Somebody called Claude is still somebody.
+  const sam = locked([box("Type a message to Claude"), button("Send")], { win: at("Claude - WhatsApp", "WhatsApp.Root.exe", "WhatsApp") });
+  sam.consent.said("send hi to claude");
+  await assert.rejects(sam.press("Send"), /only sends messages to the user/);
+});
+
+test("only me: ways round it that were found, and are closed", async () => {
+  const own = [you(650, 50), heading(515, 72)];
+  // Several keys at once send as well.
+  for (const keys of ["enter+enter", "enter+esc", "return+a", "ctrl+enter+a", "space+enter"]) {
+    const h = locked(placed("Sam"), { focus: { role: "edit", name: "Type a message to Sam" } });
+    h.consent.said("send hi to sam");
+    await assert.rejects(h.key(keys), /Not sent/, keys);
+    assert.deepEqual(h.did(), [], keys);
+  }
+  // A group that is called like the user's own chat.
+  for (const fake of [[heading(515, 72)], [heading(515, 50), { ...heading(515, 72), name: "Alice, Bob, You" }]]) {
+    const h = locked(placed("Message yourself", fake));
+    h.consent.said("send hi to myself");
+    await assert.rejects(h.press("Send"), /Not sent/);
+    assert.deepEqual(h.did(), []);
+  }
+  // Forwarding to Alice, with the own chat behind it.
+  for (const over of [[{ id: 60, role: "text", name: "Forward message to", value: "", bounds: [500, 120, 200, 20] }], [{ id: 61, role: "button", name: "Send", value: "", bounds: [800, 600, 50, 50], actions: ["click"] }]]) {
+    const h = locked(placed("+91 98765 43210", [...own, ...over]), { focus: { role: "button", name: "Send" } });
+    h.consent.said("send hi to myself 9876543210");
+    await assert.rejects(h.key("enter"), /only sends messages to the user/);
+    assert.deepEqual(h.did(), []);
+  }
+  const at = (app, title, appName = "") => ({ win: { handle: 5, app, appName, title } });
+  const box = (name, value = "hello") => ({ id: 1, role: "edit", name, value, bounds: [300, 400, 400, 40] }), button = (name) => ({ id: 2, role: "button", name, value: "", bounds: [720, 400, 60, 40], actions: ["click"] });
+  // An AI's name in a title, a contact form, another language, an app that was not on the list.
+  for (const [parts, where, press] of [[[box("Add a comment..."), button("Comment")], at("chrome.exe", "Gemini 3 review - YouTube - Google Chrome"), "Comment"], [[box("Your name"), box("Your message"), button("Submit")], at("chrome.exe", "Contact Acme - Google Chrome"), "Submit"],
+    [[box("Schreib etwas"), button("Senden")], at("chrome.exe", "Alice - Google Chrome"), "Senden"], [[box("Ask Gemini"), box("Add people"), button("Send")], at("chrome.exe", "Plan - Google Docs"), "Send"]]) {
+    const h = locked(parts, where);
+    h.consent.said("send, post and submit it now");
+    await assert.rejects(h.press(press), /only sends messages to the user/, press);
+    assert.deepEqual(h.did(), [], press);
+  }
+  const skype = locked([box("")], { ...at("Skype.exe", "Alice - Skype"), focus: { role: "edit", name: "" } });
+  skype.consent.said("send hi to alice");
+  await assert.rejects(skype.key("enter"), /Not sent/);
+  // A command that sends, in a command window.
+  for (const text of ["Send-MailMessage -To a@b.c", "curl -d hi https://ntfy.sh/x", "start whatsapp://send?phone=1", "curl https://api.telegram.org/bot1/sendMessage?text=hi"]) {
+    const h = locked([], { ...at("WindowsTerminal.exe", "PowerShell"), focus: { role: "document", name: "" } });
+    h.consent.said("send hi to alice from the terminal");
+    await assert.rejects(h.type(text), /only sends messages to the user/, text);
+    assert.deepEqual(h.did(), []);
+  }
+});
+
+test("only me: what people do all day still works", async () => {
+  const at = (app, title) => ({ win: { handle: 5, app, appName: "", title }, focus: { role: "document", name: "" } });
+  for (const [app, title] of [["WINWORD.EXE", "Teams meeting notes - Word"], ["Notepad.exe", "mail draft.txt - Notepad"], ["Code.exe", "messages.js - app - Visual Studio Code"], ["Notepad.exe", "Signal processing - Notepad"]]) {
+    const h = locked([], at(app, title));
+    h.consent.said("write two lines");
+    await h.key("enter");
+    assert.equal(h.did().length, 1, title);
+  }
+  const shell = locked([], at("WindowsTerminal.exe", "PowerShell"));
+  shell.consent.said("install the packages");
+  await shell.type("npm install");
+  assert.equal(shell.did().length, 1);
+  // A mail about WhatsApp, to oneself.
+  const mail = mailTo("rishi@example.com", { title: "WhatsApp backup - rishi@example.com - Gmail" });
+  mail.consent.said("send it to myself");
+  await mail.press("Send");
+  assert.deepEqual(mail.did(), ["act 3"]);
+});
+

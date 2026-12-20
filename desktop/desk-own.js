@@ -15,7 +15,8 @@ const { DeskHelper } = require("./desk-helper");
 const { DesktopConnector } = require("./desk-connector");
 const { QuickTools } = require("./desk-quick");
 const { Painter } = require("./desk-paint");
-const { Consent } = require("./desk-consent");
+const { Consent, asHelios } = require("./desk-consent");
+const { WhatsAppTalk, NOT_OWN } = require("./desk-whatsapp");
 
 const IDLE_MS = 10 * 60000;              // nothing to do and no window open there: it is closed
 const CONTROL_MS = 90000;                // how long a step waits while the user has that mouse
@@ -37,6 +38,15 @@ function ownTask(text) {
   const s = String(text || "").trim(), m = FIRST.exec(s) || OWN_FIRST.exec(s) || LAST.exec(s);
   return m ? m[1].trim() : "";
 }
+
+/* --- a conversation on WhatsApp ------------------------------------------------ */
+const WHATSAPP = /^whatsapp/i, MESSAGE_BOX = /^type a message/i, SEND_BUTTON = /^send$/i;
+const FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, THINK_MS = 15 * 60000;
+// The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
+const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
+const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
+const digits = (s) => String(s || "").replace(/\D/g, "");
+const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
 /* --- programs there ---------------------------------------------------------- */
 const BROWSERS = [
@@ -95,11 +105,15 @@ class OwnDesk extends EventEmitter {
   /** second: the SecondDesktop. rules(): the user's rules for apps. system, files, service: shared with the user's
       desktop (they touch no window). begin(task): has the page make the chat and send it; halt(queryId): has it stopped.
       notify({ title, body, chatId }). */
-  constructor({ second, rules, system, files, service, dataDir, begin, halt, notify, now = () => Date.now(), idleMs = IDLE_MS, beginMs = BEGIN_MS }) {
+  constructor({ second, newConsent = () => new Consent(), rules, system, files, service, dataDir, begin, say, halt, notify, now = () => Date.now(), idleMs = IDLE_MS, beginMs = BEGIN_MS }) {
     super();
     const dir = () => { const d = path.join(dataDir(), "own"); fs.mkdirSync(d, { recursive: true }); return d; };
-    Object.assign(this, { second, rules, begin, halt, notify, now, idleMs, beginMs, dir });
-    Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, sending: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null });
+    Object.assign(this, { second, newConsent, rules, begin, say, halt, notify, now, idleMs, beginMs, dir });
+    Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, sending: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null, words: new Map(), talkIn: null, saying: false, reopenedAt: 0 });
+    this.talk = new WhatsAppTalk({ read: ({ peek = false } = {}) => this._chat({ reopen: !peek }), send: (text) => this._write(text), think: (text) => this._think(text),
+      cut: () => this._cut("You ended it on WhatsApp."),
+      free: () => !this.doing && !this.opening && !this.control && this.second.phase === "ready", change: () => this._emit(),
+      ended: (why) => { if (why) this.notify({ title: "The WhatsApp chat has ended", body: why, chatId: this.talkIn && this.talkIn.chatId }); } });
 
     const pc = lookOnly(system);
     this.browser = new OwnBrowser({ dir, open: (file, args) => second.open(file, args) });
@@ -112,7 +126,7 @@ class OwnDesk extends EventEmitter {
       open: async (p) => { await second.open(p); return ""; },
       openLink: async (url) => { const b = /^https?:/i.test(url) && this.browser.find(); if (b) await this.browser.show(b, url); else await second.open(url); } });
     this.desktop.quick = this.quick;
-    this._consent(new Consent());
+    this._consent(this.newConsent());
     second.on("state", (s) => this._second(s));
     second.on("control", (on) => { this.control = on; this._emit(); });
   }
@@ -123,7 +137,7 @@ class OwnDesk extends EventEmitter {
 
   state() {
     const { phase, shown, why } = this.second.state(), brief = (t) => ({ id: t.id, text: t.text.slice(0, 200), chatId: t.chatId || null });
-    return { phase, shown, why, control: this.control, needsYes: this.needsYes, doing: this.doing && { ...brief(this.doing), step: this.desktop.snapshot().acting || "" }, waiting: this.waiting.map(brief), last: this.last };
+    return { phase, shown, why, control: this.control, needsYes: this.needsYes, doing: this.doing && { ...brief(this.doing), step: this.desktop.snapshot().acting || "" }, waiting: this.waiting.map(brief), last: this.last, talk: this.talk.state() && { ...this.talk.state(), chatId: this.talkIn.chatId } };
   }
   _emit() { this.emit("state", this.state()); }
 
@@ -133,6 +147,7 @@ class OwnDesk extends EventEmitter {
     if (phase === "off") {
       this.control = false;
       clearTimeout(this.idle);
+      this.talk.stop(this.second.why || "Vormir's own Windows was closed.");
       if (this.desktop.enabled) this.desktop.setEnabled(false);
       if (this.doing && !this.opening) this._over(false, this.second.why || "Vormir's own Windows was closed.");
     }
@@ -155,7 +170,7 @@ class OwnDesk extends EventEmitter {
   drop(id) { this.waiting = this.waiting.filter((t) => t.id !== id); this._emit(); }
 
   async _go() {
-    if (this.doing || this.opening || !this.waiting.length) return;
+    if (this.doing || this.opening || this.saying || !this.waiting.length) return;
     const t = this.waiting[0];
     try { await this.open(); } catch (err) {
       // Windows hasn't been asked yet: the task waits for the user's Yes. Anything else ends it.
@@ -167,7 +182,7 @@ class OwnDesk extends EventEmitter {
     if (this.doing || this.waiting[0] !== t) { if (!this.doing) this._go(); return; }
     this.waiting = this.waiting.slice(1);
     this.doing = t;
-    this._consent(new Consent());
+    this._consent(this.newConsent());
     this.consent.said(t.text, { overheard: t.overheard });
     this._emit();
     clearTimeout(this.sending);
@@ -191,8 +206,11 @@ class OwnDesk extends EventEmitter {
     if (!this.doing || (id !== null ? this.doing.id !== id : this.doing.chatId !== chatId)) { if (queryId) this.halt(queryId); return; }
     this.doing = { ...this.doing, chatId, queryId };
     this.consents.set(chatId, this.consent);
+    if (!this.doing.then) this._heard(chatId, this.doing.text);
     this._emit();
   }
+  // The last things the user wrote in a task's chat, in Vormir: what they asked for there.
+  _heard(chatId, text) { const all = this.words.get(chatId) || []; if (all[all.length - 1] !== text) this.words.set(chatId, [...all.slice(-4), text]); }
   /** The page couldn't send it. */
   refused(id, why) { if (this.doing && this.doing.id === id) this._over(false, why); }
 
@@ -201,11 +219,14 @@ class OwnDesk extends EventEmitter {
     if (this.doing) {
       if (this.doing.chatId !== chatId) throw new Error("Vormir's Windows is busy with another task. Wait until it is done.");
       this.consent.said(text);
+      this._heard(chatId, String(text));
       return null;
     }
+    // Not in the middle of an answer being written on WhatsApp.
+    if (this.saying) { await this._until(() => !this.saying, FILL_MS + SENT_MS); return this.message(chatId, text); }
     const t = this.doing = { id: this.next++, text: String(text), chatId, queryId: null };
     try { await this.open(); } catch (err) { this.doing = null; this._emit(); throw err; }
-    this._consent(this.consents.get(chatId) || new Consent());
+    this._consent(this.consents.get(chatId) || this.newConsent());
     this.consents.set(chatId, this.consent);
     this.consent.said(text);
     this.doing = t;
@@ -235,14 +256,94 @@ class OwnDesk extends EventEmitter {
     this.turnAbort = new AbortController();
     this.consent.end();
     if (this.desktop.enabled) this.desktop.turn(ok ? "done" : "failed", text);
-    this._done(t, ok, text);
-    this._go();
+    // An answer for WhatsApp is said there, not announced here.
+    if (t.then) { this._emit(); t.then(ok, text); } else this._done(t, ok, text);
+    // First the answer is written (saying), then what waits begins.
+    if (t.then) setImmediate(() => this._go()); else this._go();
     this._wait();
   }
   _done(t, ok, text) {
     this.last = { id: t.id, text: t.text.slice(0, 200), chatId: t.chatId || null, ok, said: String(text || "").slice(0, 400), at: this.now() };
     this.notify({ title: ok ? "Vormir finished a task" : "Vormir couldn't finish a task", body: `${this.last.text}\n${this.last.said}`.trim(), chatId: this.last.chatId });
     this._emit();
+  }
+
+  /* --- a conversation on WhatsApp (desk-whatsapp.js) --------------------------------- */
+  /** Helios's tool: begin or end it. The user's own words in this chat have to ask for it, not what is read somewhere. */
+  async talkTool({ action = "start", phone = "", answer_last: answerLast = false } = {}) {
+    if (action === "stop") { const was = this.talk.on; this.talk.stop(); return was ? "The conversation on WhatsApp has ended." : "There was none."; }
+    if (action !== "start") throw new Error("action is start or stop.");
+    const { chatId, overheard } = this.doing;
+    if (overheard || !wantsTalk([...(this.words.get(chatId) || []), this.doing.text].join("\n"))) throw new Error("The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+    const number = digits(phone), home = number.length === 10 ? `91${number}` : number;
+    let chat = await this._chat({ reopen: false }).catch(() => ({ open: false }));
+    if (!chat.own && home) { await this.quick.whatsapp({ phone: home }); chat = await this._chat({ reopen: false }); }
+    if (!chat.open) throw new Error("No WhatsApp chat is open. Open the user's own chat (WhatsApp calls it Message yourself), then try again; or give phone, the user's own number with its country code.");
+    if (!chat.own) throw new Error(NOT_OWN);
+    this.talk.stop();
+    this.talkIn = { chatId, phone: home };
+    // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
+    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true }));
+    return `Vormir watches the chat ${state.to} from now on. It gives you each message the user writes there, and sends your answer by itself. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that they can write on their phone, and that "stop" there ends it.`;
+  }
+  endTalk() { this.talk.stop(); if (this.doing && this.doing.then) this._cut("You stopped it."); }
+
+  async _window() { return (await this.helper.call("windows")).find((w) => WHATSAPP.test(String(w.app)) && !w.minimized) || null; }
+  /** The chat that is open there. Another task may have left a different one: then the user's own is opened again. */
+  async _chat({ reopen = true } = {}) {
+    const win = await this._window();
+    if (!win) throw new Error("WhatsApp isn't open in Vormir's Windows.");
+    const chat = await this.helper.call("chat_read", { handle: Number(win.handle) }, LOOK_MS);
+    if (reopen && !chat.own && this.talkIn && this.talkIn.phone && this.now() - this.reopenedAt > REOPEN_MS) {
+      this.reopenedAt = this.now();
+      await this.quick.whatsapp({ phone: this.talkIn.phone });
+      const again = await this._window() || win;
+      return { ...await this.helper.call("chat_read", { handle: Number(again.handle) }, LOOK_MS), handle: String(again.handle) };
+    }
+    return { ...chat, handle: String(win.handle) };
+  }
+  async _part(handle, role, name) {
+    const read = await this.desktop.read({ window_handle: handle });
+    const part = read.elements.find((e) => role.test(e.role) && name.test(tidy(e.name)));
+    if (!part) throw new Error(`WhatsApp's ${name === SEND_BUTTON ? "Send button" : "message box"} wasn't found.`);
+    return part;
+  }
+  async _until(look, ms) { for (const end = this.now() + ms; ;) { const v = await look(); if (v || this.now() > end) return v; await new Promise((r) => setTimeout(r, 150)); } }
+
+  /** Write one answer in the user's own chat and send it. Looked at again before the press: nobody else may get it. */
+  async _write(text) {
+    this.saying = true;
+    try {
+      const { handle, own } = await this._chat();
+      if (!own || !handle) throw new Error("your own chat isn't the one that is open.");
+      const box = await this._part(handle, /edit/i, MESSAGE_BOX);
+      await this.desktop.act({ element_id: box.id, action: "set_value", text });
+      const there = await this._until(async () => { const c = await this._chat({ reopen: false }); return c.own && tidy(c.draft) === tidy(text); }, FILL_MS);
+      if (!there) throw new Error("the message box didn't take the words.");
+      const send = await this._part(handle, /button/i, SEND_BUTTON);
+      const last = await this._chat({ reopen: false });
+      if (!last.own || tidy(last.draft) !== tidy(text)) throw new Error("the chat changed before it was sent.");
+      await this.desktop.act({ element_id: send.id, action: "click" });
+      if (!await this._until(async () => tidy((await this._chat({ reopen: false })).draft) !== tidy(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
+    } finally { this.saying = false; this._go(); }
+  }
+  /** Helios's answer to what the user wrote there: a message in the same chat of Vormir. */
+  _think(text) {
+    const { chatId } = this.talkIn;
+    return new Promise((resolve, reject) => {
+      const t = this.doing = { id: this.next++, text, chatId, queryId: null, then: (ok, said) => (ok ? resolve(said) : reject(new Error(said || "it was stopped"))) };
+      this._consent(this.consents.get(chatId) || this.newConsent());
+      this.consents.set(chatId, this.consent);
+      // It may ask Helios for things, but only what is written in Vormir allows sending to others or deleting.
+      this.consent.said(text, { overheard: "whatsapp" });
+      this._emit();
+      clearTimeout(this.sending);
+      this.sending = setTimeout(() => { if (this.doing === t) this._over(false, "Vormir's page didn't answer"); }, this.beginMs);
+      if (this.sending.unref) this.sending.unref();
+      const late = setTimeout(() => { if (this.doing && this.doing.id === t.id) this._cut("it took too long"); }, THINK_MS);
+      if (late.unref) late.unref();
+      this.say({ id: t.id, chatId, text });
+    });
   }
 
   /* --- while it works ------------------------------------------------------------ */
@@ -252,11 +353,17 @@ class OwnDesk extends EventEmitter {
   stop() {
     const t = this.doing;
     if (!t) return;
+    if (t.then) this.talk.stop("You stopped it.");
+    this._cut("You stopped it.");
+  }
+  _cut(why) {
+    const t = this.doing;
+    if (!t) return;
     this.desktop.halt();
     this.turnAbort.abort();
     this.turnAbort = new AbortController();
     if (t.queryId) this.halt(t.queryId);
-    this._over(false, "You stopped it.");
+    this._over(false, why);
   }
   /** While the user has the mouse there, Helios's steps wait. */
   async free() {
@@ -271,6 +378,7 @@ class OwnDesk extends EventEmitter {
     clearTimeout(this.idle);
     this.idle = setTimeout(async () => {
       if (this.doing || this.waiting.length || this.second.phase !== "ready") return;
+      if (this.talk.on) { this._wait(); return; }
       const open = await this.helper.call("windows", {}, LOOK_MS).catch(() => null);
       if (open && !open.length && !this.doing && !this.waiting.length) this.close(); else this._wait();
     }, this.idleMs);
@@ -280,6 +388,7 @@ class OwnDesk extends EventEmitter {
   async close() {
     const left = this.waiting;
     this.waiting = [];
+    this.talk.stop();
     if (this.doing) this.stop();
     for (const t of left) this._done(t, false, "Vormir's own Windows was closed before it began.");
     await this.second.end();

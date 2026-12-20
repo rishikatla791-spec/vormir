@@ -218,3 +218,25 @@ test("a look at a window's words waits for the step under way, and isn't taken f
   await w.add({ kind: "text", app: "Notepad", text: "done", gone: true }); await w.check();
   assert.deepEqual([told, w.list().length], [[], 1]);
 });
+
+test("whom messages may go to: only plain sentences change it, only the user's, and it is kept", (t) => {
+  const { OnlyMe } = require("../desk-only-me"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "vx-om-")), file = () => path.join(dir, "only-me.json");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const said of ["only send to me", "send only to myself", "just send to myself only", "don't send to others", "no sending to others", "never send messages to other people"]) assert.deepEqual(read(said), [{ do: "only_me", on: true }], said);
+  for (const said of ["you can send to others", "now you can send messages to other people", "allow sending to others again"]) assert.deepEqual(read(said), [{ do: "only_me", on: false }], said);
+  for (const said of ["send to me", "can you send to others", "you can send it", "send this to everyone", "you can send to sam", "you can't send to others", "don't allow sending to others", "what happens if you can send to others"]) { const r = read(said); assert.ok(!r || r[0].do !== "only_me", `${said} -> ${JSON.stringify(r)}`); }
+  const o = new OnlyMe({ file });
+  assert.equal(o.on, true);
+  o.set(false);
+  assert.equal(new OnlyMe({ file }).on, false);
+  fs.writeFileSync(file(), "{broken");
+  assert.equal(new OnlyMe({ file }).on, true);
+});
+
+test("Helios can't open it, whatever it has read", async () => {
+  const p = desk();
+  p.instant.onlyMe = { set: () => { throw new Error("must not happen"); } };
+  const r = await p.instant.handle("you can send to others", { from: "helios" });
+  assert.equal(r.handled, false);
+});
+

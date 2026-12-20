@@ -229,6 +229,7 @@ Notes: take a note: buy milk, show my notes
 On screen: where is the save button, circle the search box, scroll down a bit, again
 Watching: tell me when the download finishes, tell me when notepad closes, tell me when the battery is 80%
 Modes: guide mode, dry run, background mode, drive mode, only use chrome, use all apps
+Sending: only send to me, you can send to others
 Notes for an app: note for gmail: sign off with Best
 Voice: hands-free on, how fast was that, check my setup
 This PC: battery, disk space, my ip, lock my pc, shut down my pc, take a screenshot

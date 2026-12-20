@@ -270,6 +270,7 @@ public static class VxDesk
             case "launch": return Launch(Str(a, "name", ""));
             case "ui_read": return UiRead(a);
             case "focused": return Focused();
+            case "chat_read": return ChatRead(a);
             case "ui_act": return UiAct(Int(a, "element"), Str(a, "action", "click"), Str(a, "text", ""), Int(a, "quiet", 0) == 1);
             default: throw new ArgumentException("unknown op: " + op);
         }
@@ -1135,6 +1136,82 @@ public static class VxDesk
         // peek: only looking, so the ids given before stay what they were.
         if (Int(a, "peek", 0) == 0) { UiCache = cache; UiRoot = h; }
         return new D { { "window", WindowInfo(h) }, { "elements", items }, { "total", found.Count } };
+    }
+
+    /* The messages of the WhatsApp chat that is open: who from, the words, the time. WhatsApp's parts name a message only
+       "You:"; its words are in the raw tree under it. own: it is the user's chat with themselves, which WhatsApp's own
+       heading says ("Message yourself"); the same words inside a message don't count. Looks only. */
+    const int CHAT_LAST = 16, CHAT_TEXT = 4000;
+    static object ChatRead(D a)
+    {
+        var h = new IntPtr(Long(a, "handle"));
+        if (h == IntPtr.Zero || !IsWindow(h)) throw new ArgumentException("No such window. List the windows again.");
+        D answer = null;
+        bool done = Within(8000, () =>
+        {
+            var content = WebContentOf(h);
+            var cr = new CacheRequest { AutomationElementMode = AutomationElementMode.Full, TreeFilter = Automation.ControlViewCondition };
+            foreach (var p in new AutomationProperty[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, ValuePattern.ValueProperty }) cr.Add(p);
+            List<AutomationElement> all;
+            using (cr.Activate()) all = AutomationElement.FromHandle(content == IntPtr.Zero ? h : content).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToList();
+            var box = all.FirstOrDefault(e => e.Cached.ControlType == ControlType.Edit && e.Cached.Name.StartsWith("Type a message", StringComparison.OrdinalIgnoreCase));
+            if (box == null) { answer = new D { { "open", false } }; return; }
+            var at = box.Cached.BoundingRectangle;
+            // Both lines of its heading: a group can be given one of them as its name, not both.
+            Func<string, bool> heading = words => all.Any(e => e.Cached.ControlType == ControlType.Text && e.Cached.Name == words && e.Cached.BoundingRectangle.Right > at.Left && e.Cached.BoundingRectangle.Bottom < at.Top && !InMessage(e));
+            bool own = heading("(You)") && heading("Message yourself");
+            // The list of chats is beside the box; the messages are over it.
+            var rows = all.Where(e => e.Cached.ControlType == ControlType.DataItem && e.Cached.BoundingRectangle.Right > at.Left).ToList();
+            var raw = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeFilter = Automation.RawViewCondition, TreeScope = TreeScope.Subtree };
+            raw.Add(AutomationElement.NameProperty); raw.Add(AutomationElement.ControlTypeProperty);
+            var messages = new List<D>();
+            foreach (var row in rows.Skip(Math.Max(0, rows.Count - CHAT_LAST)))
+            {
+                var m = new D { { "from", "" }, { "time", "" }, { "media", false } };
+                var words = new List<string>();
+                try { Words(row.GetUpdatedCache(raw), m, words, 0); } catch (ElementNotAvailableException) { continue; }
+                string text = string.Join(" ", words).Trim();
+                m["text"] = text.Length > CHAT_TEXT ? text.Substring(0, CHAT_TEXT) : text;
+                if (((string)m["from"]).Length > 0) messages.Add(m);
+            }
+            object draft = Cached(box, ValuePattern.ValueProperty);
+            answer = new D { { "open", true }, { "own", own }, { "to", box.Cached.Name }, { "draft", draft as string ?? "" }, { "messages", messages } };
+        });
+        if (!done || answer == null) throw new TimeoutException("WhatsApp took too long to describe its chat.");
+        return answer;
+    }
+    static bool InMessage(AutomationElement e)
+    {
+        for (int i = 0; i < 25; i++)
+        {
+            e = TreeWalker.RawViewWalker.GetParent(e);
+            if (e == null || e.Current.ControlType == ControlType.Document) return false;
+            if (e.Current.ControlType == ControlType.DataItem) return true;
+        }
+        return true;
+    }
+    static void Words(AutomationElement e, D m, List<string> words, int deep)
+    {
+        if (deep > 30) return;
+        foreach (AutomationElement c in e.CachedChildren)
+        {
+            string name = (c.Cached.Name ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            var kind = c.Cached.ControlType;
+            if (kind == ControlType.Button)
+            {
+                // "00:57 Read" is its time; the others open a picture, play a voice message, show what is quoted.
+                var time = System.Text.RegularExpressions.Regex.Match(name, @"^(\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (time.Success) m["time"] = time.Groups[1].Value;
+                else if (name.Length > 0 && !name.StartsWith("Forward", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("React", StringComparison.OrdinalIgnoreCase)) m["media"] = true;
+                continue;
+            }
+            if (kind == ControlType.Group && name.EndsWith(":") && ((string)m["from"]).Length == 0) m["from"] = name.Substring(0, name.Length - 1);
+            if (kind == ControlType.Text && name.Length > 0) { words.Add(name); continue; }
+            if (kind == ControlType.Hyperlink && name.Length > 0) { words.Add(name); continue; }
+            // An emoji is a picture named by itself; other pictures are named in words.
+            if (kind == ControlType.Image) { if (name.Length > 0 && name.Length <= 12 && !name.Any(ch => ch < 128 && char.IsLetter(ch))) words.Add(name); continue; }
+            Words(c, m, words, deep + 1);
+        }
     }
 
     // The part the keyboard goes to now: its kind and name.

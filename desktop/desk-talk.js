@@ -13,6 +13,7 @@ const TALK = {
     this.desktop.setOnly(app ? { app, name } : null);
     return app ? `From now on I only see and use ${name}. Say "use all apps" to end that.` : "I can use every app again.";
   },
+  async only_me({ on }) { return this.onlyMe.set(on); },
   async again({ less }, { before }) {
     const last = this.scrolled;
     if (before || !last || Date.now() - last.at > AGAIN_MS) throw new Error("There is nothing recent to do again.");

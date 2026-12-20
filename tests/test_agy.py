@@ -607,7 +607,7 @@ class OwnWindowsTasks(AgyProvider):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def turn(self, lines, own=True, stop=False):
+    def turn(self, lines, own=True, stop=False, **more):
         def popen(cmd, **kw):
             self.started.append((list(cmd), kw["env"]))
             return FakePopen(lines)
@@ -621,7 +621,7 @@ class OwnWindowsTasks(AgyProvider):
                 stack.enter_context(patch.object(A, name, return_value=value))
             notify = stack.enter_context(patch.object(A, "notify_user"))
             stack.enter_context(patch.object(subprocess, "Popen", side_effect=popen))
-            events = list(A.agy_producer(MagicMock(), {"chat_id": 1, "user_id": 1, "message": "draw a cat", "mode": "develop", "_query_id": "q", "_redis_url": "redis://x/0"}))
+            events = list(A.agy_producer(MagicMock(), {"chat_id": 1, "user_id": 1, "message": "draw a cat", "mode": "develop", "_query_id": "q", "_redis_url": "redis://x/0", **more}))
             return events, notify.called
 
     GOOD = [init("c"), delta("c", 1, "Drawn."), _line({"event": "result", "result": {"status": "SUCCESS", "response": "Drawn.", "conversation_id": "c"}})]
@@ -633,6 +633,12 @@ class OwnWindowsTasks(AgyProvider):
         self.assertIn(A.AGY_OWN_NOTE, command[1])
         self.assertEqual(self.told, [(1, "q", "thinking"), (1, "q", "done", "Drawn.")])
         self.assertFalse(notified)
+
+    def test_written_on_whatsapp(self):
+        self.turn(self.GOOD, via="whatsapp")
+        self.turn(self.GOOD)
+        self.turn(self.GOOD, own=False, via="whatsapp")
+        self.assertEqual([A.AGY_WHATSAPP_NOTE in command[1] for command, _ in self.started], [True, False, False])
 
     def test_an_ordinary_chat_is_as_before(self):
         _, notified = self.turn(self.GOOD, own=False)
@@ -698,6 +704,21 @@ class HeliosOwnCommands(unittest.TestCase):
                 run = lambda command: A._agy_forbidden("run_command", {"CommandLine": command}, Path(home))
                 self.assertIn("a.ps1", run("powershell -File a.ps1"))
                 self.assertEqual((run("python fine.py"), run("python gone.py"), run("cat a.ps1")), ("", "", ""))
+
+    def test_nothing_goes_to_others_unless_the_user_allows_it(self):
+        ways = ["curl -d hi https://ntfy.sh/x", "Invoke-RestMethod https://api.telegram.org/bot1/sendMessage", "curl -X POST https://hooks.slack.com/services/x"]
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"VORMIR_DATA_DIR": home}):
+            self.assertTrue(all(self.look(way) for way in ways))
+            Path(home, "only-me.json").write_text("{broken", encoding="utf-8")
+            self.assertTrue(self.look(ways[0]))
+            Path(home, "only-me.json").write_text('{"onlyMe": false}', encoding="utf-8")
+            self.assertFalse(any(self.look(way) for way in ways))
+            self.assertTrue(self.look("python -c \"import smtplib\""))
+
+    def test_vormirs_own_keys_stay_with_vormir(self):
+        with patch.dict(os.environ, {"DESKTOP_TOKEN": "d", "VORMIR_OWN_MCP_TOKEN": "o", "FLASK_SECRET_KEY": "f", "VORMIR_MCP_TOKEN": "m"}):
+            env = A._agy_env(None)
+        self.assertEqual([k in env for k in ("DESKTOP_TOKEN", "VORMIR_OWN_MCP_TOKEN", "FLASK_SECRET_KEY", "VORMIR_MCP_TOKEN")], [False, False, False, True])
 
     def test_only_in_the_desktop_app(self):
         with patch.dict(os.environ, {"VORMIR_DESKTOP": ""}):

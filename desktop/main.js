@@ -281,7 +281,7 @@ function voiceNote(text) {
 /** What the Desktop part of the settings shows. */
 function aboutDesktop() {
   const { desktop, appNotes, instant, watches } = connectors;
-  return { enabled: desktop.enabled, way: desktop.way, ways: Object.entries(WAYS).map(([way, w]) => ({ way, label: w.label, says: w.says })), notes: appNotes.all(), times: instant.times.list().slice(0, 5), watches: watches.list() };
+  return { enabled: desktop.enabled, onlyMe: connectors.onlyMe.on, way: desktop.way, ways: Object.entries(WAYS).map(([way, w]) => ({ way, label: w.label, says: w.says })), notes: appNotes.all(), times: instant.times.list().slice(0, 5), watches: watches.list() };
 }
 async function voiceState() {
   const { speech, voiceSettings, voiceWindow, voice, desktop } = connectors, settings = voiceSettings.get();
@@ -482,6 +482,7 @@ function wireIpc() {
   on("desktop:said", (text) => connectors.consent.said(String(text), { overheard: !!overheard && String(text) === overheard }));
   on("desktop:about", () => aboutDesktop());
   on("desktop:way", (way) => { connectors.desktop.setWay(String(way)); return aboutDesktop(); });
+  on("desktop:only-me", (onlyMe) => { connectors.onlyMe.set(onlyMe === true); return aboutDesktop(); });
   on("desktop:note", (app, text) => { connectors.appNotes.add(String(app), String(text)); return aboutDesktop(); });
   on("desktop:forget-note", (app, index) => { connectors.appNotes.forget(String(app), Number.isInteger(index) ? index : undefined); return aboutDesktop(); });
   on("desktop:check", () => connectors.check());
@@ -506,6 +507,7 @@ function wireIpc() {
   on("own:watch", () => connectors.own.watch());
   on("own:hide", () => connectors.own.hide());
   on("own:stop", () => connectors.own.stop());
+  on("own:end-talk", () => connectors.own.endTalk());
   on("own:close", () => connectors.own.close());
   on("voice:state", () => voiceState());
   on("voice:set", (changes) => setVoice(changes));

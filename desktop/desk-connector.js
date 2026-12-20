@@ -397,9 +397,9 @@ class DesktopConnector {
         throw held;
       }
       // Not a question, and not Helios's to decide: only the user's own words allow sending or deleting.
-      const asked = helios && this.consent && (spec.input || desc.deed) ? { ...desc, label: t.named === undefined ? desc.label : t.named, role: t.role, drop: t.drop, keys: policy.normaliseKeys(desc.keys), text: desc.whole === undefined ? desc.text : desc.whole, app: `${(t.win && t.win.app) || ""} ${(t.win && t.win.appName) || ""}`, title: (t.win && t.win.title) || "",
+      const asked = this.consent && (spec.input || desc.deed) && (helios || this.consent.onlyMe()) ? { ...desc, label: t.named === undefined ? desc.label : t.named, role: t.role, drop: t.drop, keys: policy.normaliseKeys(desc.keys), text: desc.whole === undefined ? desc.text : desc.whole, app: `${(t.win && t.win.app) || ""} ${(t.win && t.win.appName) || ""}`, title: (t.win && t.win.title) || "",
         words: async () => (await this._h("ui_read", { handle: Number(((t.win && t.win.handle) || (await this._foreground()).handle)), query: "", max: 400, peek: 1 })).elements, focus: () => this._h("focused") } : null;
-      const no = asked && await this.consent.refuse(asked);
+      const no = asked && await (helios ? this.consent.refuse(asked) : this.consent.others(asked));
       if (no) {
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "blocked", detail: clip(no.message, 200) });
         throw no;
@@ -435,7 +435,7 @@ class DesktopConnector {
         const theirs = this.way === "background" && spec.kind === "launch" ? await this._foreground().catch(() => null) : null;
         let result;
         // From the press on it may have gone, whatever the app answers.
-        try { result = await spec.perform(t); } finally { if (asked) this.consent.after(asked); }
+        try { result = await spec.perform(t); } finally { if (asked && helios) this.consent.after(asked); }
         if (theirs && theirs.handle) await this._giveBack(theirs.handle);
         if (spec.after) spec.after(t, result);
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "done", at: t.near });

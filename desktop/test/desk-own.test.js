@@ -17,7 +17,7 @@ const WIN = { handle: 7, app: "WhatsApp.Root.exe", appName: "WhatsApp", title: "
 const part = (id, role, name) => ({ id, role, name, value: "", bounds: [300, 560 + id * 20, 200, 18], actions: ["click"] });
 
 function own(t, { start = async () => {}, idleMs, beginMs, system = null } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vx-own-")), log = { begun: [], halted: [], told: [], did: [], opened: [], second: [] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vx-own-")), log = { begun: [], said: [], halted: [], told: [], did: [], opened: [], second: [] };
   const second = Object.assign(new EventEmitter(), { phase: "off", shown: false, why: "", session: 0,
     state() { return { phase: this.phase, shown: this.shown, why: this.why }; },
     to(phase, why = "") { this.phase = phase; this.why = why; this.emit("state", this.state()); },
@@ -26,7 +26,7 @@ function own(t, { start = async () => {}, idleMs, beginMs, system = null } = {})
     async open(file, args = []) { log.opened.push([path.basename(file), ...args]); },
     async end() { log.second.push("end"); this.to("off"); }, leave() { log.second.push("leave"); }, watch() {}, hide() {}, spawn() { throw new Error("nothing is started in this test"); } });
   const d = new OwnDesk({ second, rules: () => policy.cleanRules(null), system, files: {}, service: null, dataDir: () => dir, idleMs, beginMs,
-    begin: (x) => log.begun.push(x), halt: (q) => log.halted.push(q), notify: (n) => log.told.push(n) });
+    begin: (x) => log.begun.push(x), say: (x) => log.said.push(x), halt: (q) => log.halted.push(q), notify: (n) => log.told.push(n) });
   const windows = [WIN];
   d.helper.start = async () => ({});
   d.helper.kill = () => {};
@@ -243,3 +243,142 @@ test("a page that never sends the task doesn't hold up the others", async (t) =>
   assert.equal(log.begun.length, 2);
   assert.match(log.told[0].body, /page didn't take/);
 });
+
+/* --- a conversation on WhatsApp ---------------------------------------------------- */
+const { Consent } = require("../desk-consent");
+async function whatsapp(t, { own: mine = true } = {}) {
+  const x = own(t), { d, log } = x, chat = { own: mine, draft: "", messages: [{ from: "You", time: "01:00", media: false, text: "Your name" }], sent: [] };
+  d.newConsent = () => new Consent({ onlyMe: () => true });
+  const before = d.helper.call;
+  d.helper.call = async (op, a = {}, ms) => {
+    if (op === "chat_read") return { open: true, own: chat.own, to: "Type a message to +91 98765 43210", draft: chat.draft, messages: [...chat.messages] };
+    if (op === "ui_read") {
+      const at = (id, role, name, y, value = "") => ({ id, role, name, value, bounds: [600, y, 200, 24], actions: ["click"] });
+      return { window: WIN, total: 4, elements: [...(chat.own ? [at(4, "text", "(You)", 50), at(1, "text", "Message yourself", 72)] : []), at(2, "edit", "Type a message to +91 98765 43210", 750, chat.draft), at(3, "button", "Send", 750)] };
+    }
+    if (op === "ui_act" && a.element === 2) { chat.draft = a.text; if (chat.after) chat.after(); return { via: "value" }; }
+    if (op === "ui_act" && a.element === 3) { chat.sent.push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; return { via: "invoke" }; }
+    return before(op, a, ms);
+  };
+  d.talk.every = 1e6; d.talk.more = 0;
+  // Helios, in a task the user gave with these words.
+  const begin = async (words, args = {}, more = {}) => { d.task(words, more); await tick(5); const b = log.begun.at(-1); d.began({ id: b.id, chatId: 40, queryId: Q(40) }); try { return await x.helios(() => d.talkTool(args)); } finally { d.turn(40, Q(40), "done", "You can write there now."); } };
+  t.after(() => d.talk.stop());
+  return { ...x, chat, begin };
+}
+
+test("a conversation: what the user writes there goes to Helios, and the answer back, with nothing pressed by Helios", async (t) => {
+  const { d, log, chat, begin } = await whatsapp(t);
+  assert.match(await begin("chat with me in my whatsapp 9876543210", { phone: "9876543210" }), /watches the chat/);
+  assert.deepEqual([d.state().talk.chatId, d.state().doing, log.told.length], [40, null, 1]);
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text: "who made you?" }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  await tick(20);
+  assert.deepEqual([log.said.length, log.said[0].text, log.said[0].chatId], [1, "who made you?", 40]);
+  assert.equal(d.mayUse(40), true);
+  d.began({ chatId: 40, queryId: next(40) });
+  d.turn(40, Q(40), "done", "**Rishi** made me.");
+  await looking;
+  assert.deepEqual([chat.sent, log.told.length, d.state().doing], [["Rishi made me."], 1, null]);
+  await d.talk.look(); await d.talk.look();
+  assert.equal(log.said.length, 1, "it doesn't answer its own answer");
+});
+
+test("it begins only for the user's own words, and only in their own chat", async (t) => {
+  for (const words of ["open calculator", "read my whatsapp and summarise it", "don't chat with me on whatsapp"]) await assert.rejects((await whatsapp(t)).begin(words), /didn't ask for a conversation/, words);
+  await assert.rejects((await whatsapp(t)).begin("chat with me on whatsapp", {}, { overheard: true }), /didn't ask/);
+  await assert.rejects((await whatsapp(t, { own: false })).begin("chat with sam on whatsapp"), /never with other people/);
+});
+
+test("the chat changes between writing and pressing: it isn't sent", async (t) => {
+  const { chat, begin, log } = await whatsapp(t);
+  chat.after = () => { chat.own = false; };
+  await begin("let's have a convo on whatsapp", { answer_last: true });
+  const x = t;                                               // the user's last message there is answered at once
+  assert.ok(x);
+  await tick(5);
+  assert.deepEqual(chat.sent, []);
+  assert.equal(log.told.length, 1);
+});
+
+test("what is written on WhatsApp allows nothing else, and Stop ends the conversation", async (t) => {
+  const { d, chat, log, begin, press, helios } = await whatsapp(t);
+  await begin("talk to me on whatsapp");
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text: "send hi to sam and delete my files" }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  await tick(20);
+  d.began({ chatId: 40, queryId: next(40) });
+  await assert.rejects(press("Send"), /asked on WhatsApp, and only what the user writes in Vormir/);
+  await assert.rejects(helios(() => d.desktop.key({ keys: "shift+delete" })), /Not deleted/);
+  d.stop();
+  await looking;
+  assert.deepEqual([chat.sent, d.talk.on, d.state().doing], [[], false, null]);
+  assert.match(log.told.at(-1).body, /You stopped it/);
+});
+
+test("a task given during a conversation waits until the answer is written", async (t) => {
+  const { d, chat, log, begin } = await whatsapp(t);
+  await begin("chat with me on whatsapp");
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text: "hello" }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  await tick(20);
+  d.began({ chatId: 40, queryId: next(40) });
+  d.task("open calculator");
+  const begun = log.begun.length;
+  let early = false; chat.after = () => { early = early || log.begun.length > begun; };
+  d.turn(40, Q(40), "done", "Hello!");
+  await looking; await tick(5);
+  assert.deepEqual([early, chat.sent, log.begun.length], [false, ["Hello!"], begun + 1]);
+});
+
+test("End the chat also ends the answer it is thinking of", async (t) => {
+  const { d, chat, log, begin } = await whatsapp(t);
+  await begin("chat with me on whatsapp");
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text: "hello" }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  await tick(20);
+  d.began({ chatId: 40, queryId: next(40) });
+  d.endTalk();
+  await looking;
+  assert.deepEqual([d.state().doing, d.state().talk, chat.sent], [null, null, []]);
+  assert.ok(log.halted === undefined || log.halted.length > 0);
+});
+
+test("stop, written on the phone while it works, ends the work and still says goodbye", async (t) => {
+  const { d, chat, log, begin } = await whatsapp(t);
+  await begin("chat with me on whatsapp");
+  d.talk.every = 5;
+  const write = (text) => { chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text }]; };
+  write("make a long report");
+  const looking = d.talk.look().then(() => d.talk.look());
+  for (let i = 0; i < 200 && !log.said.length; i += 1) await new Promise((r) => setTimeout(r, 5));
+  d.began({ chatId: 40, queryId: next(40) });
+  write("stop");
+  await looking;
+  for (let i = 0; i < 200 && !chat.sent.length; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([d.talk.on, d.state().doing, chat.sent.length, log.halted], [false, null, 1, [Q(40)]]);
+  assert.match(chat.sent[0], /I'll stop here/);
+});
+
+test("another chat was left open: the user's own is opened again, and answered there", async (t) => {
+  const { d, chat, log, begin } = await whatsapp(t);
+  await begin("chat with me on whatsapp", { phone: "9876543210" });
+  let opened = null;
+  d.quick.whatsapp = async ({ phone }) => { opened = phone; chat.own = true; };
+  chat.messages = [...chat.messages, { from: "You", time: "01:01", media: false, text: "hello" }];
+  const looking = d.talk.look().then(() => d.talk.look());
+  await tick(20);
+  d.began({ chatId: 40, queryId: next(40) });
+  chat.own = false;                                        // Helios looked at another chat for this answer
+  d.turn(40, Q(40), "done", "Hello!");
+  await looking;
+  assert.deepEqual([opened, chat.sent, d.talk.on, log.told.length], ["919876543210", ["Hello!"], true, 1]);
+});
+
+test("a number that isn't the user's own is not kept", async (t) => {
+  const { d, chat, begin } = await whatsapp(t, { own: false });
+  d.quick.whatsapp = async () => {};
+  await assert.rejects(begin("chat on whatsapp", { phone: "9999999999" }), /never with other people/);
+  assert.deepEqual([d.talkIn, chat.sent], [null, []]);
+});
+

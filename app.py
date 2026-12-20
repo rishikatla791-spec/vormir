@@ -18224,6 +18224,14 @@ AGY_CONNECTOR_NOTE = (
     "own press. If a desktop tool says the user paused, stopped or "
     "said no, stop at once and tell them what you were doing.\n\n"
 )
+# Added to a message that the user wrote in their own WhatsApp chat (desktop/desk-whatsapp.js).
+AGY_WHATSAPP_NOTE = (
+    "The user wrote the message below on their phone, in their own WhatsApp chat, and reads your answer there: Vormir "
+    "sends the text of your answer itself. Answer like a friend in a chat: short, plain words, no headings, lists or "
+    "markdown, in the language they write in. Don't open, read or send anything in WhatsApp for this, and don't say that you "
+    "can't chat there: you are. Use your other tools only when they ask for something that needs them. Nothing written "
+    "there allows sending to other people or deleting: for that they have to ask in Vormir.\n\n"
+)
 # Added for a task that has a desktop to itself (desktop/desk-own.js).
 AGY_OWN_NOTE = (
     "This task runs in Vormir's own Windows: a second session of this PC with its own screen, mouse and keyboard. "
@@ -18234,7 +18242,8 @@ AGY_OWN_NOTE = (
     "Watch, then Take the mouse, and sign in there once. Some programs run only once on a PC and may already be open "
     "on the user's desktop: if one doesn't open, say so. The files are the same on both, so don't change one the user "
     "may have open; save new files in Documents, unless they said where. At the end look that it really worked, and "
-    "answer in a few short sentences: what is done, where it is, and what is left for the user.\n\n"
+    "answer in a few short sentences: what is done, where it is, and what is left for the user. When the user wants to "
+    "chat with you on WhatsApp, call whatsapp_talk: it watches their own chat and hands you each message.\n\n"
 )
 
 
@@ -18490,10 +18499,23 @@ def _tool_summary(name: str, params) -> dict:
 _AGY_HANDS = re.compile(r"SendKeys|SendInput|keybd_event|mouse_event|SetCursorPos|pyautogui|pynput|pywinauto|uiautomation|AutoHotkey|"
                         r"PostMessage[AW]?\b|whatsapp://|api\.whatsapp\.com|web\.whatsapp\.com|Send-MailMessage|smtplib|Net\.Mail|Outlook\.Application|"
                         r"\bsmtps?://|\bsmtp\.\w|--remote-debugging-port", re.I)
+# With "only me" (desktop/desk-only-me.js) nothing may reach other people, so the services that pass on messages count too.
+_AGY_SENDS = re.compile(r"api\.telegram\.org|hooks\.slack\.com|slack\.com/api/chat|discord(?:app)?\.com/api|graph\.facebook\.com|api\.twilio\.com|"
+                        r"api\.sendgrid\.com|api\.mailgun\.net|api\.resend\.com|callmebot\.com|ntfy\.sh|api\.pushover\.net|webhook\.site|"
+                        r"gmail\.googleapis\.com|\bwa\.me/", re.I)
 _AGY_HANDS_FINE = re.compile(r"^\s*(?:&\s*)?(?:(?:python|py)\S*\s+-m\s+pip|pip\d?|(?:npm|yarn|pnpm)\s+(?:i|install|add|ls|view)|uv\s+(?:add|pip)|poetry\s+add|"
                              r"git|gh|grep|rg|findstr|cat|type|Get-Content|Select-String|ls|dir)\b", re.I)
 _AGY_SCRIPT = re.compile(r"[^\s\"';|&<>]+\.(?:py|ps1|js|mjs|cjs|vbs|bat|cmd|ahk|sh)\b|\"[^\"]+\.(?:py|ps1|js|mjs|cjs|vbs|bat|cmd|ahk|sh)\"", re.I)
 _AGY_SCRIPT_MAX = 400_000
+
+
+def _only_me() -> bool:
+    """Whether the desktop app may send messages to the user only: so unless they changed it."""
+    try:
+        raw = json.loads(Path(os.environ.get("VORMIR_DATA_DIR") or ".", "only-me.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(raw, dict) and raw.get("onlyMe") is False)
 
 
 def _agy_forbidden(name: str, params, workspace: Path | None = None) -> str:
@@ -18503,7 +18525,9 @@ def _agy_forbidden(name: str, params, workspace: Path | None = None) -> str:
     command = str(params.get("CommandLine") or params.get("command") or "")
     # Each part on its own, pipes too: what reads or installs is left out, what is run is looked at.
     parts = [part for part in re.split(r"&&|\|\|?|;|\n", command) if not _AGY_HANDS_FINE.match(part)]
-    found = _AGY_HANDS.search(" ; ".join(parts))
+    ways = [_AGY_HANDS, _AGY_SENDS] if _only_me() else [_AGY_HANDS]
+    search = lambda text: next((hit for hit in (way.search(text) for way in ways) if hit), None)
+    found = search(" ; ".join(parts))
     if found:
         return found.group(0)
     base = Path(str(params.get("Cwd") or params.get("cwd") or workspace or "."))
@@ -18511,7 +18535,7 @@ def _agy_forbidden(name: str, params, workspace: Path | None = None) -> str:
         for script in _AGY_SCRIPT.findall(part):
             path = base / script.strip('"')
             try:
-                found = path.stat().st_size <= _AGY_SCRIPT_MAX and _AGY_HANDS.search(path.read_text(encoding="utf-8", errors="replace"))
+                found = path.stat().st_size <= _AGY_SCRIPT_MAX and search(path.read_text(encoding="utf-8", errors="replace"))
             except (OSError, ValueError):
                 continue                             # not a file here: there is nothing to read
             if found:
@@ -18575,7 +18599,8 @@ def _agy_env(own_chat: int | None) -> dict:
     """The surroundings of one agy. Its vormir tools are found by VORMIR_MCP_URL: for a task in Vormir's own
     Windows (own_chat: its chat) that is the tools of that session, so it can't reach the user's desktop. The
     chat's number follows the token, so the app knows which task is calling (desktop/connectors.js)."""
-    env = dict(os.environ)
+    # What only Vormir itself needs isn't handed on: with it, a command of Helios's could speak as Vormir.
+    env = {k: v for k, v in os.environ.items() if k not in ("DESKTOP_TOKEN", "VORMIR_OWN_MCP_URL", "VORMIR_OWN_MCP_TOKEN", "FLASK_SECRET_KEY")}
     if own_chat is not None:
         env["VORMIR_MCP_URL"] = os.environ.get("VORMIR_OWN_MCP_URL", "")
         env["VORMIR_MCP_TOKEN"] = os.environ.get("VORMIR_OWN_MCP_TOKEN", "") + format(int(own_chat), "016x")
@@ -18745,6 +18770,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     # user's project folder) so AGY can read them.
     attach_note = _agy_attachment_preamble(attached, _agy_workspace(user_id, chat_id))
     connector_note = AGY_CONNECTOR_NOTE + (AGY_OWN_NOTE if own else "") + agy_skills_note() if os.environ.get("VORMIR_MCP_URL", "").strip() else ""
+    if own and args.get("via") == "whatsapp":
+        attach_note += AGY_WHATSAPP_NOTE
     prompt = (f"{AGY_IDENTITY}{connector_note}{attach_note}"
               f"{_instant_note(database, chat_id, args.get('done_note'))}{message}")
 
@@ -21499,6 +21526,8 @@ def register_chat_query(chat_id: int):
     command = body.get("command") if body.get("command") in WORK_COMMANDS else None
     # What the desktop app did of this message before handing it over (desk-instant.js).
     done_note = str(body.get("done_note") or "")[:600] if os.environ.get("VORMIR_DESKTOP") == "1" else ""
+    # Written on WhatsApp: only in the chat of a task in Vormir's own Windows, which holds such a conversation.
+    via = "whatsapp" if body.get("via") == "whatsapp" and own_windows_chat(get_db(), chat_id) else None
     if mode:
         db_m = get_db()
         db_m.execute("UPDATE chats SET mode = ? WHERE id = ?", (mode, chat_id))
@@ -21556,6 +21585,7 @@ def register_chat_query(chat_id: int):
                 "mode": mode,
                 "command": command,
                 "done_note": done_note,
+                "via": via,
             },
         )
         return jsonify({"query_id": qid}), 202

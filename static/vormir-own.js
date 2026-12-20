@@ -13,7 +13,7 @@
   const plain = (err) => new Error(String(err.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ""));
   const call = (f) => f().catch((err) => { throw plain(err); });
   const toast = (msg, kind = "info") => { if (window.toast) window.toast(msg, { kind, timeout: 6000 }); };
-  let state = { phase: "off", shown: false, why: "", control: false, needsYes: false, doing: null, waiting: [], last: null };
+  let state = { phase: "off", shown: false, why: "", control: false, needsYes: false, doing: null, waiting: [], last: null, talk: null };
   let draft = "", busy = "";
 
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
@@ -64,14 +64,19 @@
   function draw() {
     const { phase, doing, waiting, last } = state, open = phase === "ready", live = document.activeElement && document.activeElement.tagName === "TEXTAREA" && panel.contains(document.activeElement);
     btn.classList.toggle("is-on", phase !== "off");
-    btn.classList.toggle("is-busy", !!doing || phase === "opening" || phase === "starting");
+    btn.classList.toggle("is-busy", !!doing || !!state.talk || phase === "opening" || phase === "starting");
     btn.title = doing ? `Vormir is working in its own Windows: ${doing.text}` : "Vormir's own Windows: give it a task and go on with your work";
     if (panel.hidden) return;
     const parts = [el("b", "", "Vormir's own Windows")];
     if (state.needsYes) parts.push(el("p", "", "Windows has to allow a second session. It asks once after each restart of this PC: press Yes there. Other computers still can't connect."), row(button("Allow", () => desk.allow(), true)));
     else parts.push(el("p", phase === "off" && state.why ? "is-bad" : "", phase === "off" && state.why ? state.why : state.control ? "You have the mouse there. Vormir waits until you give it back." : PHASES[phase] || ""));
     if (phase !== "off") parts.push(row(state.shown ? button("Put it away", () => desk.hide()) : button("Watch", () => desk.watch(), true), button("Close it", close)));
-    if (doing) {
+    if (state.talk) {
+      const { to, total, thinking, chatId } = state.talk, b = el("div", "vx-own-box");
+      b.append(el("span", "vx-own-task", `Chatting with you on WhatsApp, in ${to}`), el("p", "", thinking ? "Writing an answer\u2026" : `${total} answer${total === 1 ? "" : "s"} so far. Write there from your phone; \u201cstop\u201d ends it.`), row(button("Open its chat", () => openChat(chatId)), button("End the chat", () => desk.endTalk())));
+      parts.push(b);
+    }
+    if (doing && !state.talk) {
       const b = el("div", "vx-own-box");
       b.append(el("span", "vx-own-task", doing.text), el("p", "", doing.step || (open ? "Thinking\u2026" : "Waiting for its Windows\u2026")), row(doing.chatId && button("Open its chat", () => openChat(doing.chatId)), button("Stop", () => desk.stop())));
       parts.push(b);
@@ -102,6 +107,10 @@
   // Its turn: a chat for it, and the message in it.
   desk.onBegin(async ({ id, text }) => {
     try { await desk.began({ id, ...(await window.vormirChats.startOwn(text)) }); } catch (err) { desk.refused(id, plain(err).message); }
+  });
+  // Written on WhatsApp, for the chat that holds the conversation.
+  desk.onSay(async ({ id, chatId, text }) => {
+    try { await desk.began(await window.vormirChats.sayInOwn(chatId, text)); } catch (err) { desk.refused(id, plain(err).message); }
   });
   desk.onHalt(({ queryId }) => { if (window.vormirStopReply) window.vormirStopReply(queryId); });
   desk.onShowChat(({ chatId }) => window.vormirChats.select(chatId));
