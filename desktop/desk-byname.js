@@ -5,18 +5,21 @@
    check  { name, on, app }             a check box or switch, only if it isn't so already
    expect { text, app, gone }           wait until words are on screen, or no longer are
 
+   show   { name, label, shape, app }  point at a part, and touch nothing
+
    Each waits for its part to appear, then looks again to see that it worked. So Helios can send a
    whole task in one desktop_run, and a task done once can be repeated (desk-recipes.js).
    Every look and action is a step of the DesktopConnector, with its rules, Stop and log. */
 "use strict";
 
-const { pressable, field, choice, shows } = require("./desk-match");
+const { pressable, field, choice, shows, fit } = require("./desk-match");
 const { findWindows } = require("./desk-phrases");
 
 const WAIT_MS = 5000;                  // how long a part may take to appear
 const MAX_WAIT_MS = 20000;
 const CHECK_MS = 1200;                 // how long a box or switch may take to show its new state
 const POLL_MS = 70;
+const SHAPES = new Set(["point", "circle", "box", "arrow"]);
 const CLIPPED = 155;                   // a read shows a box's first 160 characters
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -111,6 +114,25 @@ class ByName {
     return { name: part.name, on: want, app: read.window.appName };
   }
 
+  /** Where a part is, shown on the screen: a button, a box, a switch or words. shape: point, circle, box or arrow. */
+  async where({ name, role, app, wait } = {}) {
+    if (!tidy(name)) throw new Error("Give name: what the part is called.");
+    const pick = (parts) => {
+      for (const look of [() => pressable(parts, { name, role }), () => field(parts, { name }), () => choice(parts, { name })]) {
+        try { return look(); } catch (err) { if (err.many) throw err; if (err.disabled) return parts.find((p) => p.disabled && fit(p.name, name) >= 2) || look(); }
+      }
+      throw Object.assign(new Error(`I can't see "${name}" in this window.`), { missing: true });
+    };
+    const { part, read } = await this._find(app, pick, limit(wait, WAIT_MS));
+    if (!part.bounds) throw new Error(`"${part.name}" isn't on the screen now.`);
+    return { name: part.name, bounds: part.bounds, window: read.window };
+  }
+  async show({ label = "", shape = "circle", ...what } = {}) {
+    const { name, bounds, window } = await this.where(what);
+    await this.desktop.mark([{ bounds, shape: SHAPES.has(shape) ? shape : "circle", label: tidy(label) || name }], { win: window });
+    return { shown: name, app: window.appName };
+  }
+
   async expect({ text, app, gone = false, wait } = {}) {
     if (!tidy(text)) throw new Error("Give text: the words to look for.");
     const there = await this._until(async () => {
@@ -123,4 +145,4 @@ class ByName {
   }
 }
 
-module.exports = { ByName };
+module.exports = { ByName, SHAPES };

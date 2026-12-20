@@ -22,6 +22,7 @@ const policy = require("./desk-policy");
 const { FLASH_MS, stoneState } = require("./desk-stone");
 const { Painter } = require("./desk-paint");
 const { ByName } = require("./desk-byname");
+const { WAYS, heldBack } = require("./desk-ways");
 
 const IDLE_AFTER_MS = 3500;
 const GLIDE_MS = 110;                // how long the pointer glides to a click: quick, but still visible
@@ -88,6 +89,8 @@ class DesktopConnector {
     this.itemsWindow = null;
     this.chain = Promise.resolve();
     this.idleTimer = null;
+    this.way = "drive";                // how it works on the screen (desk-ways.js), for as long as Desktop is on
+    this.only = null;                  // the one app it may see and use: { app: its .exe, name }
     this.rules = policy.cleanRules(this._readJson("desktop-rules.json"));
     this.log = this._readLog();
   }
@@ -119,7 +122,7 @@ class DesktopConnector {
     const acting = this.acting || (this.painter.busy ? `Draw in Paint${this.painter.layer ? `: ${this.painter.layer}` : ""}` : null);
     const s = {
       enabled: this.enabled, paused: this.paused, halted: this.halted, acting, waiting: this.waiting,
-      thinking: this.thinking, voice: this.voice, listening: !!this.voice && !this.voice.handsFree && !["off", "hearing"].includes(this.voice.phase), flash: this.flash, line: this.line, shortcut: this.shortcut, talkKey: this.talkKey,
+      thinking: this.thinking, voice: this.voice, listening: !!this.voice && !this.voice.handsFree && !["off", "hearing"].includes(this.voice.phase), flash: this.flash, line: this.line, shortcut: this.shortcut, talkKey: this.talkKey, way: this.way, only: this.only && this.only.name,
       active: this.enabled && (!!acting || !!this.waiting || Date.now() - this.lastStepAt < IDLE_AFTER_MS),
     };
     return { ...s, state: stoneState(s, Date.now()) };
@@ -147,6 +150,8 @@ class DesktopConnector {
     this.thinking = false;
     this.flash = null;
     this.line = "";
+    this.way = "drive";
+    this.only = null;
     this._clearHalt();
     if (next) {
       this.rules = policy.withFullAccess(this.rules);
@@ -294,6 +299,22 @@ class DesktopConnector {
     return this.snapshot();
   }
 
+  setWay(way) {
+    if (!Object.hasOwn(WAYS, way)) throw new Error("The mode is drive, background, dry or guide.");
+    this.way = way;
+    this.hud.effect({ type: "clear" });
+    this._record({ kind: "session", text: WAYS[way].says, status: "info" });
+    this.emitState();
+    return WAYS[way].says;
+  }
+  /** Only one app may be seen and used (null: all again). */
+  setOnly(only) { this.only = only; this._record({ kind: "session", text: only ? `Only ${only.name} may be used` : "Every app may be used again", status: "info" }); this.emitState(); }
+  /** What Helios may do with a window: the user's rules, and the one app, if there is one. */
+  levelOf(win) {
+    const level = policy.levelFor(this.rules, win, this.selfPids());
+    return this.only && win && win.app && level !== "self" && String(win.app).toLowerCase() !== this.only.app ? "hidden" : level;
+  }
+
   /** What voice is doing, or something it has to say (say). */
   heard(voice) { this.voice = voice; this.emitState(); }
   say(text) { if (!this.enabled) return; this.line = clip(text, MAX_LINE); this.emitState(); }
@@ -333,6 +354,7 @@ class DesktopConnector {
   _levelError(level, win) {
     const app = (win && win.appName) || "that app";
     if (level === "self") return new Error("That is Vormir's own window. Helios can't click or type in Vormir; ask the user to do it.");
+    if (level === "hidden" && this.only) return new Error(`The user only lets Vormir use ${this.only.name} now, so ${app} is left alone.`);
     if (level === "hidden") return new Error(`The user hid ${app} from Helios. Don't use it or ask about what's in it.`);
     return new Error(`The user set ${app} to view only. You may look at it, but not click or type in it. Ask the user to do this step.`);
   }
@@ -354,7 +376,7 @@ class DesktopConnector {
       }
       if (spec.input) await this._checkTakeover();
       const t = (await spec.target()) || {};
-      const level = policy.levelFor(this.rules, t.win, this.selfPids());
+      const level = this.levelOf(t.win);
       if (spec.input ? !policy.canUse(level) : !policy.canSee(level)) {
         const err = this._levelError(level, t.win);
         this._record({ kind: spec.kind, text: policy.describe({ kind: spec.kind, label: t.label, appName: t.win && t.win.appName, ...spec.details }), app: t.win && t.win.appName, status: "blocked", detail: err.message });
@@ -362,6 +384,12 @@ class DesktopConnector {
       }
       const desc = { kind: spec.kind, label: t.label, appName: t.win && t.win.appName, ...spec.details };
       const text = policy.describe(desc);
+      const held = spec.input || spec.approve ? heldBack(this.way, { ...desc, input: spec.input }, text) : null;
+      if (held) {
+        if (this.way === "dry" && spec.show) spec.show(t, text);
+        this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "planned", detail: held.message });
+        throw held;
+      }
       // "Never ask" is the user's own choice: then nothing asks, not even the clipboard.
       const reason = this.rules.mode === "never" ? null
         : spec.input || spec.approve || spec.ask ? (spec.ask || policy.approvalReason(this.rules, desc)) : null;
@@ -434,7 +462,7 @@ class DesktopConnector {
     const want = this.lastShot && this.lastShot.handle;
     if (!want || String(w.handle) === String(want)) return w;
     const shotWin = (await this._h("windows")).find((x) => String(x.handle) === String(want));
-    if (!shotWin || !policy.canUse(policy.levelFor(this.rules, shotWin, this.selfPids()))) return w;
+    if (!shotWin || !policy.canUse(this.levelOf(shotWin))) return w;
     await this._h("window", { handle: Number(want), action: "focus" });
     await new Promise((r) => setTimeout(r, FOCUS_SETTLE_MS));
     w = await this._at(pt);
@@ -453,12 +481,20 @@ class DesktopConnector {
       perform: async () => {
         const shot = await this._h("screenshot", {
           display: Number.isInteger(display) ? display : -1, handle: handle ? Number(handle) : 0,
-          ...(part ? { region: part } : {}), max, quality, hide: policy.hiddenApps(this.rules), self: [...this.selfPids()].filter(Number.isInteger),
+          ...(part ? { region: part } : {}), max, quality, hide: await this._hidden(), self: [...this.selfPids()].filter(Number.isInteger),
         });
         this.lastShot = { width: shot.width, height: shot.height, scale: shot.scale, origin: shot.origin, handle: handle ? Number(handle) : 0 };
         return shot;
       },
     });
+  }
+
+  // With one app only, every other program with a window is blacked out too.
+  async _hidden() {
+    const hidden = policy.hiddenApps(this.rules);
+    if (!this.only) return hidden;
+    const others = (await this._h("windows")).map((w) => String(w.app || "").toLowerCase()).filter((a) => a && a !== this.only.app);
+    return [...new Set([...hidden, ...others])];
   }
 
   // Two corners in the last screenshot's pixels, as a place on the screen: [left, top, width, height].
@@ -497,7 +533,7 @@ class DesktopConnector {
       show: () => this.hud.effect({ type: "pointer", x: pt[0], y: pt[1], kind: kindOf[action] || "move", ms: GLIDE_MS }),
       perform: async () => {
         this.hud.clearPath(pt[0], pt[1]);
-        const r = await this._h("ui_act", { element: Number(id), action, text: String(text).slice(0, MAX_TYPE) }, STEP_TIMEOUT_MS);
+        const r = await this._h("ui_act", { element: Number(id), action, text: String(text).slice(0, MAX_TYPE), quiet: this.way === "background" ? 1 : 0 }, STEP_TIMEOUT_MS);
         if (r.via === "mouse") this.lastPointer = { x: pt[0], y: pt[1], t: Date.now() };
         return r;
       },
@@ -516,6 +552,35 @@ class DesktopConnector {
         const r = await this._h("click", { x: pt.x, y: pt.y, button: btn, count, glide: GLIDE_MS });
         this.lastPointer = { ...pt, t: Date.now() };
         return r;
+      },
+    });
+  }
+
+  /** Click where the user's pointer is: "click", said while pointing at something. */
+  async clickHere({ button = "left", clicks = 1 } = {}) {
+    let at = null;
+    return this.step({
+      kind: "click", input: true, details: { button, count: clicks },
+      target: async () => { at = await this._h("cursor"); const w = await this._at(at); return { win: w, label: w.element && w.element.name, near: [at.x, at.y] }; },
+      perform: () => this._h("click", { x: at.x, y: at.y, button, count: clicks, glide: 0 }),
+    });
+  }
+
+  /**
+   * Show places on the screen, without touching anything: marks = [{ bounds or x, y (of the last screenshot), shape:
+   * point, circle, box or arrow, label }]. They stay a while, or until the next ones.
+   */
+  async mark(marks, { win } = {}) {
+    return this.step({
+      kind: "show", input: false, details: { appName: "the screen" },
+      target: async () => ({ win }),
+      perform: async () => {
+        this.hud.effect({ type: "clear" });
+        for (const [i, m] of marks.entries()) {
+          const b = m.bounds || (() => { const p = policy.toScreen(this.lastShot, m.x, m.y); return [p.x, p.y, 0, 0]; })();
+          this.hud.effect({ type: "mark", shape: m.shape, label: m.label, number: marks.length > 1 ? i + 1 : 0, x: b[0], y: b[1], x2: b[0] + b[2], y2: b[1] + b[3] });
+        }
+        return { shown: marks.length };
       },
     });
   }
@@ -587,11 +652,10 @@ class DesktopConnector {
       kind: "read", input: false, details: { appName: "the open windows" },
       target: async () => ({}),
       perform: async () => {
-        const self = this.selfPids();
         const layers = this.hud.handles();
         return (await this._h("windows"))
           .filter((w) => !layers.has(Number(w.handle)))
-          .map((w) => ({ ...w, level: policy.levelFor(this.rules, w, self) }))
+          .map((w) => ({ ...w, level: this.levelOf(w) }))
           .filter((w) => policy.canSee(w.level));
       },
     });
@@ -638,6 +702,10 @@ class DesktopConnector {
           }
           if (fg && fg.handle && fg.title && (!before || String(fg.handle) !== String(before.handle))) break;
         }
+        // In the background the app opens, and the user keeps the window they were in.
+        if (this.way === "background" && before && before.handle && fg && String(fg.handle) !== String(before.handle)) {
+          await this._h("window", { handle: Number(before.handle), action: "focus" }).catch(() => {});
+        }
         return { ...r, shown: !!matches(fg), window: fg && fg.handle ? { handle: fg.handle, app: fg.appName, title: fg.title } : null };
       },
     });
@@ -676,7 +744,7 @@ class DesktopConnector {
     if (!Array.isArray(steps) || !steps.length) throw new Error("Give steps: a list like [{\"do\": \"open_app\", \"name\": \"Notepad\"}, {\"do\": \"type\", \"text\": \"hi\"}].");
     if (steps.length > MAX_BATCH) throw new Error(`At most ${MAX_BATCH} steps at a time.`);
     const done = [];
-    let failed = null;
+    let failed = null, planned = false;
     for (const [i, raw] of steps.entries()) {
       const s = raw && typeof raw === "object" ? raw : {};
       try {
@@ -684,7 +752,9 @@ class DesktopConnector {
         const r = await this._one(s);
         done.push(`${i + 1}. ${s.do}: ${short(r)}`);
       } catch (err) {
-        failed = `Step ${i + 1} (${s.do || "?"}) failed: ${err.message}`;
+        if (err.planned) { planned = true; done.push(`${i + 1}. ${s.do}: ${err.message}`); continue; }
+        // In a dry run nothing was opened or pressed, so what comes after it may not be there.
+        failed = planned ? `${done.length} of ${steps.length} steps could be tried. The rest needs them to be done first.` : `Step ${i + 1} (${s.do || "?"}) failed: ${err.message}`;
         break;
       }
     }
@@ -706,7 +776,7 @@ class DesktopConnector {
       case "window": return this.window(s);
       case "open_app": return this.openApp(s).then((r) => ({ opened: r.opened, window: r.window && r.window.title }));
       case "read": return this.read(s).then((r) => `${r.elements.length} parts`);
-      case "press": case "fill": case "check": case "expect": return this.byName[s.do](s);
+      case "press": case "fill": case "check": case "expect": case "show": return this.byName[s.do](s);
       case "wait": return new Promise((res) => setTimeout(() => res("waited"), Math.max(0, Math.min(Number(s.ms) || 500, MAX_WAIT_MS))));
       default: {
         const r = this.quick && this.quick.runStep(s);

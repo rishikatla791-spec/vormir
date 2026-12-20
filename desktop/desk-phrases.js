@@ -12,6 +12,7 @@
 
 const { SITES, SITE_NAMES, SETTINGS, PLACES, APPS, BROWSERS, BROWSER_KEYS, KEYS, KEY_NAMES, FILE_TYPES } = require("./desk-names");
 const { moreRules } = require("./desk-phrases-more");
+const { talkRules, whole: readWhole } = require("./desk-phrases-talk");
 
 const MAX_REQUEST = 400;
 const MAX_STEPS = 8;
@@ -334,8 +335,9 @@ const KEYBOARD = [
   (b) => { const m = /^scroll (up|down)( a lot| more)?$/.exec(b); return m ? { do: "scroll", direction: m[1], amount: m[2] ? 15 : 6, front: true } : null; },
 ];
 
-const RULES = [...SOUND, ...ASKING, ...MUSIC, ...WEB, ...MESSAGES, ...REMINDERS, ...FILES, ...WINDOWS, ...OPENING, ...KEYBOARD,
-  ...moreRules({ exactText, unquote, findApp, findWindows, moment, WHEN, CONDITION, VERB, POINTS, DAY })];
+const HELPERS = { exactText, unquote, findApp, findWindows, moment, WHEN, CONDITION, VERB, POINTS, DAY };
+const RULES = [...talkRules(HELPERS), ...SOUND, ...ASKING, ...MUSIC, ...WEB, ...MESSAGES, ...REMINDERS, ...FILES, ...WINDOWS, ...OPENING, ...KEYBOARD,
+  ...moreRules(HELPERS)];
 // These look for their part by its name, in whatever the step before brought up.
 const BY_NAME = new Set(["press", "fill", "check"]);
 
@@ -434,6 +436,8 @@ function parse(text, ctx = {}) {
   // After "note:" every word is the note. In a chat "Note: ..." is said to Helios, so there it has to be "take a note:".
   const note = /^((?:take|make|add|save|write)(?: a)? )?note ?: ?(.+)$/i.exec(said);
   if (note && (note[1] || ctx.front)) return [{ do: "note", text: note[2] }];
+  const all = readWhole(said.replace(TAIL, ""), ctx, HELPERS);
+  if (all) return [all];
   const steps = sequence(said, ctx);
   return steps && joined(steps, ctx.front === true);
 }

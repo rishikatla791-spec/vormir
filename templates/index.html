@@ -461,6 +461,13 @@
       <p id="set-voice-status" class="settings-status" role="status"></p>
     </section>
 
+    {# How Vormir works on this PC (static/vormir-desktop-settings.js): desktop app only. #}
+    <section id="set-desk" class="vx-desk" aria-labelledby="set-desk-title" hidden>
+      <h3 id="set-desk-title" class="settings-heading">Desktop</h3>
+      <div id="set-desk-body"></div>
+      <p id="set-desk-status" class="settings-status" role="status"></p>
+    </section>
+
     <h3 class="settings-heading">What Vormir remembers about you</h3>
     <ul id="set-memory" class="settings-list"></ul>
 
@@ -499,6 +506,7 @@
 <script src="{{ url_for('static', filename='vormir-desktops.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-connectors.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-voice.js') }}"></script>
+<script src="{{ url_for('static', filename='vormir-desktop-settings.js') }}"></script>
 <script src="{{ url_for('static', filename='progress.js') }}"></script>
 <script src="{{ url_for('static', filename='github-settings.js') }}"></script>
 {% endblock %}

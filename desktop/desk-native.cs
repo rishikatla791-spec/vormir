@@ -201,7 +201,7 @@ public static class VxDesk
             case "window": return WindowOp(a);
             case "launch": return Launch(Str(a, "name", ""));
             case "ui_read": return UiRead(a);
-            case "ui_act": return UiAct(Int(a, "element"), Str(a, "action", "click"), Str(a, "text", ""));
+            case "ui_act": return UiAct(Int(a, "element"), Str(a, "action", "click"), Str(a, "text", ""), Int(a, "quiet", 0) == 1);
             default: throw new ArgumentException("unknown op: " + op);
         }
     }
@@ -1100,7 +1100,13 @@ public static class VxDesk
         if (root != UiRoot) throw new InvalidOperationException("Another window covers that part, so nothing was clicked. Read the screen again.");
     }
 
-    static object UiAct(int id, string action, string text)
+    // quiet: only through the app itself (UI Automation), with the user's pointer, keyboard and front window left alone.
+    static void NotQuiet(bool quiet)
+    {
+        if (quiet) throw new InvalidOperationException("That part only answers to the real mouse or keyboard, which background mode leaves to the user. Nothing was done.");
+    }
+
+    static object UiAct(int id, string action, string text, bool quiet)
     {
         var el = Element(id);
         object pat;
@@ -1117,11 +1123,11 @@ public static class VxDesk
                 }
                 else if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pat)) { var b = RectOf(el); Within(3000, () => ((TogglePattern)pat).Toggle()); res = new D { { "via", "toggle" }, { "bounds", b } }; }
                 else if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat)) { var b = RectOf(el); Within(3000, () => ((SelectionItemPattern)pat).Select()); res = new D { { "via", "select" }, { "bounds", b } }; }
-                else res = MouseOn(el, "left", 1);
+                else { NotQuiet(quiet); res = MouseOn(el, "left", 1); }
                 break;
-            case "double_click": res = MouseOn(el, "left", 2); break;
-            case "right_click": res = MouseOn(el, "right", 1); break;
-            case "focus": el.SetFocus(); res = new D { { "via", "focus" }, { "bounds", RectOf(el) } }; break;
+            case "double_click": NotQuiet(quiet); res = MouseOn(el, "left", 2); break;
+            case "right_click": NotQuiet(quiet); res = MouseOn(el, "right", 1); break;
+            case "focus": NotQuiet(quiet); el.SetFocus(); res = new D { { "via", "focus" }, { "bounds", RectOf(el) } }; break;
             case "set_value":
                 if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pat) && !((ValuePattern)pat).Current.IsReadOnly)
                 {
@@ -1131,6 +1137,7 @@ public static class VxDesk
                 }
                 else
                 {
+                    NotQuiet(quiet);
                     if (UiRoot == IntPtr.Zero || !Focus(UiRoot)) throw new InvalidOperationException("Windows wouldn't bring that window to the front, so nothing was typed. Ask the user to switch to it.");
                     el.SetFocus();
                     if (GetForegroundWindow() != UiRoot) throw new InvalidOperationException("That window lost the focus, so nothing was typed. Read the screen again.");

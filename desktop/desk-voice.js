@@ -39,7 +39,7 @@ class Voice {
       prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onLevel(0 to 1), onHandsFree(on). */
   constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onLevel = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
     Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onLevel, onHandsFree, now });
-    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null });
+    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, trial: null, took: 0 });
   }
 
   get listening() { return this.phase === "opening" || this.phase === "listening"; }
@@ -139,6 +139,7 @@ class Voice {
     const { id, early, hands } = this;
     this.held = false;
     if (!spoke) { if (!hands) { this._to("off"); if (!this._tried("")) this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
+    const began = this.now();
     if (!hands) this._to("hearing", this.words);
     let text = "";
     try {
@@ -152,6 +153,7 @@ class Voice {
       return;
     }
     if (id !== this.id) return;                              // cancelled, or the user began again
+    this.took = this.now() - began;
     if (this.early === early) this.early = null;
     if (hands) this._handsFreeSaid(text); else { this.work = null; this._to("off"); this._said(text); }
   }
@@ -214,4 +216,7 @@ function handsFreeAsked(text) {
   return /^(?:turn on hands[- ]?free(?: mode)?|hands[- ]?free(?: mode)?(?: on)?|start listening|keep listening)$/i.test(t) ? true : SLEEP.test(t) ? false : null;
 }
 
-module.exports = { Voice, aloud, handsFreeAsked, NAME };
+/** "stop", typed or said, alone: the task, not the music. */
+const stopAsked = (text) => STOP.test(bare(String(text).replace(NAME, "")));
+
+module.exports = { Voice, aloud, handsFreeAsked, stopAsked, NAME };

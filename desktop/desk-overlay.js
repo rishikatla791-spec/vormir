@@ -108,6 +108,13 @@ class Hud {
   /** One step's effect: the pointer going to a point, or a drag. In physical screen pixels. */
   effect(ev) {
     if (!this.active) return;
+    if (ev.type === "clear") { for (const o of this.overlays.values()) this._send(o, ev); return; }
+    if (ev.type === "mark") {
+      const a = this._locate((ev.x + ev.x2) / 2, (ev.y + ev.y2) / 2), o = this.overlays.get(a.display.id);
+      const p = this._locate(ev.x, ev.y, a.display), q = this._locate(ev.x2, ev.y2, a.display);
+      if (o) this._send(o, { ...ev, x: p.x, y: p.y, x2: q.x, y2: q.y });
+      return;
+    }
     const drag = ev.type === "drag";
     const a = drag ? this._locate(ev.x1, ev.y1) : this._locate(ev.x, ev.y);
     const o = this.overlays.get(a.display.id);

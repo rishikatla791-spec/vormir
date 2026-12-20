@@ -155,6 +155,7 @@ function describe(step) {
     case "read": return `Read ${step.appName || "the window"}`;
     case "screenshot": return "Look at the screen";
     case "paint": return "Draw in Paint";
+    case "show": return "Show where it is";
     default: return VERBS[step.kind] || "Act";
   }
 }

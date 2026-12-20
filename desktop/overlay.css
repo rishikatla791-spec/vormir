@@ -1,5 +1,6 @@
 /* The layer over each display while Helios uses the PC: its pointer, where it clicks
-   and what it drags. No scans, boxes or labels (the bar says what it is doing). */
+   and what it drags. No scans or labels while it works (the bar says what it is doing);
+   marks only when the user asked to be shown something. */
 :root { --ease: cubic-bezier(.22, .8, .2, 1); --soul: 255 138 54; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
 
@@ -17,3 +18,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .drag { position: absolute; left: 0; top: 0; overflow: visible; animation: out .3s ease-in .8s forwards; }
 .drag line { stroke: rgb(var(--soul)); stroke-width: 2; stroke-linecap: round; opacity: .8; }
 @keyframes out { to { opacity: 0; } }
+
+/* Where something is, for the user to see (guide mode, "where is the save button"). */
+.mark i { position: absolute; border: 2.5px solid rgb(var(--soul)); box-shadow: 0 0 0 1.5px rgb(0 0 0 / .35), 0 0 16px rgb(var(--soul) / .55); border-radius: 10px; animation: mark .5s var(--ease); }
+.mark.is-circle i { border-radius: 999px; }
+.mark.is-point i { border-radius: 50%; background: rgb(var(--soul) / .25); }
+.mark span { position: absolute; max-width: 320px; padding: 6px 11px; border-radius: 10px; font: 600 13.5px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: #fff; background: rgb(14 12 20 / .94); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 4px 16px rgb(0 0 0 / .4); }
+.mark b { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 7px; border-radius: 50%; font-size: 11.5px; color: #17121f; background: rgb(var(--soul)); }
+.mark svg { position: absolute; inset: 0; width: 100vw; height: 100vh; }
+.mark path { fill: none; stroke: rgb(var(--soul)); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 2px rgb(0 0 0 / .6)); }
+@keyframes mark { from { opacity: 0; transform: scale(1.5); } }
+@media (prefers-reduced-motion: reduce) { .mark i { animation: none; } }

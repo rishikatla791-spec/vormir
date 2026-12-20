@@ -20,7 +20,9 @@
     state = s;
     document.body.dataset.state = s.state;
     stage.state(s.state, s.stone, s.bye);
-    if (word.textContent !== s.label) word.textContent = s.label;
+    // At rest, the mode that is on stands where "Ready" would.
+    const label = s.way && s.state === "ready" ? s.way : s.label;
+    if (word.textContent !== label) word.textContent = label;
     const v = s.voice || {}, talking = v.phase === "opening" || v.phase === "listening", mine = talking && !v.handsFree;
     document.body.dataset.voice = mine ? "listening" : talking ? "hands" : "";
     $("talk").setAttribute("aria-pressed", String(talking));

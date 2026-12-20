@@ -15,6 +15,7 @@ const { SITES } = require("./desk-names");
 const { daysTo } = require("./desk-answers");
 const { MORE, SENDS } = require("./desk-instant-more");
 const { RISKY_KEYS } = require("./desk-policy");
+const { TALK, Times } = require("./desk-talk");
 
 const PLAN_MS = 2500;
 const OPEN_SHOWN_MS = 900;             // how long the last "open" waits to say the window is there
@@ -47,9 +48,10 @@ const top = (lines) => { const all = lines.split("\n"); return all.length > TOP 
 class Instant {
   /** desktop, quick, reminders, recipes: the connector, its direct tools, desk-reminders.js, desk-recipes.js; region: the PC's country;
       save(shot) keeps a screenshot and answers its path; run(file, args, { timeout }) runs a program
-      and answers what it wrote; notify(text) tells the user something later. */
-  constructor({ desktop, quick, reminders, recipes, region = "", save, run, notify = () => {}, fetch: get = fetch, now = () => new Date() }) {
-    Object.assign(this, { desktop, quick, reminders, recipes, region, save, run, notify, get, now, last: Promise.resolve(), running: 0, work: new AbortController() });
+      and answers what it wrote; notify(text) tells the user something later; watches, appNotes: desk-watch.js and
+      desk-app-notes.js; checkup(): is everything ready, in words; times: how long the last requests took. */
+  constructor({ desktop, quick, reminders, recipes, watches = null, appNotes = null, checkup = null, times = new Times(), region = "", save, run, notify = () => {}, fetch: get = fetch, now = () => new Date() }) {
+    Object.assign(this, { desktop, quick, reminders, recipes, watches, appNotes, checkup, times, scrolled: null, region, save, run, notify, get, now, last: Promise.resolve(), running: 0, work: new AbortController() });
   }
 
   /** Stop was pressed, or the desktop was switched off: nothing of this goes on in the background. */
@@ -67,7 +69,7 @@ class Instant {
   async plan(text, from) {
     const base = { region: this.region, front: from !== "chat", now: this.now() };
     const simple = parse(text, base);
-    if (simple && simple.every((s) => !s.opens && !s.front && !["window", "snap", "search"].includes(s.do))) return simple;
+    if (simple && simple.every((s) => !s.opens && !s.front && !["window", "snap", "search", "only", "show", "watch"].includes(s.do))) return simple;
     const [apps, windows, front] = await Promise.all([this.desktop.helper.call("start_apps"), this.desktop.windows(), this.desktop.helper.call("foreground")]);
     const open = windows.filter((w) => w.level !== "self").map((w) => ({ ...w, front: !!front && String(w.handle) === String(front.handle) }));
     return parse(text, { ...base, apps: [].concat(apps || []), windows: open });
@@ -105,9 +107,15 @@ class Instant {
     if (from === "helios" && steps.some((s) => USERS_ONLY.has(s.do) && s.action !== "cancel")) return { handled: false, note: `That is done only when the user types it in Vormir: "${said}". Nothing was done. Tell the user, if they asked for it.` };
     if (sure && steps.some(GRAVE) && !(await sure())) return { handled: true, reply: "Cancelled. Nothing was done.", ms: ms() };
     const done = [];
+    const idle = this.desktop.way === "dry" || this.desktop.way === "guide";
+    let planned = false;
     for (const [i, step] of steps.entries()) {
+      // These two touch no window and no setting, so no step of the connector holds them back.
+      if (idle && step.do === "remind") { done.push(this.desktop.way === "dry" ? "Dry run: I would set that reminder." : "Guide mode never acts, so no reminder was set."); planned = true; continue; }
       try { done.push(await this.DO[step.do].call(this, step, { last: i === steps.length - 1, before: steps.slice(0, i).reverse().find((s) => s.opens) })); } catch (err) {
         const why = String((err && err.message) || err);
+        if (err && (err.planned || err.guide)) { done.push(why); planned = true; continue; }
+        if (planned && idle) { done.push("What comes after that can only be tried once it is done."); break; }
         // After something was sent, or may have been, Helios must not get the request: it could send it again.
         const sent = err.sent || steps.slice(0, i).some((s) => (s.do === "whatsapp" && s.text) || (s.do === "press" && SENDS.test(s.name)));
         const ended = STOPPED.test(why) ? "Stopped." : PLAIN.test(why) || sent ? why : null;
@@ -320,8 +328,8 @@ Instant.prototype.DO = {
     return `Typed "${text}" in ${win.appName || "the window in front"}.`;
   },
   async key({ keys }, { before }) { const win = await this._ready(before); await this.desktop.key({ keys }); return `Pressed ${keys.split("+").map(title).join("+")} in ${win.appName || "the window in front"}.`; },
-  async scroll({ direction, amount }, { before }) { await this._ready(before); await this.desktop.scroll({ direction, amount }); return `Scrolled ${direction}.`; },
+  async scroll({ direction, amount }, { before }) { await this._ready(before); await this.desktop.scroll({ direction, amount }); this.scrolled = { direction, amount, at: Date.now() }; return `Scrolled ${direction}.`; },
 };
-Object.assign(Instant.prototype.DO, MORE);
+Object.assign(Instant.prototype.DO, MORE, TALK);
 
 module.exports = { Instant };

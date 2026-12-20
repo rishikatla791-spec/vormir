@@ -28,7 +28,8 @@ const { spawn, execFile } = require("node:child_process");
 const { createConnectors } = require("./connectors");
 const VOICE_FILES = require("./desk-voice-files.json");
 const { shown, watched, SPEAK } = require("./desk-voice-settings");
-const { handsFreeAsked } = require("./desk-voice");
+const { handsFreeAsked, stopAsked } = require("./desk-voice");
+const { WAYS } = require("./desk-ways");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.VORMIR_PYTHON || path.join(ROOT, ".venv", "Scripts", "python.exe");
@@ -248,6 +249,7 @@ function helperSaw(event) {
   if (event === "talk_up") voice.release();
   if (event === "esc_twice" && desktop.enabled && (desktop.snapshot().active || desktop.thinking || voice.phase !== "off" || voice.speaking)) haltDesktop();
 }
+let asking = null;                   // what Helios is answering, to time it
 let spoken = false;                  // the request being answered was said aloud
 function saidAloud(text) {
   if (!connectors.desktop.enabled) return;
@@ -258,6 +260,11 @@ function saidAloud(text) {
 function voiceNote(text) {
   connectors.desktop.say(text);
   connectors.voice.answer(text, { spoken: true });
+}
+/** What the Desktop part of the settings shows. */
+function aboutDesktop() {
+  const { desktop, appNotes, instant, watches } = connectors;
+  return { enabled: desktop.enabled, way: desktop.way, ways: Object.entries(WAYS).map(([way, w]) => ({ way, label: w.label, says: w.says })), notes: appNotes.all(), times: instant.times.list().slice(0, 5), watches: watches.list() };
 }
 async function voiceState() {
   const { speech, voiceSettings, voiceWindow, voice, desktop } = connectors, settings = voiceSettings.get();
@@ -288,13 +295,14 @@ function keepAwake(yes) {
 }
 function setDesktop(on) {
   const state = connectors.desktop.setEnabled(on === true);
-  if (on !== true) { connectors.instant.halt(); connectors.voice.stop(); }
+  if (on !== true) { connectors.instant.halt(); connectors.voice.stop(); connectors.watches.clear(); }
   syncStopKey();
   return state;
 }
 function stopDesktop(why) {
   connectors.instant.halt();
   connectors.voice.stop();
+  connectors.watches.clear();
   connectors.desktop.stop(why);
   syncStopKey();
   if (win && !win.isDestroyed()) send("connector:desktop-stopped", { why });
@@ -317,6 +325,7 @@ function leaveBar() {
 async function askHelios(text, { heard = false } = {}) {
   const before = halts, hands = handsFreeAsked(text);
   if (!heard) spoken = false;
+  if (stopAsked(text)) { haltDesktop(); return; }
   if (hands !== null) {
     connectors.voice.setHandsFree(hands);
     const done = connectors.voice.hands === hands;
@@ -332,14 +341,20 @@ async function askHelios(text, { heard = false } = {}) {
   if (busy) connectors.recipes.begin(null);               // its words lean on what is being done
   const quick = busy || halts !== before ? { handled: false } : await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null });
   if (halts !== before) { connectors.desktop.turn("idle"); return; }
+  const took = { text, heard: heard ? connectors.voice.took : 0 };
   if (quick.handled) {
+    if (!/^how (?:fast|long)/i.test(text)) connectors.instant.times.add({ ...took, by: "Vormir", ms: quick.ms });
+    asking = null;
     turnChanged("done", quick.reply);
     send("desktop:did", { text, reply: quick.reply, ms: quick.ms });
     return;
   }
   keepAwake(true);
   askTimer = setTimeout(() => turnChanged("failed", "Vormir's chat isn't ready. Open Vormir and try again."), ASK_TIMEOUT_MS);
-  send("desktop:ask", { text, note: quick.note || "" });
+  asking = { ...took, by: "Helios", from: Date.now() };
+  const about = await connectors.context(text, { front: true });
+  if (halts !== before) return;
+  send("desktop:ask", { text, note: [quick.note, about].filter(Boolean).join("\n") });
 }
 // Heard wrong, "shut down" can't be taken back: it is shown first, for a moment, with Cancel.
 function stillSure(text) {
@@ -354,6 +369,7 @@ function turnChanged(phase, text) {
   keepAwake(phase === "thinking" && connectors.desktop.enabled);
   connectors.desktop.turn(phase, text);
   if (phase === "thinking" || !connectors.desktop.enabled) return;
+  if (asking && asking.from) { connectors.instant.times.add({ ...asking, ms: Date.now() - asking.from }); asking = null; }
   if (phase !== "idle") connectors.voice.answer(text, { spoken });
   spoken = false;
 }
@@ -411,11 +427,17 @@ function wireIpc() {
     return state;
   });
   on("desktop:state", () => connectors.desktop.snapshot());
-  on("desktop:instant", (text) => {
-    if (connectors.desktop.enabled && (!connectors.desktop.thinking || connectors.instant.running)) return connectors.instant.handle(String(text), { from: "chat" });
-    connectors.recipes.begin(null);
-    return { handled: false };
+  on("desktop:instant", async (text) => {
+    const said = String(text), free = connectors.desktop.enabled && (!connectors.desktop.thinking || connectors.instant.running);
+    if (!free) connectors.recipes.begin(null);
+    const r = free ? await connectors.instant.handle(said, { from: "chat" }) : { handled: false };
+    return r.handled ? r : { ...r, note: [r.note, await connectors.context(said)].filter(Boolean).join("\n") };
   });
+  on("desktop:about", () => aboutDesktop());
+  on("desktop:way", (way) => { connectors.desktop.setWay(String(way)); return aboutDesktop(); });
+  on("desktop:note", (app, text) => { connectors.appNotes.add(String(app), String(text)); return aboutDesktop(); });
+  on("desktop:forget-note", (app, index) => { connectors.appNotes.forget(String(app), Number.isInteger(index) ? index : undefined); return aboutDesktop(); });
+  on("desktop:check", () => connectors.check());
   on("desktop:asked", () => connectors.desktop.asked({ thinking: false }));
   on("desktop:turn", (phase, text) => turnChanged(String(phase), String(text || "")));
   on("connectors:state", () => connectors.enabled());
@@ -561,7 +583,7 @@ async function start() {
     bar: { onAsk: askHelios, onWriting: () => send("desktop:writing"), onHalt: haltDesktop, onClose: () => setDesktop(false), onOpenApp: openVormir,
       onLeave: leaveBar, onTalk: () => { if (connectors.voice.hands) connectors.voice.setHandsFree(false); else connectors.voice.toggle(); },
       onResume: () => leaveBar().then(() => connectors.desktop.resume()) },
-    talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, onHandsFree: (on) => send("voice:hands-free", on) } });
+    talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, helios: bridgeState, onHandsFree: (on) => send("voice:hands-free", on) } });
   connectors.helper.onEvent = helperSaw;
   connectors.helper.onStart = () => { if (talkKey) watchKeys(); };
   wireIpc();

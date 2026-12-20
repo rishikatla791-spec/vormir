@@ -52,7 +52,7 @@ body[data-voice="hands"] .voice { opacity: .4; }
 
 .row button { display: grid; place-items: center; flex: none; padding: 0; border: 0; color: inherit; background: none; cursor: pointer; }
 .row button:focus-visible { outline: 2px solid rgb(var(--gem)); outline-offset: 1px; }
-.word { flex: none; min-width: 70px; font-size: 13px; font-weight: 600; color: rgb(var(--gem)); transition: color .3s; }
+.word { flex: none; min-width: 70px; max-width: 130px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: rgb(var(--gem)); transition: color .3s; }
 .row input {
   flex: 1; min-width: 0; height: 40px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); caret-color: rgb(var(--gem));
   font-family: inherit; font-size: 14.5px; user-select: text; text-overflow: ellipsis;

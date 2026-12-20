@@ -226,6 +226,11 @@ Files: open resume.pdf, open stellar folder, biggest files in downloads, tidy my
 Answers: 15% of 240, 10 km in miles, 100 usd in inr, time in tokyo, will it rain in delhi tomorrow, days until christmas
 Time: remind me in 10 minutes to drink water, timer for 5 minutes, add gym to my calendar tomorrow at 6 am
 Notes: take a note: buy milk, show my notes
+On screen: where is the save button, circle the search box, scroll down a bit, again
+Watching: tell me when the download finishes, tell me when notepad closes, tell me when the battery is 80%
+Modes: guide mode, dry run, background mode, drive mode, only use chrome, use all apps
+Notes for an app: note for gmail: sign off with Best
+Voice: hands-free on, how fast was that, check my setup
 This PC: battery, disk space, my ip, lock my pc, shut down my pc, take a screenshot
 Your own: when I say "movie time", set volume to 60 and turn on dark mode`;
 
