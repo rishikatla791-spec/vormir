@@ -21,6 +21,8 @@ class DeskHelper {
     this.nextId = 1;
     this.buffer = "";
     this.stderr = "";
+    this.onEvent = null;               // (name): something the helper saw by itself (the talk key let go, Esc twice)
+    this.onStart = null;               // each time a new helper is ready
   }
 
   start() {
@@ -52,7 +54,7 @@ class DeskHelper {
     proc.stderr.on("data", (chunk) => { this.stderr = (this.stderr + chunk).slice(-2000); });
     proc.on("exit", () => { if (this.proc === proc) this._gone(new Error(this.stderr.trim().split("\n").pop() || "The Desktop helper stopped.")); });
     // A failed start must not stick: the next call tries again.
-    this.ready.catch(() => { if (this.proc === proc) this.ready = null; });
+    this.ready.then(() => { if (this.proc === proc && this.onStart) this.onStart(); }, () => { if (this.proc === proc) this.ready = null; });
     return this.ready;
   }
 
@@ -67,6 +69,7 @@ class DeskHelper {
       let msg;
       try { msg = JSON.parse(line); } catch (e) { continue; }
       if (this._onReady) { const f = this._onReady; this._onReady = null; f(msg); continue; }
+      if (msg.event) { if (this.onEvent) this.onEvent(String(msg.event)); continue; }
       const waiter = this.pending.get(msg.id);
       if (!waiter) continue;
       this.pending.delete(msg.id);

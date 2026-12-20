@@ -42,6 +42,7 @@ public static class VxDesk
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out UIntPtr result);
@@ -106,6 +107,7 @@ public static class VxDesk
         try { dpiOk = SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero; } catch (Exception) { }
         var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        Out = output;
         output.WriteLine(Json.Serialize(new D { { "ready", true }, { "pid", Process.GetCurrentProcess().Id }, { "dpiAware", dpiOk } }));
         string line;
         while ((line = input.ReadLine()) != null)
@@ -130,7 +132,45 @@ public static class VxDesk
             string json;
             try { json = Json.Serialize(reply); }
             catch (Exception e) { json = Json.Serialize(new D { { "error", "The reply couldn't be encoded: " + e.Message }, { "id", id } }); }
-            output.WriteLine(json);
+            lock (OutLock) output.WriteLine(json);
+        }
+    }
+
+    /* ------------------------------------------------------------- keys the app waits for
+       Windows tells an app when its shortcut goes down, not when it is let go, and Esc has to stay every app's own key.
+       So a thread looks, 60 times a second, whether the talk keys are still down and whether Esc was pressed twice. It
+       looks at no other key and keeps nothing. What it sees goes out as {"event": "talk_up"} or {"event": "esc_twice"}. */
+    const int LOOK_MS = 16, TWICE_MS = 1000, OWN_ESC_MS = 500;
+    static readonly object OutLock = new object();
+    static StreamWriter Out;
+    static volatile ushort[] talkKeys = new ushort[0];
+    static volatile bool talking;
+    static volatile int ownEsc;
+    static Thread looking;
+
+    static object WatchKeys(string talk)
+    {
+        talkKeys = Combo(talk).ToArray();
+        if (looking == null) { looking = new Thread(LookAtKeys) { IsBackground = true }; looking.Start(); }
+        return new D { { "watching", true } };
+    }
+    static bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+    static void Tell(string name) { lock (OutLock) Out.WriteLine("{\"event\":\"" + name + "\"}"); }
+    static void LookAtKeys()
+    {
+        bool was = Down(0x1B); int first = 0; bool once = false;
+        while (true)
+        {
+            Thread.Sleep(LOOK_MS);
+            bool esc = Down(0x1B);
+            int now = Environment.TickCount;
+            if (esc && !was && unchecked(now - ownEsc) > OWN_ESC_MS)
+            {
+                if (once && unchecked(now - first) <= TWICE_MS) { once = false; Tell("esc_twice"); }
+                else { once = true; first = now; }
+            }
+            was = esc;
+            if (talking && talkKeys.Any(k => !Down(k))) { talking = false; Tell("talk_up"); }
         }
     }
 
@@ -139,6 +179,8 @@ public static class VxDesk
         switch (op)
         {
             case "ping": return new D { { "ok", true } };
+            case "watch_keys": return WatchKeys(Str(a, "talk"));
+            case "talk": talking = true; return new D { { "ok", true } };
             case "displays": return Displays();
             case "cursor": { POINT p; GetCursorPos(out p); return new D { { "x", p.X }, { "y", p.Y } }; }
             case "screenshot": return Screenshot(a);
@@ -455,6 +497,7 @@ public static class VxDesk
     static object Key(string combo, int repeat)
     {
         var codes = Combo(combo);
+        if (codes.Contains(0x1B)) ownEsc = Environment.TickCount;        // Helios's own Esc isn't the user's
         for (int i = 0; i < repeat; i++)
         {
             var events = codes.Select(c => KeyEvent(c, false)).Concat(Enumerable.Reverse(codes).Select(c => KeyEvent(c, true))).ToArray();

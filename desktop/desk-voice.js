@@ -1,0 +1,200 @@
+/* Talking to Vormir: hold the talk key and speak, or tap it (or the bar's microphone) and speak until you are done.
+
+     press ── opening ── listening ── hearing ── onSaid(words)
+                             │ a pause: what was said so far is already being read, so a request
+                             │ that ends there is ready the moment the key goes up
+   Hands-free keeps listening, and takes only what begins with "Vormir" or "Helios", or follows an answer closely.
+   Answers can be read aloud with the voices on this PC; talking stops them at once.
+
+   The microphone is in the voice window (voice.js), the words come from desk-speech.js. Nothing here touches either
+   directly, so all of it is tested without a microphone. */
+"use strict";
+
+const { words } = require("./desk-speech");
+
+const TAP_MS = 350;                      // let go sooner than this: it was a tap, so listen until they stop speaking
+const END_MS = 900;                      // quiet this long ends a request that nobody is holding the key for
+const WAIT_MS = 6000;                    // nobody spoke
+const MAX_MS = 60000;
+const FOLLOW_MS = 8000;                  // hands-free: after an answer, the name isn't needed
+const SPOKEN_MAX = 240;
+// The name, as the engine writes it when it is said.
+const NAME = /^(?:(?:hey|hi|ok|okay|hello)[, ]+)?(?:v[aeo]r ?m[aeiu]+r|vo[rl]me?r|w[oa]r ?m[aeiu]+r|four ?m[iea]+r|helios|helius|heleos|hilios|helio|heli[ao]s)\b[,.!? ]*/i;
+const STOP = /^(?:stop|cancel|stop (?:it|that|now|everything)|cancel (?:it|that)|never ?mind|abort)$/i;
+const HUSH = /^(?:quiet|be quiet|shut up|hush|stop (?:talking|speaking))$/i;
+const SLEEP = /^(?:stop listening|go to sleep|hands[- ]?free off|turn off hands[- ]?free)$/i;
+
+const bare = (s) => s.replace(/^[\s.,!?]+|[\s.,!?]+$/g, "");
+
+/** What to read aloud of an answer: its first sentences, with no links or marks. */
+function aloud(text) {
+  const t = String(text || "").replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/https?:\/\/\S+/g, "a link").replace(/[*_`#|>~]+/g, "").replace(/\s*\n+\s*/g, ". ").replace(/\.\s*\./g, ".").replace(/\s+/g, " ").trim();
+  if (t.length <= SPOKEN_MAX) return t;
+  const cut = t.slice(0, SPOKEN_MAX), end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
+  return end > 24 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(" "))}\u2026`;
+}
+
+class Voice {
+  /** speech: desk-speech.js. tell(o): does something in the voice window. settings(): desk-voice-settings.js's.
+      prompt(): words to expect. onSaid(words), onStop(), onNote(text), onChange(), onHandsFree(on). */
+  constructor({ speech, tell, settings, prompt = async () => "", onSaid, onStop, onNote, onChange = () => {}, onHandsFree = () => {}, now = () => Date.now() }) {
+    Object.assign(this, { speech, tell, settings, prompt, onSaid, onStop, onNote, onChange, onHandsFree, now });
+    Object.assign(this, { id: 0, phase: "off", words: "", level: 0, held: false, pressedAt: 0, early: null, work: null, speaking: 0, hands: false, followUntil: 0, said: 0 });
+  }
+
+  get listening() { return this.phase === "opening" || this.phase === "listening"; }
+  state() { return { phase: this.phase, words: this.words, handsFree: this.hands, speaking: this.speaking > 0 }; }
+  _to(phase, text = "") { this.phase = phase; this.words = text; this.onChange(); }
+
+  /* --- the key and the button ------------------------------------------------- */
+  press() { this._begin(true); }
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    if (!this.listening) return;
+    if (this.now() - this.pressedAt < TAP_MS) this.tell({ do: "auto", id: this.id });
+    else this._end();
+  }
+  /** The bar's microphone, or a second tap of the key. */
+  toggle() { if (this.listening && !this.hands) this._end(); else this._begin(false); }
+
+  _begin(held) {
+    this.hush();
+    if (this.listening && !this.hands) { this.held = false; this._end(); return; }
+    const s = this.settings();
+    if (!this.speech.has(s.model)) { this.onNote("Voice isn't set up yet. Open Vormir, Settings, Voice, and press Get."); return; }
+    this._drop();
+    this.id += 1;
+    this.held = held;
+    this.pressedAt = this.now();
+    this._to("opening");
+    this.tell({ do: "listen", id: this.id, microphone: s.microphone, auto: !held, stay: false, endMs: END_MS, waitMs: WAIT_MS, maxMs: MAX_MS });
+    this.speech.warm(s.model).catch(() => {});             // what is wrong with it is said when it is needed
+  }
+  _end() { this.tell({ do: "finish", id: this.id }); }
+  _drop() { if (this.work) this.work.abort(); this.work = null; this.early = null; }
+
+  /** Stop was pressed, or Desktop went off: no listening, no reading, no talking. */
+  cancel() {
+    this.hush();
+    this._drop();
+    this.held = false;
+    this.id += 1;
+    this.tell({ do: "close" });
+    if (this.phase !== "off") this._to("off");
+    if (this.hands) this._handsFree();
+  }
+  /** Desktop went off. */
+  stop() { this.hands = false; this.cancel(); this.speech.stop(); }
+
+  /* --- hands-free --------------------------------------------------------------- */
+  setHandsFree(on) {
+    if (on === this.hands) return;
+    if (on && !this.speech.has(this.settings().model)) { this.onNote("Voice isn't set up yet. Open Vormir, Settings, Voice, and press Get."); return; }
+    this.hands = on;
+    this.followUntil = 0;
+    if (on) this._handsFree(); else this.cancel();
+    this.onHandsFree(on);
+  }
+  _handsFree() {
+    this.id += 1;
+    this.early = null;
+    this._to("opening");
+    this.tell({ do: "listen", id: this.id, microphone: this.settings().microphone, auto: true, stay: true, endMs: END_MS, waitMs: WAIT_MS, maxMs: MAX_MS });
+  }
+
+  /* --- what the voice window says --------------------------------------------------- */
+  heard(ev) {
+    if (ev.type === "spoken") { if (ev.id === this.speaking) this._spoken(); return; }
+    if (ev.type === "gone") { if (this.phase !== "off" || this.speaking) { this.speaking = 0; this.hands = false; this._drop(); this._to("off"); this.onHandsFree(false); this.onNote("The microphone window stopped. Try again."); } return; }
+    if (ev.id !== this.id) return;
+    if (ev.type === "open") this._to("listening", this.words);
+    else if (ev.type === "level") this.level = ev.level;
+    else if (ev.type === "sofar") this._sofar(ev);
+    else if (ev.type === "clip") this._clip(ev);
+    else if (ev.type === "failed") { this._drop(); this.hands = false; this.onHandsFree(false); this._to("off"); this.onNote(ev.why); }
+  }
+
+  async _read(samples) {
+    const s = this.settings(), { signal } = this.work = this.work || new AbortController();
+    return words(await this.speech.hear(samples, { model: s.model, language: s.language, prompt: await this.prompt().catch(() => ""), signal }));
+  }
+
+  // One at a time: the engine does them in turn, and an old one would hold up the one that counts.
+  _sofar({ samples, voicedMs }) {
+    if (this.early && !this.early.done) return;
+    const early = this.early = { voicedMs, done: false, id: this.id };
+    early.text = this._read(samples).then((text) => {
+      early.done = true;
+      if (this.early === early && this.phase === "listening" && !this.hands) this._to("listening", text);
+      return text;
+    });
+    early.text.catch(() => { early.done = true; });
+  }
+
+  async _clip({ samples, voicedMs, spoke }) {
+    const { id, early, hands } = this;
+    this.held = false;
+    if (!spoke) { if (!hands) { this._to("off"); this.onNote("I didn't hear anything. Hold the key, then speak."); } return; }
+    if (!hands) this._to("hearing", this.words);
+    let text = "";
+    try {
+      // Nothing was said since the last pause: that reading is the whole of it.
+      text = early && early.id === id && early.voicedMs === voicedMs ? await early.text : await this._read(samples);
+    } catch (err) {
+      if (id !== this.id) return;
+      if (!this.hands) this._to("off");
+      this.onNote(err.message);
+      return;
+    }
+    if (id !== this.id) return;                              // cancelled, or the user began again
+    if (this.early === early) this.early = null;
+    if (hands) this._handsFreeSaid(text); else { this.work = null; this._to("off"); this._said(text); }
+  }
+
+  _handsFreeSaid(text) {
+    const named = NAME.test(text), rest = text.replace(NAME, "");
+    // Talk that isn't for Vormir is forgotten here.
+    if (!named && this.now() > this.followUntil) return;
+    if (!bare(rest)) { this.followUntil = this.now() + FOLLOW_MS; this.onNote("Yes?"); return; }
+    this._said(rest);
+  }
+
+  _said(text) {
+    const plain = bare(text.replace(NAME, ""));
+    if (!plain) { this.onNote("I didn't catch that. Try again."); return; }
+    if (HUSH.test(plain)) { this.hush(); return; }
+    if (SLEEP.test(plain)) { this.setHandsFree(false); this.onNote("Hands-free is off."); return; }
+    if (STOP.test(plain)) { this.onStop(); return; }
+    this.said += 1;
+    this.onSaid(text);
+  }
+
+  /* --- speaking ------------------------------------------------------------------------ */
+  /** Read an answer aloud, when the user wants that. spoken: they asked by voice. */
+  answer(text, { spoken = false } = {}) {
+    const s = this.settings(), what = aloud(text);
+    if (this.hands) this.followUntil = this.now() + FOLLOW_MS;
+    if (!what || s.speak === "off" || (s.speak === "voice" && !spoken)) return false;
+    if (this.listening && !this.hands) return false;
+    // It would hear itself.
+    if (this.hands) { this.id += 1; this.early = null; this.tell({ do: "close" }); }
+    this.speaking = (this.lastSpoken = (this.lastSpoken || 0) + 1);
+    this.tell({ do: "speak", id: this.speaking, text: what, voice: s.voice, rate: s.rate, language: s.language });
+    this.onChange();
+    return true;
+  }
+  _spoken() {
+    this.speaking = 0;
+    this.followUntil = this.now() + FOLLOW_MS;
+    if (this.hands) this._handsFree(); else this.onChange();
+  }
+  hush() {
+    if (!this.speaking) return;
+    this.tell({ do: "shush" });
+    this.speaking = 0;
+    if (this.hands) this._handsFree(); else this.onChange();
+  }
+}
+
+module.exports = { Voice, aloud, NAME };
