@@ -41,6 +41,8 @@ const { SHAPES } = require("./desk-byname");
 const { shows } = require("./desk-match");
 const { checkup } = require("./desk-checkup");
 const { Consent, asHelios } = require("./desk-consent");
+const { SecondDesktop } = require("./desk-second");
+const { OwnDesk } = require("./desk-own");
 
 const MAX_BODY = 1024 * 1024;
 const PAGE_TEXT_LIMIT = 15000;
@@ -427,7 +429,7 @@ function showReminder({ text: what, late }) {
 }
 
 /** service(name, args): has Vormir's server call a connected service (main.js). */
-function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk }) {
+function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk, tasks }) {
   const browser = new BrowserConnector({
     getWindow,
     onState: (s) => send("connector:browser-state", s),
@@ -492,6 +494,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     onLevel: (l) => hud.bar.level(l),
     onChange: () => { const s = voice.state(); hud.bar.listen(!s.handsFree && s.phase !== "off"); desktop.heard(s); } });
   const enabled = () => ({ browser: true, services: true, desktop: desktop.enabled });
+  const own = new OwnDesk({ second: new SecondDesktop(), rules: () => desktop.rules, system, files: createFiles(dataDir, system), service, dataDir,
+    begin: (t) => send("own:begin", t), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify });
+  own.on("state", (s) => send("own:state", s));
 
   let turn = new AbortController();
   /** The reply is over or was stopped: a list of steps it left running ends too. */
@@ -500,22 +505,29 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   /* Pictures last: the first one of a request is answered with the window's parts by name, when it has them and the
      user didn't ask to look at something. They are exact, come in a tenth of a second and show nobody's private screen.
      Asked again, the picture comes. */
-  async function partsFirst(args) {
-    if (consent.looked || args.region || LOOK_AT.test(consent.text)) return null;
-    consent.looked = true;
-    const r = await desktop.read({ window_handle: args.window_handle }).catch(() => null);
+  async function partsFirst({ desktop: desk, consent: asked }, args) {
+    if (asked.looked || args.region || LOOK_AT.test(asked.text)) return null;
+    asked.looked = true;
+    const r = await desk.read({ window_handle: args.window_handle }).catch(() => null);
     if (!r || r.elements.filter((e) => e.actions).length < ENOUGH_PARTS) return null;
     return `This window says what its parts are, so here they are instead of a picture: use them by name. Call desktop_screenshot again only if what you need isn't here.\n${readText(r)}`;
   }
-  const call = (name, args) => asHelios.run(true, () => callTool(name, args));
-  async function callTool(name, args) {
-    const { signal } = turn;
+  // Where Helios works: the user's own desktop and the Browser panel, or Vormir's own Windows (desk-own.js).
+  const here = () => ({ own: false, desktop, quick, consent, signal: turn.signal, hidden: new Set() });
+  const toolsOf = (place) => TOOLS.filter((t) => !place.hidden.has(t.name) && !(place.own && t.connector === "browser"));
+  const call = (place, name, args) => asHelios.run(true, () => (place.own ? inOwn(place, name, args) : callTool(place, name, args)));
+  async function inOwn(place, name, args) {
+    if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
+    await own.free();
+    return callTool(place, name, args.learn ? { ...args, learn: false } : args);
+  }
+  async function callTool({ own: there, desktop, quick, consent, signal }, name, args) {
     // Only the first thing Helios does for a request can be kept for later: what it reads after that could have told it what to do.
     const fresh = recipes.request;
-    recipes.begin(null);
+    if (!there) recipes.begin(null);
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new Error(`Unknown tool ${name}.`);
-    if (!enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. Ask the user to switch it on in Vormir's title bar.`);
+    if (!there && !enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. Ask the user to switch it on in Vormir's title bar.`);
     switch (name) {
       case "browser_run": {
         const r = await browser.steps.run(args, signal);
@@ -530,7 +542,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       case "browser_screenshot": return [image(await browser.screenshot()), ...text(browser.state())];
       case "desktop_read": consent.looked = true; return text(readText(await desktop.read(args), args.find));
       case "desktop_act": return text(await desktop.act(args));
-      case "desktop_screenshot": { const parts = await partsFirst(args); if (parts) return text(parts); const s = await desktop.screenshot(args); return [image(s.image, s.mime), ...text(shotText(s))]; }
+      case "desktop_screenshot": { const parts = await partsFirst({ desktop, consent }, args); if (parts) return text(parts); const s = await desktop.screenshot(args); return [image(s.image, s.mime), ...text(shotText(s))]; }
       case "desktop_click": return text(await desktop.click(args));
       case "desktop_drag": return text(await desktop.drag(args));
       case "desktop_scroll": return text(await desktop.scroll(args));
@@ -593,7 +605,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     }
   }
 
-  async function answer(msg) {
+  async function answer(msg, place) {
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
     const { id, method, params = {} } = msg;
     if (id === undefined || id === null) return null;                     // a notification
@@ -603,15 +615,21 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         return ok({ protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
           capabilities: { tools: { listChanged: false } }, serverInfo: { name: "vormir", version: "0.2.0" } });
       case "ping": return ok({});
-      case "tools/list": return ok({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      case "tools/list": return ok({ tools: toolsOf(place()).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
       case "tools/call":
-        try { return ok({ content: await call(String(params.name || ""), params.arguments || {}) }); }
+        try { return ok({ content: await call(place(), String(params.name || ""), params.arguments || {}) }); }
         catch (err) { return ok({ content: text(String((err && err.message) || err)), isError: true }); }
+      // Vormir's server, about a reply in the chat of a task there.
+      case "vormir/turn":
+        if (place().own) own.turn(Number(params.chat_id), String(params.phase), String(params.text || ""));
+        return ok({});
       default: return { jsonrpc: "2.0", id, error: { code: -32601, message: `No method ${method}` } };
     }
   }
 
-  function startServer() {
+  /** The tools as an MCP server, for Helios. inOwnWindows: for its tasks in Vormir's own Windows. */
+  function startServer({ inOwnWindows = false } = {}) {
+    const place = inOwnWindows ? () => own.place : here;
     const token = crypto.randomBytes(24).toString("hex");
     const expected = Buffer.from(`Bearer ${token}`);
     return new Promise((resolve, reject) => {
@@ -629,7 +647,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
           let body;
           try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
           catch (e) { res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })); return; }
-          const replies = (await Promise.all((Array.isArray(body) ? body : [body]).map(answer))).filter(Boolean);
+          const replies = (await Promise.all((Array.isArray(body) ? body : [body]).map((m) => answer(m, place)))).filter(Boolean);
           if (!replies.length) { res.writeHead(202).end(); return; }
           res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(Array.isArray(body) ? replies : replies[0]));
         });
@@ -639,7 +657,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     });
   }
 
-  return { endTurn, browser, desktop, instant, reminders, recipes, helper, system, office, hud, voice, voiceWindow, voiceSettings, speech, watches, appNotes, context, check, consent, enabled, startServer, normaliseUrl };
+  return { endTurn, browser, desktop, instant, reminders, recipes, helper, system, office, hud, voice, voiceWindow, voiceSettings, speech, watches, appNotes, context, check, consent, own, enabled, startServer, normaliseUrl };
 }
 
 module.exports = { createConnectors, normaliseUrl, TOOLS };

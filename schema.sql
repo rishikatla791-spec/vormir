@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS chats (
     context_tokens INTEGER,
     -- The composer's mode: plan, develop (the default) or chat.
     mode       TEXT    NOT NULL DEFAULT 'develop',
+    -- The desktop app only: a task Helios does in Vormir's own Windows.
+    own_windows INTEGER NOT NULL DEFAULT 0,
     -- The AGY conversation this chat continues, set the first time the
     -- Antigravity provider answers in it; passed to `agy --conversation`.
     agy_conversation_id TEXT,

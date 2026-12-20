@@ -72,6 +72,13 @@ test("the same helper works there, over the pipe; watch, hide and end do what th
   assert.equal(await new Promise((r) => echo.on("exit", r)), 0);
   assert.ok(out === `${arg}|yes it is|${words}`, `${out.length} letters came back: ${out.slice(0, 60)}`);
 
+  // Opened as a double-click would: it goes on by itself, and one that can't be opened says so.
+  const mark = path.join(require("node:os").tmpdir(), `vx-open-${process.pid} it's.txt`);
+  await s.open(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1],'x')", mark]);
+  assert.ok(await until(() => require("node:fs").existsSync(mark)));
+  require("node:fs").rmSync(mark);
+  await assert.rejects(s.open("no-such-file.abc"));
+
   const stuck = s.spawn(process.execPath, ["-e", "console.log('up');setInterval(()=>{},1e3)"]), gone = new Promise((r) => stuck.on("exit", r));
   await new Promise((r) => stuck.stdout.once("data", r));
   stuck.kill();

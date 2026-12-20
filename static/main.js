@@ -1179,6 +1179,7 @@ function setComposerMode() {
     : "";
 }
 
+window.vormirStopReply = (qid) => api(`/api/stream/${qid}/stop`, { method: "POST" }).catch(() => { /* it was over already */ });
 async function stopGeneration() {
   const turn = state.turn;
   if (!turn || turn.stopping) return;
@@ -1527,13 +1528,20 @@ const bgMode = {
 /* In the desktop app, what the user wrote decides what Helios may send or delete (desktop/desk-consent.js): it has to
    be there before Helios begins. */
 const tellDesktop = async (text) => { if (window.vormirSaid) await window.vormirSaid(text); };
+/* The chat of a task in Vormir's own Windows (vormir-own.js): what is written there is for that desktop, not the user's. */
+const isOwn = (chatId) => { const c = state.chats.find((x) => x.id === chatId); return !!(c && c.own && window.vormirOwn); };
 async function sendMessage(text, files, opts = {}) {
-  await tellDesktop(text);
   if (creating) await creating;
   if (state.chatId === null) await newChat();
   const chatId = state.chatId;
   const background = !!bgMode.on;
   let query_id;
+  const own = isOwn(chatId);
+  let turnId = null;
+  try { if (own) turnId = await window.vormirOwn.message(chatId, text); else await tellDesktop(text); } catch (err) {
+    toast("Your message wasn't sent. " + err.message);
+    return false;
+  }
   try {
     ({ query_id } = await api(`/api/chats/${chatId}/query`, {
       method: "POST",
@@ -1542,11 +1550,13 @@ async function sendMessage(text, files, opts = {}) {
         mode: opts.mode || state.mode, command: opts.command || null, done_note: opts.note || undefined,
       }),
     }));
+    if (own) await window.vormirOwn.began({ chatId, queryId: query_id });
     if (background) {
       bgMode.set(false);
       toast("Working on it in the background - you can close Vormir; you'll be notified when it's done.", { kind: "info", timeout: 6000 });
     }
   } catch (err) {
+    if (own) window.vormirOwn.refused(turnId, err.message);
     // The text stays in the box until a message is actually accepted.
     toast("Your message wasn't sent. " + err.message);
     return false;
@@ -1567,8 +1577,8 @@ async function sendMessage(text, files, opts = {}) {
  * has it; if the answer has just ended (409) it goes as a new message
  * instead, and any other failure leaves the text where it was. */
 async function sendFollowUp(text) {
-  await tellDesktop(text);
   const chatId = state.chatId;
+  if (isOwn(chatId)) await window.vormirOwn.message(chatId, text).catch(() => {}); else await tellDesktop(text);
   try {
     const res = await api(`/api/chats/${chatId}/inject`, {
       method: "POST", body: JSON.stringify({ message: text }),
@@ -2239,6 +2249,11 @@ const COMMANDS = [
   { name: "terminal", group: "Workspace", desc: "Open the terminal", run: () => openKept("btn-terminal-toggle") },
   { name: "files", group: "Workspace", desc: "Files this chat made", run: () => openKept("nav-files") },
   { name: "help", group: "Workspace", desc: "All commands", run: showHelp },
+  { name: "own", group: "Work", args: "<task>", desc: "Do a task in Vormir's own Windows while you go on working", run: async (r) => {
+    if (!window.vormirOwn) { toast("That works in the Vormir app for Windows.", { kind: "info" }); return; }
+    if (!r) { window.vormirOwn.show(); return; }
+    try { toast(await window.vormirOwn.give(r), { kind: "info", timeout: 6000 }); } catch (err) { toast(err.message); }
+  } },
   { name: "bg", group: "Work", args: "<task>", desc: "Run a long task in the background, get notified", run: async (r) => { if (!r) { bgMode.set(true); refreshPlaceholder(); return; } bgMode.set(true); await needChat(); await sendMessage(r, pendingFiles()); } },
   { name: "review", group: "Work", args: "[what]", desc: "Structured review: verdict and findings with fixes", run: (r) => runWork("review", "/review " + (r || "the latest work in this chat")) },
   { name: "explain", group: "Work", args: "[what]", desc: "Step-by-step explanation of the latest result", run: (r) => runWork("explain", "/explain " + (r || "the latest result")) },
@@ -2402,7 +2417,15 @@ el.composer.addEventListener("submit", async (e) => {
   el.send.disabled = true;
   try {
     // In the desktop app, what a ready-made function can do is done at once, without a model. Plan and Chat only talk.
-    const quick = !files.length && window.vormirInstant && state.mode === "develop" ? await window.vormirInstant(text) : { handled: false };
+    // "In your own windows, ..." is a task for there, with a chat of its own.
+    const elsewhere = !files.length && window.vormirOwn && state.mode === "develop" ? await window.vormirOwn.take(text) : "";
+    if (elsewhere) {
+      el.input.value = "";
+      autosize();
+      toast(elsewhere, { kind: "info", timeout: 6000 });
+      return;
+    }
+    const quick = !files.length && window.vormirInstant && state.mode === "develop" && !isOwn(state.chatId) ? await window.vormirInstant(text) : { handled: false };
     if (quick.handled) {
       el.input.value = "";
       autosize();
@@ -2437,6 +2460,8 @@ window.vormirChats = {
   create: newChat,
   ask: askFromBar,
   did: keepInstant,
+  isOwn,
+  startOwn: startOwnTask,
   warm: (chatId) => api(`/api/chats/${chatId}/warm`, { method: "POST", body: JSON.stringify({ mode: state.mode }) }).catch(() => { /* the message starts it then */ }),
   stop: stopGeneration,
 };
@@ -2456,6 +2481,21 @@ async function keepInstant({ text, reply, ms }) {
   } catch (err) {
     toast(`${reply} (It isn't in this chat: ${err.message})`, { kind: "info", timeout: 6000 });
   }
+}
+/* A task for Vormir's own Windows: a chat of its own, whose reply is started and then goes on by itself. The chat the
+   user is in stays as it is. */
+async function startOwnTask(text) {
+  const chat = await api("/api/chats", { method: "POST", body: JSON.stringify({ own: true }) });
+  state.chats.unshift({ id: chat.id, name: text.slice(0, 60), generating: true, mode: "develop", folder: null, own: true });
+  renderChatList();
+  const { query_id } = await api(`/api/chats/${chat.id}/query`, { method: "POST", body: JSON.stringify({ message: text, attachment_ids: [], background: true, mode: "develop" }) });
+  // Opening its stream starts the reply; nobody has to go on listening.
+  const stop = new AbortController();
+  const res = await fetch(`/api/stream/${query_id}?from=0`, { credentials: "same-origin", signal: stop.signal });
+  if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+  await res.body.getReader().read();
+  stop.abort();
+  return { chatId: chat.id, queryId: query_id };
 }
 /* A message from the desktop app's bar (vormir-desktops.js): into the running reply, or
    as a new one. What is half-written in this page's own box stays there. */

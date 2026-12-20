@@ -56,8 +56,9 @@ const center = (b) => [Math.round(b[0] + b[2] / 2), Math.round(b[1] + b[3] / 2)]
 const short = (r) => clip(typeof r === "string" ? r : JSON.stringify(r), 120);
 
 class DesktopConnector {
-  constructor({ helper, system = null, office = null, painter = new Painter(), hud, dataDir, selfPids, send }) {
+  constructor({ helper, system = null, office = null, painter = new Painter(), hud, dataDir, selfPids, send, alone = false }) {
     this.helper = helper;
+    this.alone = alone;                // in Vormir's own Windows: the mouse there is never the user's (desk-own.js)
     this.system = system;              // the desk-system.ps1 helper, for desk-quick.js
     this.office = office;              // the desk-office.ps1 helper, started when first used
     this.quick = null;                 // desk-quick.js's tools, as steps of run()
@@ -339,13 +340,14 @@ class DesktopConnector {
     this._guard();
   }
   _guard() {
+    if (!this.enabled && this.alone) throw new Error("Vormir's own Windows isn't open. Tell the user.");
     if (!this.enabled) throw new Error("The Desktop connector is off. Ask the user to switch it on in Vormir's title bar.");
     if (this.halted) throw new Error("The user pressed Stop, so the task is stopped. Do nothing more on this PC until they ask.");
     if (this.paused) throw new Error(`Desktop is paused (${this.paused}). Tell the user, and wait for them to press Resume on the bar.`);
   }
 
   async _checkTakeover() {
-    if (!this.lastPointer) return;
+    if (!this.lastPointer || this.alone) return;
     const now = await this._h("cursor").catch(() => null);
     if (policy.userTookOver(this.lastPointer, now, Date.now())) {
       this.lastPointer = null;

@@ -868,3 +868,38 @@ html.vx .vx-sc-form-row { display: flex; gap: 6px; justify-content: flex-end; }
 .vx-desk-report { margin: 10px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-line; color: var(--text); }
 @media (max-width: 520px) { .vx-desk-add { grid-template-columns: 1fr; } }
 .vx-voice .settings-list button, .vx-desk .settings-list button { flex: none; }
+
+/* Vormir's own Windows (vormir-own.js): the button in the title bar and what it opens */
+html.vx .vx-own { position: relative; display: flex; align-items: center; }
+html.vx .vx-own-btn { gap: 6px; }
+html.vx .vx-own-btn[aria-expanded="true"], html.vx .vx-own-btn.is-busy { color: #fff; }
+html.vx .vx-conn-ico.is-own { background: linear-gradient(160deg, #7A6BFF, #4330B8); }
+html.vx .vx-own-btn:not(.is-on) .vx-conn-ico { filter: grayscale(1) brightness(.85); opacity: .8; }
+html.vx .vx-own-btn.is-busy .vx-conn-ico { animation: vx-own-pulse 1.6s ease-in-out infinite; }
+@keyframes vx-own-pulse { 50% { opacity: .45; } }
+html.vx .vx-own-panel {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: min(360px, calc(100vw - 24px)); padding: 14px; display: grid; gap: 12px; text-align: left;
+  background: var(--vx-raise); color: #fff; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--vx-line-2), 0 24px 60px -18px #000; font: 400 13px/1.45 var(--vx-font); cursor: default;
+}
+html.vx .vx-own-panel[hidden] { display: none; }
+html.vx .vx-own-panel b { font-weight: 650; }
+html.vx .vx-own-panel p { margin: 0; color: var(--vx-stone); overflow-wrap: anywhere; }
+html.vx .vx-own-panel p.is-bad { color: #FF9C8F; }
+html.vx .vx-own-form { display: grid; gap: 8px; }
+html.vx .vx-own-form textarea {
+  width: 100%; min-height: 62px; max-height: 160px; resize: vertical; padding: 9px 11px; border: 0; border-radius: 9px; outline: 0;
+  background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--vx-line-2); color: #fff; font: inherit; user-select: text;
+}
+html.vx .vx-own-form textarea:focus { box-shadow: inset 0 0 0 1.5px #7A6BFF; }
+html.vx .vx-own-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html.vx .vx-own-row button, html.vx .vx-own-form button {
+  justify-self: start; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: rgb(255 255 255 / .09); color: #fff; font: 600 12.5px/1 var(--vx-font); cursor: pointer;
+}
+html.vx .vx-own-row button:hover { background: rgb(255 255 255 / .16); }
+html.vx .vx-own-panel button.is-main { background: #fff; color: #12101A; }
+html.vx .vx-own-panel button.is-main:hover { background: #E9E6FF; }
+html.vx .vx-own-panel button:disabled { opacity: .5; cursor: default; }
+html.vx .vx-own-panel button:focus-visible { outline: 2px solid #7A6BFF; outline-offset: 2px; }
+html.vx .vx-own-box { display: grid; gap: 7px; padding: 10px 12px; border-radius: 9px; background: rgb(255 255 255 / .045); }
+html.vx .vx-own-task { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: #fff; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { html.vx .vx-own-btn.is-busy .vx-conn-ico { animation: none; } }

@@ -107,6 +107,15 @@
           <svg viewBox="0 0 16 16" width="10" height="10"><rect x="2" y="3" width="12" height="8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 13.5h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </span><span class="vx-conn-label">Desktop</span>
       </button>
+      <div class="vx-own" id="vx-own">
+        <button type="button" class="vx-tb vx-tb-label vx-own-btn" id="vx-own-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="vx-own-panel"
+                title="Vormir's own Windows: give it a task and go on with your work">
+          <span class="vx-conn-ico is-own" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="10" height="10"><rect x="1.5" y="2" width="9" height="6.5" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="5.5" y="7" width="9" height="6.5" rx="1.3" fill="currentColor"/></svg>
+          </span><span class="vx-conn-label">Own Windows</span>
+        </button>
+        <div class="vx-own-panel" id="vx-own-panel" role="dialog" aria-label="Vormir's own Windows" hidden></div>
+      </div>
       <button type="button" class="vx-tb vx-tb-label vx-conn" data-conn="browser" aria-pressed="false"
               aria-controls="vx-browser" title="Browser: a browser beside the chat that Helios uses">
         <span class="vx-conn-ico is-web" aria-hidden="true">
@@ -504,6 +513,7 @@
 <script src="{{ url_for('static', filename='vormir-desktop.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-folders.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-desktops.js') }}"></script>
+<script src="{{ url_for('static', filename='vormir-own.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-connectors.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-voice.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-desktop-settings.js') }}"></script>

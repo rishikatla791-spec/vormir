@@ -24,6 +24,7 @@ const NEEDS_FREE = 2.5 * GB;             // a second desktop and an app in it; w
 const SIGN_IN_MS = 5 * 60000;
 const WORKER_MS = 60000;                 // a fresh session's desktop takes a while
 const TRY_MS = 1000;
+const OPEN_MS = 30000;
 
 const shell = (args) => spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, ...args], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
 
@@ -69,7 +70,7 @@ class SecondDesktop extends EventEmitter {
   /** free(): bytes of free memory; run and tell start the window and ask the script (pretended in tests). */
   constructor({ free = () => os.freemem(), run = shell, tell = ask, needs = NEEDS_FREE } = {}) {
     super();
-    Object.assign(this, { free, run, tell, needs, phase: "off", shown: false, session: 0, window: null, pipe: "", server: null, control: null, starting: null, far: new Map(), next: 1, why: "" });
+    Object.assign(this, { free, run, tell, needs, phase: "off", shown: false, session: 0, window: null, pipe: "", server: null, control: null, starting: null, far: new Map(), opens: new Map(), next: 1, why: "" });
   }
 
   state() { return { phase: this.phase, shown: this.shown, why: this.why }; }
@@ -140,6 +141,7 @@ class SecondDesktop extends EventEmitter {
     let m;
     try { m = JSON.parse(line); } catch (err) { return; }
     if (m.hello !== undefined) { this.session = m.hello; if (this._joined) this._joined(); return; }
+    if (m.opened !== undefined) { const f = this.opens.get(m.opened); this.opens.delete(m.opened); if (f) f(m.why); return; }
     const p = m.exit !== undefined && this.far.get(m.exit);
     if (p) { this.far.delete(m.exit); p._end(m.code, m.why); }
   }
@@ -157,6 +159,7 @@ class SecondDesktop extends EventEmitter {
           let m = {};
           try { m = JSON.parse(said.slice(0, nl)); } catch (err) { continue; }
           if (m.event === "signed_in") done(resolve);
+          else if (m.event === "control") this.emit("control", m.code === 1);
           else if (["connected", "shown", "hidden"].includes(m.event)) { this.shown = m.event !== "hidden"; this.emit("state", this.state()); }
           else if (["disconnected", "failed"].includes(m.event) || m.error) done(reject, new Error(m.error || `Windows closed the second session (${m.code}).`));
         }
@@ -190,6 +193,24 @@ class SecondDesktop extends EventEmitter {
     return far;
   }
 
+  /** Open a file, an address or a program there, as a double-click would. */
+  open(file, args = []) {
+    if (!this.control) return Promise.reject(new Error("Vormir's own Windows isn't open."));
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.opens.delete(id); reject(new Error("Vormir's own Windows didn't answer.")); }, OPEN_MS);
+      this.opens.set(id, (why) => { clearTimeout(timer); if (why) reject(new Error(why)); else resolve(); });
+      this.control.write(`${JSON.stringify({ open: id, file: String(file), args: args.map(String) })}\n`);
+    });
+  }
+
+  /** Vormir is quitting: sign out there without waiting for it. */
+  leave() {
+    if (!this.window && !this.session) return;
+    this.run(["-Do", "end"]).unref();
+    if (this.window) try { this.window.stdin.write("end\n"); } catch (err) { /* already gone */ }
+  }
+
   /** Close it, with everything in it. What isn't saved there is lost, so it is only done when the work is over. */
   end() { return this._close(); }
   async _close(why = "") {
@@ -198,6 +219,8 @@ class SecondDesktop extends EventEmitter {
     if (this._lost) this._lost(new Error(text));
     const far = [...this.far.values()];
     this.far.clear();
+    for (const f of this.opens.values()) f(text);
+    this.opens.clear();
     if (control) control.destroy();
     if (server) server.close();
     for (const p of far) { if (p.io) p.io.destroy(); p._end(-1, text); }

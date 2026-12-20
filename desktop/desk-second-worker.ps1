@@ -85,6 +85,18 @@ public static class SecondWorker
         }
         finally { lock (Running) Running.Remove(id); }
     }
+    // As a double-click would: a document in its program, an address in its app. It goes on without Vormir.
+    static void Open(int id, Dictionary<string, object> r)
+    {
+        string why = "";
+        try
+        {
+            var args = ((System.Collections.ArrayList)r["args"]).Cast<object>().Select(a => Quote(Convert.ToString(a)));
+            using (Process.Start(new ProcessStartInfo((string)r["file"], string.Join(" ", args)) { UseShellExecute = true })) { }
+        }
+        catch (Exception e) { why = e.Message; }
+        Tell(new { opened = id, why = why });
+    }
     static void End(Process p)
     {
         try
@@ -113,6 +125,11 @@ public static class SecondWorker
                         Process p;
                         lock (Running) Running.TryGetValue(Convert.ToInt32(r["kill"]), out p);
                         if (p != null) End(p);
+                    }
+                    else if (r.ContainsKey("open"))
+                    {
+                        int id = Convert.ToInt32(r["open"]);
+                        new Thread(() => Open(id, r)) { IsBackground = true }.Start();
                     }
                     else if (r.ContainsKey("start"))
                     {

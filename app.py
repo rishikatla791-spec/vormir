@@ -3256,6 +3256,9 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # The desktop app only: a folder on the user's own PC that Helios works
         # in for this chat (desktop_folder() checks it). NULL everywhere else.
         ("folder", "TEXT"),
+        # The desktop app only: a task that Helios does in Vormir's own Windows
+        # (desktop/desk-own.js), never on the user's desktop.
+        ("own_windows", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "messages": [
         ("hidden", "INTEGER NOT NULL DEFAULT 0"),
@@ -3492,7 +3495,7 @@ def _drop_foreign_triggers(conn: sqlite3.Connection, schema_sql: str) -> None:
 
 # Bumped with every change to schema.sql or _ADDED_COLUMNS, and stored in
 # the database's user_version, so a database can say which code made it.
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 @contextlib.contextmanager
@@ -18221,6 +18224,18 @@ AGY_CONNECTOR_NOTE = (
     "own press. If a desktop tool says the user paused, stopped or "
     "said no, stop at once and tell them what you were doing.\n\n"
 )
+# Added for a task that has a desktop to itself (desktop/desk-own.js).
+AGY_OWN_NOTE = (
+    "This task runs in Vormir's own Windows: a second session of this PC with its own screen, mouse and keyboard. "
+    "The user is working on their own desktop meanwhile and isn't watching, so do the whole task without asking "
+    "what you can decide yourself. The desktop_* tools act there. There are no browser_* tools: open Chrome with "
+    "desktop_open_app and work in its window by name. That browser is its own, so the user isn't signed in to their "
+    "accounts in it: when a site needs a sign-in, never ask for a password; say which site, and that they can press "
+    "Watch, then Take the mouse, and sign in there once. Some programs run only once on a PC and may already be open "
+    "on the user's desktop: if one doesn't open, say so. The files are the same on both, so don't change one the user "
+    "may have open; save new files in Documents, unless they said where. At the end look that it really worked, and "
+    "answer in a few short sentences: what is done, where it is, and what is left for the user.\n\n"
+)
 
 
 def agy_turn_timeout() -> int:
@@ -18542,10 +18557,49 @@ def _agy_session_key(chat_id, model: str, agy_mode: str, workspace: Path) -> tup
     return int(chat_id), model, agy_mode, str(workspace)
 
 
+def own_windows_chat(database, chat_id) -> bool:
+    """Is this the chat of a task in Vormir's own Windows?"""
+    row = database.execute("SELECT own_windows FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return bool(row and row["own_windows"])
+
+
+def own_windows_ready(user_id) -> bool:
+    """Only the desktop app has them, and only Helios can work there."""
+    if os.environ.get("VORMIR_DESKTOP") != "1" or not os.environ.get("VORMIR_OWN_MCP_URL", "").strip():
+        return False
+    row = get_db().execute("SELECT preferred_provider, is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row and row["preferred_provider"] == "agy" and agy_enabled_for(bool(row["is_admin"])))
+
+
+def _agy_env(own: bool) -> dict:
+    """The surroundings of one agy. Its vormir tools are found by VORMIR_MCP_URL: for a task in Vormir's own
+    Windows that is the tools of that session, so it can't reach the user's desktop."""
+    env = dict(os.environ)
+    if own:
+        env["VORMIR_MCP_URL"] = os.environ.get("VORMIR_OWN_MCP_URL", "")
+        env["VORMIR_MCP_TOKEN"] = os.environ.get("VORMIR_OWN_MCP_TOKEN", "")
+    return env
+
+
+def _tell_own_windows(chat_id, phase: str, text: str = "") -> None:
+    """Say to the desktop app that a reply in the chat of such a task began or ended (desktop/desk-own.js)."""
+    import urllib.request
+    url, token = os.environ.get("VORMIR_OWN_MCP_URL", "").strip(), os.environ.get("VORMIR_OWN_MCP_TOKEN", "")
+    if not url:
+        return
+    body = {"jsonrpc": "2.0", "id": 1, "method": "vormir/turn", "params": {"chat_id": chat_id, "phase": phase, "text": text[:2000]}}
+    ask = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(ask, timeout=5):
+            pass
+    except OSError as exc:
+        logger.warning("The desktop app wasn't told that chat %s is %s: %s", chat_id, phase, exc)
+
+
 def _agy_start(binary: str, chat_id, model: str, agy_mode: str, workspace: Path,
-               conversation_id: str | None, prompt: str | None = None) -> helios_session.Session:
+               conversation_id: str | None, prompt: str | None = None, own: bool = False) -> helios_session.Session:
     """Start agy for one turn, the prompt given; or without one, for as many as
-    are asked of the session."""
+    are asked of the session. own: its desktop is Vormir's own Windows."""
     import subprocess as _sp
     cmd = [binary, f"--print={prompt or ''}"]
     if prompt is None:
@@ -18559,7 +18613,7 @@ def _agy_start(binary: str, chat_id, model: str, agy_mode: str, workspace: Path,
     proc = _sp.Popen(
         cmd, cwd=str(workspace), stdout=_sp.PIPE, stderr=_sp.PIPE,
         stdin=_sp.PIPE if prompt is None else _sp.DEVNULL,
-        text=True, encoding="utf-8", errors="replace", bufsize=1, env=dict(os.environ),
+        text=True, encoding="utf-8", errors="replace", bufsize=1, env=_agy_env(own),
         creationflags=(_sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0))
     return helios_session.Session(proc, _agy_session_key(chat_id, model, agy_mode, workspace),
                                   conversation_id)
@@ -18574,7 +18628,7 @@ def _agy_model_for(database, user_id) -> str:
 
 def agy_warm_up(database, user_id, chat_id, mode: str) -> bool:
     """Open a chat's Helios session before its next message. True when one is ready or starting."""
-    row = database.execute("SELECT agy_conversation_id, folder FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    row = database.execute("SELECT agy_conversation_id, folder, own_windows FROM chats WHERE id = ?", (chat_id,)).fetchone()
     binary = agy_binary()
     if not (agy_warm() and binary and row):
         return False
@@ -18582,7 +18636,7 @@ def agy_warm_up(database, user_id, chat_id, mode: str) -> bool:
     workspace = _agy_workspace(user_id, chat_id, row["folder"])
     with _HELIOS_WARMING:
         if not _HELIOS_SPARE.has(_agy_session_key(chat_id, model, agy_mode, workspace), row["agy_conversation_id"]):
-            _HELIOS_SPARE.keep(_agy_start(binary, chat_id, model, agy_mode, workspace, row["agy_conversation_id"]))
+            _HELIOS_SPARE.keep(_agy_start(binary, chat_id, model, agy_mode, workspace, row["agy_conversation_id"], own=bool(row["own_windows"])))
     return True
 
 
@@ -18677,7 +18731,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     model = _agy_model_for(database, user_id)
 
     conv_row = database.execute(
-        "SELECT agy_conversation_id, folder FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        "SELECT agy_conversation_id, folder, own_windows FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    own = bool(conv_row and conv_row["own_windows"])
     conversation_id = conv_row["agy_conversation_id"] if conv_row else None
 
     # In the desktop app a chat can work in a folder of the user's own; else its own folder.
@@ -18688,7 +18743,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     # this turn's attachments are staged in the chat's own folder (never in the
     # user's project folder) so AGY can read them.
     attach_note = _agy_attachment_preamble(attached, _agy_workspace(user_id, chat_id))
-    connector_note = AGY_CONNECTOR_NOTE + agy_skills_note() if os.environ.get("VORMIR_MCP_URL", "").strip() else ""
+    connector_note = AGY_CONNECTOR_NOTE + (AGY_OWN_NOTE if own else "") + agy_skills_note() if os.environ.get("VORMIR_MCP_URL", "").strip() else ""
     prompt = (f"{AGY_IDENTITY}{connector_note}{attach_note}"
               f"{_instant_note(database, chat_id, args.get('done_note'))}{message}")
 
@@ -18712,10 +18767,10 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                     _HELIOS_SPARE.end(session)      # it closed while it waited: start again
                     session = None
             if session is None:
-                session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id)
+                session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, own=own)
                 session.ask(prompt)
         else:
-            session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, prompt)
+            session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, prompt, own=own)
     except Exception as exc:
         logger.exception("Could not start AGY")
         if session:
@@ -18865,8 +18920,9 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     database.commit()
     chat_row = database.execute("SELECT name FROM chats WHERE id = ?",
                                 (chat_id,)).fetchone()
-    notify_user(user_id, (chat_row and chat_row["name"]) or "Vormir replied",
-                reply, url=f"/?chat={chat_id}", tag=f"chat-{chat_id}")
+    if not own:                             # the desktop app says it itself when such a task is over
+        notify_user(user_id, (chat_row and chat_row["name"]) or "Vormir replied",
+                    reply, url=f"/?chat={chat_id}", tag=f"chat-{chat_id}")
     yield {"type": "message", "id": reply_id, "text": reply, "build_status": None}
 
 
@@ -18875,11 +18931,23 @@ def agy_producer(r: redis.Redis, args: dict):
     turn and always release the chat's claim, however the turn ends."""
     chat_id = args["chat_id"]
     query_id = args.get("_query_id") or ""
+    own = own_windows_chat(get_db(), chat_id)
+    phase, said = "idle", ""
     try:
+        if own:
+            _tell_own_windows(chat_id, "thinking")
         for event in _generate_turn_agy(r, args):
+            if event.get("type") == "message":
+                phase, said = "done", event.get("text") or ""
+            elif event.get("type") == "error":
+                phase, said = "failed", event.get("message") or ""
+            elif event.get("type") == "cancelled":
+                phase, said = "idle", ""
             yield event
     finally:
         release_generation(chat_id, query_id, args.get("_redis_url"))
+        if own:
+            _tell_own_windows(chat_id, phase, said)
 
 
 def chat_producer_for(args: dict):
@@ -18894,7 +18962,9 @@ def chat_producer_for(args: dict):
             (args.get("user_id"),)).fetchone()
     except Exception:
         row = None
-    if row and row["preferred_provider"] == "agy" and agy_enabled_for(bool(row["is_admin"])):
+    # A task in Vormir's own Windows stays Helios's, whatever is chosen for other chats since.
+    if row and (row["preferred_provider"] == "agy" or own_windows_chat(get_db(), args.get("chat_id"))) \
+            and agy_enabled_for(bool(row["is_admin"])):
         return agy_producer
     return gemini_producer
 
@@ -19958,7 +20028,7 @@ def _touch_chat(
 @require_approval
 def list_chats():
     rows = get_db().execute(
-        "SELECT id, name, created_at, updated_at, mode, folder FROM chats"
+        "SELECT id, name, created_at, updated_at, mode, folder, own_windows AS own FROM chats"
         " WHERE user_id = ? AND is_temp = 0"
         " ORDER BY updated_at DESC",
         (g.user["id"],),
@@ -19997,13 +20067,16 @@ def create_chat():
         folder = desktop_folder(body.get("folder"))
         if folder is None:
             return jsonify({"error": "That folder can't be used. Pick a folder on this PC, outside Vormir's own."}), 400
+    own = body.get("own") is True
+    if own and not own_windows_ready(g.user["id"]):
+        return jsonify({"error": "Tasks in Vormir's own Windows are done by Helios. Choose it under Settings, Backend."}), 400
     database = get_db()
     cur = database.execute(
-        "INSERT INTO chats (user_id, name, folder) VALUES (?, NULL, ?)", (g.user["id"], folder)
+        "INSERT INTO chats (user_id, name, folder, own_windows) VALUES (?, NULL, ?, ?)", (g.user["id"], folder, int(own))
     )
     database.commit()
     _bump_sync(g.user["id"])
-    return jsonify({"id": cur.lastrowid, "name": None, "folder": folder}), 201
+    return jsonify({"id": cur.lastrowid, "name": None, "folder": folder, "own": own}), 201
 
 
 @chat_bp.delete("/chats/<int:chat_id>")

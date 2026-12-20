@@ -18,7 +18,8 @@ try {
         'check' {
             $on = $false
             $known = [Vormir.Wts]::WTSIsChildSessionsEnabled([ref]$on)
-            Answer @{ known = $known; allowed = $on; session = (Second) }
+            # After each start of Windows its service is off, and only an administrator may start it: then the user is asked again.
+            Answer @{ known = $known; allowed = ($on -and (Get-Service TermService).Status -eq 'Running'); session = (Second) }
         }
         'allow' {
             # Run as administrator, after the user pressed Yes. It never lets another computer in.

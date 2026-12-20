@@ -18,7 +18,7 @@
      VORMIR_HUD_CAPTURE=1   let screen recordings show Desktop's on-screen effects (for demos) */
 "use strict";
 
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, globalShortcut, Notification } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -30,6 +30,7 @@ const VOICE_FILES = require("./desk-voice-files.json");
 const { shown, watched, freeKey, SPEAK } = require("./desk-voice-settings");
 const { handsFreeAsked, stopAsked } = require("./desk-voice");
 const { WAYS } = require("./desk-ways");
+const { ownTask } = require("./desk-own");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.VORMIR_PYTHON || path.join(ROOT, ".venv", "Scripts", "python.exe");
@@ -337,7 +338,26 @@ function leaveBar() {
     .catch((err) => connectors.desktop.note(`Couldn't give the focus back: ${err.message}`));
   return Promise.race([going, new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]);
 }
+/* A task for Vormir's own Windows (desk-own.js): the user goes on with their own work. */
+function giveTask(text, { overheard: anyone = false } = {}) {
+  const { before } = connectors.own.task(text, { overheard: anyone });
+  const open = connectors.own.state().phase === "ready";
+  return before ? `I'll do that in my own Windows, after ${before === 1 ? "the task" : `the ${before} tasks`} before it.` : open ? "I'm doing that in my own Windows. Go on with your work." : "I'm opening my own Windows for that. Sign in there once, then go on with your work.";
+}
+function taskOver({ title, body, chatId }) {
+  const note = new Notification({ title, body });
+  note.on("click", () => { openVormir(); if (chatId) send("own:show-chat", { chatId }); });
+  note.show();
+  connectors.desktop.say(title);
+}
 async function askHelios(text, { heard = false } = {}) {
+  const elsewhere = ownTask(text);
+  if (elsewhere) {
+    let said;
+    try { said = giveTask(elsewhere, { overheard: heard && connectors.voice.hands }); } catch (err) { turnChanged("failed", err.message); return; }
+    turnChanged("done", said);
+    return;
+  }
   // In hands-free anyone in the room is heard, a video too: that can ask for things, but not allow sending or deleting.
   overheard = heard && connectors.voice.hands ? text : "";
   connectors.consent.said(text, { overheard: !!overheard });
@@ -473,6 +493,19 @@ function wireIpc() {
   on("folders:reveal", (folder) => (readFolders().includes(folder) ? shell.openPath(folder) : ""));
   on("connectors:bridge", () => bridgeState());
   on("connectors:register", () => registerBridge());
+  on("own:state", () => connectors.own.state());
+  on("own:task", (text) => giveTask(String(text)));
+  on("own:take", (text) => { const t = ownTask(text); return t ? giveTask(t) : ""; });
+  on("own:drop", (id) => connectors.own.drop(Number(id)));
+  on("own:open", () => connectors.own.open());
+  on("own:allow", () => connectors.own.allow());
+  on("own:began", (what) => connectors.own.began({ id: what.id === undefined ? null : what.id, chatId: Number(what.chatId), queryId: String(what.queryId) }));
+  on("own:refused", (id, why) => connectors.own.refused(Number(id), String(why)));
+  on("own:message", (chatId, text) => connectors.own.message(Number(chatId), String(text)));
+  on("own:watch", () => connectors.own.watch());
+  on("own:hide", () => connectors.own.hide());
+  on("own:stop", () => connectors.own.stop());
+  on("own:close", () => connectors.own.close());
   on("voice:state", () => voiceState());
   on("voice:set", (changes) => setVoice(changes));
   on("voice:install", (model) => installVoice(String(model)));
@@ -538,10 +571,11 @@ function launchServer() {
   const proc = spawn(PYTHON, [path.join(__dirname, "serve.py")], {
     cwd: ROOT, windowsHide: true, stdio: ["ignore", log, log],
     env: { ...process.env, PYTHONUTF8: "1", VORMIR_DATA_DIR: dataDir, PORT: String(port), DESKTOP_TOKEN: token,
-      VORMIR_MCP_URL: mcp.url, VORMIR_MCP_TOKEN: mcp.token },
+      VORMIR_MCP_URL: mcp.url, VORMIR_MCP_TOKEN: mcp.token, VORMIR_OWN_MCP_URL: mcp.own.url, VORMIR_OWN_MCP_TOKEN: mcp.own.token },
   });
   fs.closeSync(log);
   proc.on("exit", (code) => {
+    if (!app.isQuitting) connectors.own.lost();
     if (proc === server && win && !app.isQuitting && !restarting) send("server:exit", { code });
   });
   server = proc;
@@ -596,7 +630,7 @@ function watchSource() {
   };
   watch(path.join(ROOT, "static"), () => "page");
   watch(path.join(ROOT, "templates"), () => "page");       // serve.py turns template caching off
-  watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-native\.cs$|^desk-[a-z]+\.ps1$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
+  watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-[a-z-]+\.(?:cs|ps1)$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
     : f === "serve.py" ? "server" : null));
   fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "")) mark("server"); });
 }
@@ -609,6 +643,7 @@ async function start() {
     bar: { onAsk: askHelios, onWriting: () => send("desktop:writing"), onHalt: haltDesktop, onClose: () => setDesktop(false), onOpenApp: openVormir,
       onLeave: leaveBar, onTalk: () => { if (connectors.voice.hands) connectors.voice.setHandsFree(false); else connectors.voice.toggle(); },
       onResume: () => leaveBar().then(() => connectors.desktop.resume()) },
+    tasks: { notify: taskOver },
     talk: { onSaid: saidAloud, onStop: haltDesktop, onNote: voiceNote, helios: bridgeState, onHandsFree: (on) => send("voice:hands-free", on) } });
   connectors.helper.onEvent = helperSaw;
   connectors.helper.onStart = () => {
@@ -620,7 +655,7 @@ async function start() {
   createWindow();
   connectors.reminders.start();
 
-  const mcp = await connectors.startServer();
+  const mcp = { ...(await connectors.startServer()), own: await connectors.startServer({ inOwnWindows: true }) };
   writeConnection(mcp);
   setInterval(() => healConnection(mcp), 30000).unref();
   const port = await stablePort(dataDir);
@@ -648,7 +683,7 @@ app.on("before-quit", () => {
   app.isQuitting = true;
   stopServer();
   removeConnection();
-  if (connectors) { connectors.desktop.painter.kill(); connectors.helper.kill(); connectors.system.kill(); connectors.office.kill(); connectors.voice.stop(); connectors.voiceWindow.destroy(); connectors.hud.destroy(); }
+  if (connectors) { connectors.desktop.painter.kill(); connectors.helper.kill(); connectors.system.kill(); connectors.office.kill(); connectors.own.leave(); connectors.voice.stop(); connectors.voiceWindow.destroy(); connectors.hud.destroy(); }
 });
 app.on("will-quit", () => globalShortcut.unregisterAll());
 app.on("window-all-closed", () => app.quit());

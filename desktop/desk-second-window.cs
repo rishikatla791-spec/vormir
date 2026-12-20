@@ -2,7 +2,8 @@
    It has its own mouse, keyboard, front window and clipboard, so what happens in it never takes the user's.
 
    Started by desk-second-window.ps1, told what to do in lines on stdin (watch, hide, end), and says what happened in
-   lines of JSON on stdout. Hidden, the window is off the screen instead of hidden or minimised: Windows stops showing a
+   lines of JSON on stdout. It is only to look at, so a hand passing over it disturbs nothing, until the user presses
+   "Take the mouse". Hidden, the window is off the screen instead of hidden or minimised: Windows stops showing a
    session nobody can see, and then nothing can be drawn or clicked in it. */
 using System;
 using System.Drawing;
@@ -31,7 +32,7 @@ public interface IRdpEvents
 public class RdpSink : StandardOleMarshalObject, IRdpEvents
 {
     public void OnConnected() { SecondWindow.Tell("connected", 0); }
-    public void OnLoginComplete() { SecondWindow.Tell("signed_in", 0); }
+    public void OnLoginComplete() { SecondWindow.SignedIn(); }
     public void OnDisconnected(int reason) { SecondWindow.Tell("disconnected", reason); SecondWindow.Quit(); }
     public void OnFatalError(int code) { SecondWindow.Tell("failed", code); SecondWindow.Quit(); }
 }
@@ -53,7 +54,10 @@ public static class SecondWindow
     static Form form;
     static RdpBox box;
     static Rectangle seen;
-    static bool away, ending;
+    static bool away, ending, signedIn;
+    static Button take;
+    static Label says;
+    const int STRIP = 36;
 
     public static void Tell(string what, int code)
     {
@@ -66,11 +70,12 @@ public static class SecondWindow
         Application.EnableVisualStyles();
         var area = Screen.PrimaryScreen.WorkingArea;
         int w = Math.Min(960, area.Width * 2 / 3), h = w * height / width;
-        form = new Form { Text = "Vormir's Windows", ClientSize = new Size(w, h), StartPosition = FormStartPosition.Manual, ShowIcon = false, MinimizeBox = false, BackColor = Color.Black };
+        form = new Form { Text = "Vormir's Windows", ClientSize = new Size(w, h + STRIP), StartPosition = FormStartPosition.Manual, ShowIcon = false, MinimizeBox = false, BackColor = Color.Black };
         form.Location = new Point(area.Right - form.Width - 16, area.Bottom - form.Height - 16);
         box = new RdpBox(clsid) { Dock = DockStyle.Fill };
         ((System.ComponentModel.ISupportInitialize)box).BeginInit();
         form.Controls.Add(box);
+        form.Controls.Add(Strip());
         ((System.ComponentModel.ISupportInitialize)box).EndInit();
         form.Shown += (s, e) =>
         {
@@ -87,6 +92,34 @@ public static class SecondWindow
         new Thread(Listen) { IsBackground = true }.Start();
         Application.Run(form);
         Tell("closed", 0);
+    }
+
+    static Panel Strip()
+    {
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = STRIP, BackColor = Color.FromArgb(14, 12, 20) };
+        says = new Label { Dock = DockStyle.Fill, ForeColor = Color.FromArgb(200, 198, 214), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(10, 0, 0, 0), Font = new Font("Segoe UI", 9f), Text = "Sign in here once. Vormir never sees what you type." };
+        take = new Button { Dock = DockStyle.Right, Width = 130, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(48, 42, 74), Font = new Font("Segoe UI", 9f), Text = "Take the mouse", Visible = false };
+        take.FlatAppearance.BorderSize = 0;
+        take.Click += (s, e) => Control(!box.Enabled);
+        bar.Controls.Add(says);
+        bar.Controls.Add(take);
+        return bar;
+    }
+    /// The user has the mouse and keyboard in it (true), or Vormir has.
+    static void Control(bool user)
+    {
+        box.Enabled = user;
+        take.Text = user ? "Give it back" : "Take the mouse";
+        says.Text = user ? "You have the mouse here. Vormir waits." : "Vormir works here. Your own mouse and keyboard are yours.";
+        if (user) box.Focus();
+        Tell("control", user ? 1 : 0);
+    }
+    public static void SignedIn()
+    {
+        if (signedIn) return;
+        signedIn = true;
+        form.BeginInvoke((Action)(() => { take.Visible = true; Control(false); }));
+        Tell("signed_in", 0);
     }
 
     static void Connect(int width, int height)
@@ -110,6 +143,7 @@ public static class SecondWindow
 
     static void Hide()
     {
+        if (signedIn && box.Enabled) Control(false);
         if (!away) { seen = form.Bounds; away = true; form.ShowInTaskbar = false; form.Location = new Point(AWAY, 0); }
         Tell("hidden", 0);
     }

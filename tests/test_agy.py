@@ -594,6 +594,82 @@ class DesktopRoutes(AgyCase):
             self.assertEqual(start.call_args.args[-1], "develop")
 
 
+class OwnWindowsTasks(AgyProvider):
+    """The chat of a task in Vormir's own Windows: Helios gets that desktop's tools, never the user's."""
+
+    ENV = {"VORMIR_DESKTOP": "1", "VORMIR_AGY_WARM": "0", "VORMIR_MCP_URL": "http://127.0.0.1:1/mcp", "VORMIR_MCP_TOKEN": "user",
+           "VORMIR_OWN_MCP_URL": "http://127.0.0.1:2/mcp", "VORMIR_OWN_MCP_TOKEN": "own"}
+
+    def setUp(self):
+        super().setUp()
+        self.told, self.started = [], []
+        for patcher in (patch.dict(os.environ, self.ENV), patch.object(A, "_tell_own_windows", side_effect=lambda *a: self.told.append(a))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def turn(self, lines, own=True, stop=False):
+        def popen(cmd, **kw):
+            self.started.append((list(cmd), kw["env"]))
+            return FakePopen(lines)
+        event = threading.Event()
+        if stop:
+            event.set()
+        values = {"register_generation": event, "is_stopped": stop, "release_generation": None, "_redis_client": MagicMock(), "agy_binary": "/fake/agy", "agy_models": ["gemini-4-hydrogen-high"]}
+        with self.app.app_context(), ExitStack() as stack:
+            A.get_db().execute("UPDATE chats SET own_windows = ? WHERE id = 1", (int(own),))
+            for name, value in values.items():
+                stack.enter_context(patch.object(A, name, return_value=value))
+            notify = stack.enter_context(patch.object(A, "notify_user"))
+            stack.enter_context(patch.object(subprocess, "Popen", side_effect=popen))
+            events = list(A.agy_producer(MagicMock(), {"chat_id": 1, "user_id": 1, "message": "draw a cat", "mode": "develop", "_query_id": "q", "_redis_url": "redis://x/0"}))
+            return events, notify.called
+
+    GOOD = [init("c"), delta("c", 1, "Drawn."), _line({"event": "result", "result": {"status": "SUCCESS", "response": "Drawn.", "conversation_id": "c"}})]
+
+    def test_it_gets_the_other_desktops_tools_and_says_when_it_is_over(self):
+        _, notified = self.turn(self.GOOD)
+        command, env = self.started[0]
+        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:2/mcp", "own"))
+        self.assertIn(A.AGY_OWN_NOTE, command[1])
+        self.assertEqual(self.told, [(1, "thinking"), (1, "done", "Drawn.")])
+        self.assertFalse(notified)
+
+    def test_an_ordinary_chat_is_as_before(self):
+        _, notified = self.turn(self.GOOD, own=False)
+        command, env = self.started[0]
+        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:1/mcp", "user"))
+        self.assertNotIn(A.AGY_OWN_NOTE, command[1])
+        self.assertEqual((self.told, notified), ([], True))
+
+    def test_stopped_or_failed(self):
+        self.turn(self.GOOD, stop=True)
+        self.turn([init("c"), _line({"event": "result", "result": {"status": "ERROR", "error": "quota", "conversation_id": "c"}})])
+        self.assertEqual([t[1] for t in self.told], ["thinking", "idle", "thinking", "failed"])
+        self.assertIn("quota", self.told[-1][2])
+
+    def test_the_chat_is_made_only_where_it_can_work(self):
+        with self.app.test_client() as client:
+            with client.session_transaction() as session:
+                session["user_id"] = 1
+            with patch.object(A, "agy_enabled_for", return_value=True):
+                make = lambda: client.post("/api/chats", json={"own": True})
+                self.assertEqual(make().status_code, 400)                # Helios isn't chosen
+                with self.app.app_context():
+                    A.get_db().execute("UPDATE users SET preferred_provider = 'agy' WHERE id = 1")
+                    A.get_db().commit()
+                made = make()
+                self.assertEqual((made.status_code, made.json["own"]), (201, True))
+                with patch.dict(os.environ, {"VORMIR_DESKTOP": ""}):
+                    self.assertEqual(make().status_code, 400)
+                listed = {c["id"]: c["own"] for c in client.get("/api/chats").json}
+                self.assertEqual((listed[1], listed[made.json["id"]]), (0, 1))
+                with self.app.app_context():
+                    A.get_db().execute("UPDATE users SET preferred_provider = 'gemini' WHERE id = 1")
+                    A.get_db().commit()
+                    self.assertIs(A.chat_producer_for({"user_id": 1, "chat_id": made.json["id"]}), A.agy_producer)
+                    self.assertIs(A.chat_producer_for({"user_id": 1, "chat_id": 1}), A.gemini_producer)
+
+
 class HeliosOwnCommands(unittest.TestCase):
     """Helios's own command window is no way round the desktop's rules."""
 

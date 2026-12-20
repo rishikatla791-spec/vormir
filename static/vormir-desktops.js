@@ -54,6 +54,7 @@
 
   document.addEventListener("vormir:turn-event", (e) => {
     const { turn, ev } = e.detail;
+    if (window.vormirChats.isOwn(turn.chatId)) return;           // that one is about the other desktop
     if (!watched || watched.turn !== turn) {
       watched = { turn, text: "", error: "" };
       report("thinking");
@@ -82,6 +83,7 @@
   // A message sent from Vormir's own box also ends a stop or a pause, like one from the bar.
   composer.addEventListener("submit", () => {
     const text = input.value.trim();
+    if (window.vormirChats.isOwn(window.vormirChats.current())) return;
     if (!text || text.startsWith("/")) return;       // a command (/stop, /plan) asks for nothing new
     stopEarly = false;
     if (enabled) desk.desktop.asked().catch(() => {});
