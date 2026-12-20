@@ -21537,7 +21537,9 @@ def register_chat_query(chat_id: int):
         message, background = message[3:].strip(), True
     if not message and not attachment_ids:
         return jsonify({"error": "message is required"}), 400
-    if background and rate_limited(f"background:{g.user['id']}", BACKGROUND_PER_HOUR, 3600):
+    # Not for a task in Vormir's own Windows: those run on the user's PC, one at a time.
+    if background and not own_windows_chat(get_db(), chat_id) \
+            and rate_limited(f"background:{g.user['id']}", BACKGROUND_PER_HOUR, 3600):
         return jsonify({"error": f"At most {BACKGROUND_PER_HOUR} background tasks an hour. "
                                  "Send this as a normal message, or try later."}), 429
 
