@@ -154,6 +154,13 @@ public static class SecondWindow
         form.TopMost = false;
         Tell("shown", 0);
     }
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSGetChildSessionId(out uint id);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSLogoffSession(IntPtr server, uint id, bool wait);
+    static void SignOut()
+    {
+        uint id;
+        if (WTSGetChildSessionId(out id) && id != uint.MaxValue && id != (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId) WTSLogoffSession(IntPtr.Zero, id, true);
+    }
     static void Listen()
     {
         string line;
@@ -164,6 +171,7 @@ public static class SecondWindow
             else if (what == "watch") form.BeginInvoke((Action)Watch);
             else if (what == "end") break;
         }
-        Quit();                                     // told to, or Vormir is gone: then so is its window
+        SignOut();                                  // told to, or Vormir is gone: then nothing of it stays in memory
+        Quit();
     }
 }

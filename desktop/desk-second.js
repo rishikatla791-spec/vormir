@@ -204,12 +204,8 @@ class SecondDesktop extends EventEmitter {
     });
   }
 
-  /** Vormir is quitting: sign out there without waiting for it. */
-  leave() {
-    if (!this.window && !this.session) return;
-    this.run(["-Do", "end"]).unref();
-    if (this.window) try { this.window.stdin.write("end\n"); } catch (err) { /* already gone */ }
-  }
+  /** Vormir is quitting. The window signs out by itself when nobody talks to it any more, after a crash too. */
+  leave() { if (this.window) this.window.stdin.end(); }
 
   /** Close it, with everything in it. What isn't saved there is lost, so it is only done when the work is over. */
   end() { return this._close(); }
@@ -225,8 +221,8 @@ class SecondDesktop extends EventEmitter {
     if (server) server.close();
     for (const p of far) { if (p.io) p.io.destroy(); p._end(-1, text); }
     // Signed out, not only disconnected: otherwise its programs would stay in memory.
-    if (session || window) await this.tell("end").catch(() => {});
     if (window) try { window.stdin.write("end\n"); } catch (err) { /* already gone */ }
+    if (session || window) await this.tell("end").catch(() => {});
     if (this.phase !== "off" || why) this._to("off", why);
   }
 }
