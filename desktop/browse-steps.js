@@ -58,6 +58,16 @@ const PRESS = `const at = el.getBoundingClientRect(), o = { bubbles: true, cance
   el.dispatchEvent(new PointerEvent("pointerdown", o)); el.dispatchEvent(new MouseEvent("mousedown", o)); if (el.isConnected) el.focus({ preventScroll: true });
   el.dispatchEvent(new PointerEvent("pointerup", o)); el.dispatchEvent(new MouseEvent("mouseup", o)); el.click(); return true;`;
 const FOCUS = `el.focus(); if (el.select) el.select(); else { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return true;`;
+// Enter, for a page whose window isn't in front: real keys don't reach it there. What the key would do, the page does:
+// its own listeners first, and then, unless they took it, the form is sent.
+const ENTER = `if (document.hasFocus()) return false; const o = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+  const go = el.dispatchEvent(new KeyboardEvent("keydown", o)) && el.dispatchEvent(new KeyboardEvent("keypress", o)); el.dispatchEvent(new KeyboardEvent("keyup", o));
+  if (go && el.form && el.tagName === "INPUT") el.form.requestSubmit(); return true;`;
+/** Press Enter in a box. code: what the page does by itself when its window isn't in front. */
+async function pressEnter(wc, code) {
+  if (await wc.mainFrame.executeJavaScript(code, true)) return;
+  for (const type of ["keyDown", "char", "keyUp"]) wc.sendInputEvent({ type, keyCode: type === "char" ? "\r" : "Enter" });
+}
 const VALUE = `return String("value" in el ? el.value : el.innerText);`;
 const SET = (text) => `if (!("value" in el)) return false; Object.getOwnPropertyDescriptor(el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(text)});
   el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true;`;
@@ -95,6 +105,8 @@ class PageSteps {
     }
   }
 
+  parts() { return this._ask(PARTS); }
+
   _find(pick, want, s, signal) {
     return this._until(async () => { const parts = await this._ask(PARTS); return parts && pick(parts, want); }, s.wait, signal);
   }
@@ -126,8 +138,13 @@ class PageSteps {
   }
 
   async click(s, signal) {
-    const wc = this.page, it = await this._find(pressable, { name: s.name, role: s.role }, s, signal);
+    const wc = this.page, find = () => this._find(pressable, { name: s.name, role: s.role }, s, signal);
+    let it = await find();
+    // Looking at the page for this counts its parts anew, so the part is found again.
+    const done = await this.browser.allowed({ kind: "press", label: it.name, role: it.role });
+    if (done) it = await find();
     if (!await this._act(wc, () => this._ask(part(it.id, PRESS)))) throw new Error(`"${it.name}" went away before it could be pressed.`);
+    if (done) done();
     return `Pressed "${it.name}"`;
   }
 
@@ -140,7 +157,11 @@ class PageSteps {
     const shows = async () => same(await this._ask(part(it.id, VALUE)), text);
     // A box that rewrites keys as they come gets its value whole instead.
     if (!await shows()) { await this._ask(part(it.id, SET(text))); if (!await shows()) throw new Error(`"${it.name || "The box"}" doesn't show the text that was written. Read the page.`); }
-    if (s.submit) await this._act(wc, async () => { for (const type of ["keyDown", "char", "keyUp"]) wc.sendInputEvent({ type, keyCode: type === "char" ? "\r" : "Enter" }); });
+    if (s.submit) {
+      const done = await this.browser.allowed({ kind: "key", keys: "enter", label: it.name, role: it.role });
+      await this._act(wc, () => pressEnter(wc, part(it.id, ENTER)));
+      if (done) done();
+    }
     return `Wrote "${text.slice(0, 60)}" in "${it.name || "the box"}"${s.submit ? " and pressed Enter" : ""}`;
   }
 
@@ -209,4 +230,4 @@ class PageSteps {
   }
 }
 
-module.exports = { PageSteps };
+module.exports = { PageSteps, ENTER, pressEnter };

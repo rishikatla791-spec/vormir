@@ -19,6 +19,8 @@ const WAIT_MS = 5000;                  // how long a part may take to appear
 const MAX_WAIT_MS = 20000;
 const CHECK_MS = 1200;                 // how long a box or switch may take to show its new state
 const POLL_MS = 70;
+// Refused before anything was touched: a mode, or a press only the user can allow.
+const heldUp = (err) => !!(err.consent || err.planned || err.guide || err.quiet);
 const SHAPES = new Set(["point", "circle", "box", "arrow"]);
 const CLIPPED = 155;                   // a read shows a box's first 160 characters
 
@@ -73,7 +75,7 @@ class ByName {
     const how = ["click", "double_click", "right_click"].includes(action) ? action : "click";
     const { part, read } = await this._find(app, (parts) => pressable(parts, { name, role }), limit(wait, WAIT_MS));
     // acted: it was found and pressed, so whatever went wrong came after that.
-    try { await this.desktop.act({ element_id: part.id, action: how }); } catch (err) { err.acted = true; throw err; }
+    try { await this.desktop.act({ element_id: part.id, action: how }); } catch (err) { err.acted = !heldUp(err); throw err; }
     return { pressed: part.name, role: part.role, app: read.window.appName };
   }
 
@@ -146,4 +148,4 @@ class ByName {
   }
 }
 
-module.exports = { ByName, SHAPES };
+module.exports = { ByName, SHAPES, heldUp };

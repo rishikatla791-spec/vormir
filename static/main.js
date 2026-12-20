@@ -1524,7 +1524,11 @@ const bgMode = {
   set(on) { bgMode.on = on; refreshPlaceholder(); },
 };
 
+/* In the desktop app, what the user wrote decides what Helios may send or delete (desktop/desk-consent.js): it has to
+   be there before Helios begins. */
+const tellDesktop = async (text) => { if (window.vormirSaid) await window.vormirSaid(text); };
 async function sendMessage(text, files, opts = {}) {
+  await tellDesktop(text);
   if (creating) await creating;
   if (state.chatId === null) await newChat();
   const chatId = state.chatId;
@@ -1563,6 +1567,7 @@ async function sendMessage(text, files, opts = {}) {
  * has it; if the answer has just ended (409) it goes as a new message
  * instead, and any other failure leaves the text where it was. */
 async function sendFollowUp(text) {
+  await tellDesktop(text);
   const chatId = state.chatId;
   try {
     const res = await api(`/api/chats/${chatId}/inject`, {

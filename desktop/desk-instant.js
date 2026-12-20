@@ -16,6 +16,7 @@ const { daysTo } = require("./desk-answers");
 const { MORE, SENDS } = require("./desk-instant-more");
 const { RISKY_KEYS } = require("./desk-policy");
 const { TALK, Times } = require("./desk-talk");
+const { heldUp } = require("./desk-byname");
 
 const PLAN_MS = 2500;
 const OPEN_SHOWN_MS = 900;             // how long the last "open" waits to say the window is there
@@ -273,7 +274,7 @@ Instant.prototype.DO = {
     const box = (read) => read.elements.find((e) => /edit/i.test(e.role) && /^type a message/i.test(e.name || ""));
     const look = async () => { const b = box(await this.desktop.read({ window_handle: String(r.window.handle) })); return b && b.name === box(r.read).name && !String(b.value || "").includes(text); };
     let sent = false;
-    try { await this.desktop.act({ element_id: send.id, action: "click" }); sent = await this._until(look, SEND_WAIT_MS); } catch (err) { /* said below */ }
+    try { await this.desktop.act({ element_id: send.id, action: "click" }); sent = await this._until(look, SEND_WAIT_MS); } catch (err) { if (heldUp(err)) throw err; /* the rest is said below */ }
     if (!sent) throw Object.assign(new Error("Send was pressed, but it couldn't be seen to go. Look in WhatsApp before sending it again: it may have gone."), { sent: true });
     return `Sent "${text}" to ${r.chat || `+${phone}`} on WhatsApp.`;
   },

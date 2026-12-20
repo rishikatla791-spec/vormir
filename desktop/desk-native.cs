@@ -269,6 +269,7 @@ public static class VxDesk
             case "window": return WindowOp(a);
             case "launch": return Launch(Str(a, "name", ""));
             case "ui_read": return UiRead(a);
+            case "focused": return Focused();
             case "ui_act": return UiAct(Int(a, "element"), Str(a, "action", "click"), Str(a, "text", ""), Int(a, "quiet", 0) == 1);
             default: throw new ArgumentException("unknown op: " + op);
         }
@@ -1131,9 +1132,21 @@ public static class VxDesk
             if (actions.Count > 0) item["actions"] = actions;
             items.Add(item);
         }
-        UiCache = cache;
-        UiRoot = h;
+        // peek: only looking, so the ids given before stay what they were.
+        if (Int(a, "peek", 0) == 0) { UiCache = cache; UiRoot = h; }
         return new D { { "window", WindowInfo(h) }, { "elements", items }, { "total", found.Count } };
+    }
+
+    // The part the keyboard goes to now: its kind and name.
+    static object Focused()
+    {
+        D found = null;
+        Within(1500, () =>
+        {
+            var el = AutomationElement.FocusedElement;
+            if (el != null) found = new D { { "role", Role(el.Current.ControlType) }, { "name", Clip(el.Current.Name, 160) } };
+        });
+        return found;
     }
 
     static AutomationElement Element(int id)

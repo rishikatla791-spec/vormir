@@ -100,6 +100,8 @@
   /* --- at once, without Helios (desktop/desk-instant.js) ------------------------------ */
   // Done from the bar: the chat keeps it.
   desk.desktop.onDid((did) => window.vormirChats.did(did));
+  // Every message, from the bar or the box, with Desktop on or off: the Browser panel is Helios's too.
+  window.vormirSaid = (text) => desk.desktop.said(text).catch(() => {});
   // From Vormir's own box (main.js asks before it sends): does the app know how to do this itself?
   window.vormirInstant = (text) => (enabled ? desk.desktop.instant(text).catch(() => ({ handled: false })) : { handled: false });
 

@@ -34,7 +34,7 @@ app.disableHardwareAcceleration();
 app.whenReady().then(() => new Promise((r) => server.listen(0, "127.0.0.1", r))).then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
   const home = `http://127.0.0.1:${server.address().port}/`;
-  const browser = { attached: true, ensureView: () => win, address: (u) => (u.startsWith("/") ? home + u.slice(1) : u), onOpenRequest() {}, scroll: async () => {} };
+  const browser = { attached: true, ensureView: () => win, address: (u) => (u.startsWith("/") ? home + u.slice(1) : u), onOpenRequest() {}, scroll: async () => {}, allowed: async () => null };
   const steps = new PageSteps(browser), out = {};
   const task = async (name, list, signal) => { const t = Date.now(); out[name] = { ...await steps.run({ steps: [{ do: "open", url: "/" }, ...list] }, signal), ms: Date.now() - t }; };
   await task("search", [{ do: "fill", name: "Search the shop", text: "desk lamp", submit: true }, { do: "expect", text: "Results for desk lamp" }, { do: "click", name: "First lamp" }, { do: "expect", text: "Costs 20 euro", url: "/item" }, { do: "back" }, { do: "expect", text: "Results for desk lamp" }]);

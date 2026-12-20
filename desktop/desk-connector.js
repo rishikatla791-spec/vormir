@@ -23,6 +23,7 @@ const { FLASH_MS, stoneState } = require("./desk-stone");
 const { Painter } = require("./desk-paint");
 const { ByName } = require("./desk-byname");
 const { WAYS, heldBack } = require("./desk-ways");
+const { asHelios } = require("./desk-consent");
 
 const IDLE_AFTER_MS = 3500;
 const GLIDE_MS = 110;                // how long the pointer glides to a click: quick, but still visible
@@ -60,6 +61,7 @@ class DesktopConnector {
     this.system = system;              // the desk-system.ps1 helper, for desk-quick.js
     this.office = office;              // the desk-office.ps1 helper, started when first used
     this.quick = null;                 // desk-quick.js's tools, as steps of run()
+    this.consent = null;               // desk-consent.js: what Helios may finish on its own
     this.byName = new ByName(this);    // press, fill, check and expect, by the names on screen
     this.failing = { text: "", times: 0 };
     this.painter = painter;            // a drawing in Paint
@@ -365,6 +367,7 @@ class DesktopConnector {
    *   details: {...for describe/approval}, show: (t) => void, perform: async (t) => result, after: (t, r) => void }
    */
   step(spec) {
+    const helios = asHelios.getStore() === true;
     const run = async () => {
       this._guard();
       const epoch = this.epoch;
@@ -390,6 +393,14 @@ class DesktopConnector {
         if (this.way === "dry" && spec.show) spec.show(t, text);
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "planned", detail: held.message });
         throw held;
+      }
+      // Not a question, and not Helios's to decide: only the user's own words allow sending or deleting.
+      const asked = helios && this.consent && spec.input ? { ...desc, role: t.role, keys: policy.normaliseKeys(desc.keys), text: desc.whole === undefined ? desc.text : desc.whole, app: `${(t.win && t.win.app) || ""} ${(t.win && t.win.appName) || ""}`, title: (t.win && t.win.title) || "",
+        words: async () => (await this._h("ui_read", { handle: Number(t.win.handle), query: "", max: 400, peek: 1 })).elements, focus: () => this._h("focused") } : null;
+      const no = asked && await this.consent.refuse(asked);
+      if (no) {
+        this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "blocked", detail: clip(no.message, 200) });
+        throw no;
       }
       // "Never ask" is the user's own choice: then nothing asks, not even the clipboard.
       const reason = this.rules.mode === "never" ? null
@@ -420,7 +431,9 @@ class DesktopConnector {
         if (spec.show) spec.show(t, text);
         // What opens comes to the front: in the background, the user gets the window they were in back.
         const theirs = this.way === "background" && spec.kind === "launch" ? await this._foreground().catch(() => null) : null;
-        const result = await spec.perform(t);
+        let result;
+        // From the press on it may have gone, whatever the app answers.
+        try { result = await spec.perform(t); } finally { if (asked) this.consent.after(asked); }
         if (theirs && theirs.handle) await this._giveBack(theirs.handle);
         if (spec.after) spec.after(t, result);
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "done", at: t.near });
@@ -545,7 +558,7 @@ class DesktopConnector {
     const kindOf = { click: "left", double_click: "double", right_click: "right" };
     return this.step({
       kind: "act", input: true, details: { action, text },
-      target: async () => ({ win: this.itemsWindow, label: item.name || item.role, near: pt }),
+      target: async () => ({ win: this.itemsWindow, label: item.name || item.role, role: item.role, near: pt }),
       show: () => this.hud.effect({ type: "pointer", x: pt[0], y: pt[1], kind: kindOf[action] || "move", ms: GLIDE_MS }),
       perform: async () => {
         this.hud.clearPath(pt[0], pt[1]);
@@ -562,7 +575,7 @@ class DesktopConnector {
     const count = Math.max(1, Math.min(Number(clicks) || 1, 3));
     return this.step({
       kind: "click", input: true, details: { button: btn, count },
-      target: async () => { const w = await this._landing(pt); return { win: w, label: w.element && w.element.name, near: [pt.x, pt.y] }; },
+      target: async () => { const w = await this._landing(pt); return { win: w, label: w.element && w.element.name, role: w.element && w.element.role, near: [pt.x, pt.y] }; },
       show: () => this.hud.effect({ type: "pointer", x: pt.x, y: pt.y, kind: count === 2 ? "double" : btn === "right" ? "right" : "left", ms: GLIDE_MS }),
       perform: async () => {
         const r = await this._h("click", { x: pt.x, y: pt.y, button: btn, count, glide: GLIDE_MS });
@@ -642,7 +655,7 @@ class DesktopConnector {
     if (!value) throw new Error("Give the text to type.");
     if (value.length > MAX_TYPE) throw new Error(`That's more than ${MAX_TYPE} characters; type it in parts or use the clipboard.`);
     return this.step({
-      kind: "type", input: true, details: { text: clip(value, 60), newline: /[\r\n]/.test(value) },
+      kind: "type", input: true, details: { text: clip(value, 60), newline: /[\r\n]/.test(value), whole: value },
       target: async () => { const w = await this._foreground(); return { win: w, near: w.bounds ? center(w.bounds) : undefined }; },
       perform: async () => {
         const r = await this._h("type", { text: value }, STEP_TIMEOUT_MS);

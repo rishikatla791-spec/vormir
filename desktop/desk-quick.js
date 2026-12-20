@@ -318,6 +318,8 @@ class QuickTools {
     const since = Date.now();
     const { read, readError } = await this.desktop.readSoon(win.handle,
       (r) => (ready = opened.now(r)) || (opened.same() && Date.now() - since > CHAT_SAME_MS), CHAT_READ_MS);
+    // The number's chat may carry another name: the user named the number, so this is whom they meant.
+    if (ready && this.desktop.consent) this.desktop.consent.knows(number, opened.chat());
     return { window: win, read, readError, ready, same: !ready && opened.same(), extra: opened.extra(), chat: opened.chat() };
   }
 }

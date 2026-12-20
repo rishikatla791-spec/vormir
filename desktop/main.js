@@ -337,6 +337,7 @@ function leaveBar() {
   return Promise.race([going, new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]);
 }
 async function askHelios(text, { heard = false } = {}) {
+  connectors.consent.said(text);
   const before = halts, hands = handsFreeAsked(text);
   if (!heard) spoken = false;
   if (stopAsked(text)) { haltDesktop(); return; }
@@ -381,7 +382,7 @@ function stillSure(text) {
 function turnChanged(phase, text) {
   if (!TURN_PHASES.includes(phase)) return;
   clearTimeout(askTimer);
-  if (phase !== "thinking") connectors.endTurn();
+  if (phase !== "thinking") { connectors.endTurn(); connectors.consent.end(); }
   keepAwake(phase === "thinking" && connectors.desktop.enabled);
   connectors.desktop.turn(phase, text);
   if (phase === "thinking" || !connectors.desktop.enabled) return;
@@ -395,6 +396,7 @@ function haltDesktop() {
   halts += 1;
   clearTimeout(askTimer);
   connectors.endTurn();
+  connectors.consent.end();
   connectors.instant.halt();
   connectors.voice.cancel();
   connectors.desktop.halt();
@@ -451,6 +453,8 @@ function wireIpc() {
     const r = free ? await connectors.instant.handle(said, { from: "chat" }) : { handled: false };
     return r.handled ? r : { ...r, note: [r.note, await connectors.context(said)].filter(Boolean).join("\n") };
   });
+  // Every message the user sends, as they wrote it: the only thing that can allow Helios to send or delete.
+  on("desktop:said", (text) => connectors.consent.said(String(text)));
   on("desktop:about", () => aboutDesktop());
   on("desktop:way", (way) => { connectors.desktop.setWay(String(way)); return aboutDesktop(); });
   on("desktop:note", (app, text) => { connectors.appNotes.add(String(app), String(text)); return aboutDesktop(); });

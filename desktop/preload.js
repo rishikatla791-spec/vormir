@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
     turn: (phase, text) => ipcRenderer.invoke("desktop:turn", String(phase), String(text || "")),
     asked: () => ipcRenderer.invoke("desktop:asked"),
     instant: (text) => ipcRenderer.invoke("desktop:instant", String(text)),
+    said: (text) => ipcRenderer.invoke("desktop:said", String(text)),
     about: () => ipcRenderer.invoke("desktop:about"),
     way: (way) => ipcRenderer.invoke("desktop:way", String(way)),
     note: (app, text) => ipcRenderer.invoke("desktop:note", String(app), String(text)),

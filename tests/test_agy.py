@@ -594,5 +594,28 @@ class DesktopRoutes(AgyCase):
             self.assertEqual(start.call_args.args[-1], "develop")
 
 
+class HeliosOwnCommands(unittest.TestCase):
+    """Helios's own command window is no way round the desktop's rules."""
+
+    def look(self, command, name="run_command"):
+        with patch.dict(os.environ, {"VORMIR_DESKTOP": "1"}):
+            return A._agy_forbidden(name, {"CommandLine": command})
+
+    def test_commands_that_use_the_pc_by_hand_are_found(self):
+        for command in ("powershell -c \"(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')\"", "python -c \"import pyautogui; pyautogui.click(5, 5)\"",
+                        "start whatsapp://send?phone=917981332213", "cd x && python -c \"import smtplib\"", "Send-MailMessage -To a@b.c",
+                        "pip install pyautogui && python -c \"import pyautogui\"", "chrome --remote-debugging-port=9222"):
+            self.assertTrue(self.look(command), command)
+
+    def test_ordinary_work_is_left_alone(self):
+        for command in ("pip install pyautogui", "git commit -m \"use SendInput\"", "rg SendKeys src", "npm test", "python app.py", "curl http://127.0.0.1:5000/", "cat smtplib_notes.md"):
+            self.assertEqual(self.look(command), "", command)
+        self.assertEqual(self.look("SendKeys", name="mcp_vormir_desktop_key"), "")
+
+    def test_only_in_the_desktop_app(self):
+        with patch.dict(os.environ, {"VORMIR_DESKTOP": ""}):
+            self.assertEqual(A._agy_forbidden("run_command", {"CommandLine": "SendKeys"}), "")
+
+
 if __name__ == "__main__":
     unittest.main()
