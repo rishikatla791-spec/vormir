@@ -234,3 +234,11 @@ test("sorting: the notes stay where they are, and each sort can be undone", onWi
   await say("undo the tidy");
   assert.equal(fs.existsSync(pic), true);
 });
+
+test("the volume, the way people say it", () => {
+  const bar = { apps: [], windows: [], region: "IN", front: true, now: new Date(2026, 11, 20, 14) };
+  for (const [said, value] of Object.entries({ "Make my volume to 50.": "50", "make the volume 50": "50", "keep the volume at 30": "30", "bring the volume down to 20": "20", "turn my volume up to 80 percent": "80" })) assert.deepEqual(parse(said, bar), [{ do: "volume", value }], said);
+  assert.deepEqual(parse("make brightness 70", bar), [{ do: "brightness", value: "70" }]);
+  // Down 20, or down to 20? Out of range? Not guessed.
+  for (const said of ["bring the volume down 20", "make the volume 500", "make my volume to 50 if it is loud", "make a volume 50 mixer"]) assert.notDeepEqual((parse(said, bar) || [{}])[0].do, "volume", said);
+});

@@ -123,7 +123,7 @@ function query(t) {
    b: the request in lower case, without a closing "please" or full stop; s: as written; c: the context. */
 const SOUND = [
   (b) => {
-    const m = /^(?:set |change |put |turn )?(?:the |my )?(volume|sound|brightness)(?: level)?(?: to| at)? (\d{1,3})(?: ?%| percent)?$/.exec(b)
+    const m = /^(?:(?:set|change|put|turn|make|keep|bring|take) )?(?:the |my )?(volume|sound|brightness)(?: level)?(?: (?:up |down )?to| at)? (\d{1,3})(?: ?%| percent)?$/.exec(b)
       || /^(?:increase|decrease|raise|lower|reduce|turn up|turn down) (?:the |my )?(volume|sound|brightness) to (\d{1,3})(?: ?%| percent)?$/.exec(b);
     return m && Number(m[2]) <= 100 ? { do: m[1] === "brightness" ? "brightness" : "volume", value: m[2] } : null;
   },
