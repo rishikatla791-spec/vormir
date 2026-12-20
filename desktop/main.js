@@ -666,8 +666,10 @@ async function start() {
 
   try {
     await launchServer();
-    await win.loadURL(`${origin}/desktop/enter?token=${token}`);
+    // The code is followed from here on, also while the page is still loading: one that never quite finishes
+    // would otherwise leave this copy deaf to every change.
     if (process.env.VORMIR_LIVE !== "0") watchSource();
+    await win.loadURL(`${origin}/desktop/enter?token=${token}`);
   } catch (err) {
     const page = `data:text/html;charset=utf-8,${encodeURIComponent(
       `<body style="background:#000;color:#ccc;font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0">
