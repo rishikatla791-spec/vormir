@@ -8,8 +8,8 @@ next one starts.
 | Order | Habit | What it means for Vormir | Status |
 |---|---|---|---|
 | 1st | 9. Always ready | One Helios runs from the moment Vormir opens, for every chat | **Done (2026-12-21)** |
-| 2nd | 6. Small thinking for small steps | Low thinking for ordinary steps, high only to plan a hard task | Next |
-| 3rd | 1. Shortest road | Direct tools and commands before clicking; clicking before screenshots | Half there |
+| 2nd | 6. Small thinking for small steps | Each message gets the thinking it needs: light for small ones, medium for work | **Done (2026-12-22)** |
+| 3rd | 1. Shortest road | Direct tools and commands before clicking; clicking before screenshots | Next |
 | 4th | 2. Read the screen as text | Read buttons by name before acting; screenshots only where nothing can be read | Half there |
 | 5th | 8. Read only what's needed | Tools answer with what was asked for, not everything on screen | Not started |
 | 6th | 3. Many steps at once | Helios plans a task as one script; Vormir runs it at machine speed | Half there |
@@ -59,3 +59,40 @@ Measured on 2026-12-21 with the real agy 1.6.1, a one-word answer, gemini-4-hydr
 (`tests/fake_acp_agent.py`). `tests/test_agy.py` covers the process that Own Windows tasks use.
 
 **Switch:** `VORMIR_AGY_ACP=0` goes back to a process per chat.
+
+## 6. Small thinking for small steps (done)
+
+**Before:** every message, from "hi" to a whole build, made Helios think at "high".
+
+**After:** thinking is on **Auto** by default. The always-ready Helios picks the level per message, using the sorter
+Vormir already had for its Gemini tiers (`classify()` in `app.py`):
+
+| The message | Thinking |
+|---|---|
+| A greeting, a short question, reading a text | Low |
+| Any work: files, apps, the desktop, data, bugs, builds | Medium |
+| "Try again" after an answer that failed or never started | High |
+
+The model family stays the user's own; only the level changes, through `session/set_model`, which costs nothing
+when the level is unchanged. A follow-up ("yes, do it") keeps the depth of the turn before it. In the composer's
+model menu, **Reasoning effort** offers Auto first; picking a level there (or in Settings) fixes it
+(`users.helios_thinking`). Own Windows tasks keep their model, since a new level there means a new process.
+
+**Why medium, not high, for hard work.** Measured on 2026-12-22 with the real agy, on eight real tasks (a greeting,
+a sum, making a file, four commands, reading a table, fixing a bug, fixing two bugs, a two-condition question over
+orders), each at every level, twice. Every level got every task right. High was fastest at nothing: it
+over-explores (9 steps for a bug that low fixed in 5). Low rushes on harder work and needs extra steps. On the two
+hard tasks: medium 57 s, low 86 s, high 89 s.
+
+| All eight tasks, per round | Before (always high) | After (Auto) |
+|---|---|---|
+| Time | 134 s | 113 s (about 15% faster) |
+| Right answers | 16 of 16 | 16 of 16 |
+
+**What this habit doesn't fix:** each shell command takes about 4 s to run, even `echo`, and Helios thinks about
+3 s between steps. Four tiny commands still take about 27 s. That is habits 1 (shortest road) and 3 (many steps at
+once).
+
+**Tests:** `tests/test_helios_acp.py` (the level per message, the user's family, a level not offered, fixed
+thinking, follow-ups, retries, the setting). The stopwatch line now says how the level was chosen (`"thinking":
+"auto: core"` or `"fixed"`).
