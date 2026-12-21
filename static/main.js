@@ -3652,7 +3652,10 @@ function fillModelOptions(me) {
       ...models.map((m) => option(named(m), m, m === me.preferred_model, m)),
     );
     if (!models.includes(me.preferred_model) && def) settingsEl.model.value = def;
-    help.textContent = "Helios models; reasoning effort is part of the model.";
+    help.textContent = me.helios_thinking === "fixed"
+      ? "Helios models; Helios always thinks at the level in the name."
+      : "Helios models. Thinking is on Auto (as much as each message needs); pick a level in the model menu to fix it.";
+    settingsEl.model.dataset.shown = settingsEl.model.value;     // a change from this one is the user's pick
   } else {
     settingsEl.model.replaceChildren(
       option(`Auto (${named(me.default_model)})`, "", false, me.default_model),
@@ -3845,9 +3848,15 @@ document.getElementById("settings-form").addEventListener("submit", async (e) =>
         timezone: settingsEl.tz.value,
         preferred_provider: settingsEl.providerRow.hidden ? "gemini" : settingsEl.provider.value,
         preferred_model: settingsEl.model.value,
+        // A Helios model picked here, with its level in the name, fixes Helios's thinking at that level.
+        // Only a new level does: another family keeps Auto.
+        ...(settingsEl.provider.value === "agy" && window.vormirAgyEffort
+            && window.vormirAgyEffort(settingsEl.model.value) !== window.vormirAgyEffort(settingsEl.model.dataset.shown || "")
+          ? { helios_thinking: "fixed" } : {}),
       }),
     });
     settingsSay("Saved.", "ok");
+    window.dispatchEvent(new Event("vormir:preferences"));
     const shown = settingsEl.name.value.trim() || (state.me && state.me.email) || "";
     el.userBtn.querySelector(".user-name").textContent = shown;
   } catch (err) {
