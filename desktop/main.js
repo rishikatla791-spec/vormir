@@ -52,8 +52,16 @@ let restarting = false;
 // A copy run with its own data folder (VORMIR_DATA_DIR, as in testing) has its own
 // Electron profile too, so it can run beside the everyday app instead of handing over to it.
 if (process.env.VORMIR_DATA_DIR) app.setPath("userData", path.join(path.resolve(process.env.VORMIR_DATA_DIR), "electron"));
-if (!app.requestSingleInstanceLock()) app.quit();
-app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+// Only the first copy runs. A second one (Vormir opened again) only hands over: it starts no server and
+// writes no port, and the running copy shows its window.
+const firstCopy = app.requestSingleInstanceLock();
+if (!firstCopy) app.quit();
+app.on("second-instance", () => {
+  if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; }
+  // No window to show (it was closed while something kept the app running): start Vormir afresh.
+  app.relaunch();
+  app.quit();
+});
 app.setAppUserModelId("space.vormir.desktop");
 Menu.setApplicationMenu(null);
 
@@ -551,6 +559,9 @@ function createWindow() {
     win = null;
     // No window, no Stop button: Desktop goes off with it (and the app can then quit).
     if (connectors && connectors.desktop.enabled) stopDesktop("Vormir's window was closed");
+    // Closing Vormir's window ends Vormir. Its hidden windows (the bar, the voice) would otherwise keep it
+    // running unseen, and every new start would hand over to that copy with nothing to show.
+    if (!app.isQuitting) app.quit();
   });
   win.loadFile(path.join(__dirname, "splash.html"));
 }
@@ -685,7 +696,7 @@ async function start() {
 }
 
 app.setAppUserModelId("space.vormir.desktop");
-app.whenReady().then(start);
+if (firstCopy) app.whenReady().then(start);
 app.on("before-quit", () => {
   app.isQuitting = true;
   stopServer();
