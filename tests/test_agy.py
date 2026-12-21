@@ -434,12 +434,13 @@ class FakeSession:
 
 
 class WarmHelios(AgyCase):
-    """In the desktop app the session stays open between messages."""
+    """A process of a chat's own whose session stays open between messages: what a task in Vormir's own
+    Windows uses (other chats share the always-ready Helios, tests/test_helios_acp.py)."""
 
     def setUp(self):
         super().setUp()
         spare = helios_session.Spare(lambda proc: proc.close())
-        for patcher in (patch.dict(os.environ, {"VORMIR_DESKTOP": "1"}), patch.object(A, "_HELIOS_SPARE", spare),
+        for patcher in (patch.dict(os.environ, {"VORMIR_DESKTOP": "1", "VORMIR_AGY_ACP": "0"}), patch.object(A, "_HELIOS_SPARE", spare),
                         patch.object(A, "_agy_kill_tree", lambda proc: proc.close())):
             patcher.start()
             self.addCleanup(patcher.stop)

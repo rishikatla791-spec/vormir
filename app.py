@@ -36,6 +36,7 @@ from urllib.parse import urljoin, quote
 import click
 from flask.cli import with_appcontext
 from dotenv import load_dotenv
+import helios_acp
 import helios_session
 from flask import (
     Blueprint,
@@ -18623,6 +18624,86 @@ def agy_warm() -> bool:
         _setting("AGY_WARM", "VORMIR_AGY_WARM", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def agy_acp() -> bool:
+    """Whether chats share the one always-ready Helios (helios_acp.py) instead of a process each."""
+    return agy_warm() and _setting("AGY_ACP", "VORMIR_AGY_ACP", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _agy_acp_spawn():
+    """`agy acp`, working in the folder that holds the chats' own folders: never in the Vormir tree."""
+    import subprocess as _sp
+    binary = agy_binary()
+    if not binary:
+        raise helios_acp.AcpError(f"The {AGY_LABEL} backend (agy) is not installed")
+    root = Path(_setting("AGY_WORKSPACES_DIR", "VORMIR_AGY_WORKSPACES_DIR", PROJECT_ROOT / "agy_workspaces"))
+    root.mkdir(parents=True, exist_ok=True)
+    return _sp.Popen([binary, "acp"], cwd=str(root), stdin=_sp.PIPE, stdout=_sp.PIPE, stderr=_sp.PIPE,
+                     text=True, encoding="utf-8", errors="replace", bufsize=1, env=_agy_env(None),
+                     creationflags=(_sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0))
+
+
+HELIOS = helios_acp.Helios(lambda: _agy_acp_spawn(), lambda proc: _agy_kill_tree(proc))
+
+
+def _helios_turn(workspace: Path, conversation_id: str | None, model: str, agy_mode: str,
+                 prompt: str) -> helios_acp.Turn:
+    """A turn of the always-ready Helios. One that had stopped is started again once."""
+    for attempt in range(AGY_START_TRIES):
+        try:
+            return HELIOS.prompt(HELIOS.open(workspace, conversation_id, model, agy_mode), prompt)
+        except helios_acp.AcpError as exc:
+            again = isinstance(exc, helios_acp.SessionGone) or not HELIOS.alive()
+            if attempt + 1 >= AGY_START_TRIES or not again:
+                raise RuntimeError(str(exc)) from exc
+            logger.warning("%s had stopped (%s): starting it again", AGY_LABEL, exc)
+    raise RuntimeError("it didn't start")
+
+
+def helios_prewarm(flask_app) -> None:
+    """Vormir opened: have Helios ready before the first message (the desktop app, when Helios is chosen)."""
+    def run() -> None:
+        with flask_app.app_context():
+            try:
+                row = get_db().execute("SELECT preferred_provider, is_admin FROM users ORDER BY id LIMIT 1").fetchone()
+                if not (agy_acp() and row and row["preferred_provider"] == "agy" and agy_enabled_for(bool(row["is_admin"]))):
+                    return
+                begun = time.monotonic()
+                root = Path(_setting("AGY_WORKSPACES_DIR", "VORMIR_AGY_WORKSPACES_DIR", PROJECT_ROOT / "agy_workspaces"))
+                HELIOS.warm(root)
+                logger.info("%s is ready (%.1f s)", AGY_LABEL, time.monotonic() - begun)
+            except (helios_acp.AcpError, OSError, sqlite3.Error) as exc:
+                logger.warning("%s couldn't be made ready ahead: %s", AGY_LABEL, exc)
+    import atexit
+    atexit.register(HELIOS.stop)
+    threading.Thread(target=run, name="helios-prewarm", daemon=True).start()
+
+
+HELIOS_TIMES_FILE = "helios-times.jsonl"
+HELIOS_TIMES_MAX = 2 * 1024 * 1024        # past this the file starts again: it is for measuring, not keeping
+
+
+def _helios_stopwatch(chat_id, model: str, how: str, asked: float, ready: float | None,
+                      first: float | None, done: float, tools: int, status: str | None) -> None:
+    """How long a Helios turn took, step by step: in the log, and one line in helios-times.jsonl (no words)."""
+    secs = lambda t: round(t - asked, 2) if t else None
+    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "chat": int(chat_id), "model": model, "how": how,
+           "ready_s": secs(ready), "first_step_s": secs(first), "done_s": secs(done), "tools": tools,
+           "status": status or "none"}
+    logger.info("%s took %.1f s in chat %s (%s): ready %s s, first step %s s, %d tools, %s", AGY_LABEL,
+                done - asked, chat_id, how, row["ready_s"], row["first_step_s"], tools, row["status"])
+    data = os.environ.get("VORMIR_DATA_DIR", "").strip()
+    if not data:
+        return
+    path = Path(data) / HELIOS_TIMES_FILE
+    try:
+        if path.exists() and path.stat().st_size > HELIOS_TIMES_MAX:
+            path.unlink()
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError as exc:
+        logger.info("The Helios times weren't written: %s", exc)
+
+
 def _agy_session_key(chat_id, model: str, agy_mode: str, workspace: Path) -> tuple:
     return int(chat_id), model, agy_mode, str(workspace)
 
@@ -18732,6 +18813,18 @@ def agy_warm_up(database, user_id, chat_id, mode: str) -> bool:
         return False
     model, agy_mode = _agy_model_for(database, user_id), _agy_mode_for(mode)
     workspace = _agy_workspace(user_id, chat_id, row["folder"])
+    if agy_acp() and not row["own_windows"]:
+        # The always-ready Helios loads this chat's conversation now, so its next message doesn't wait for it.
+        flask_app, conversation_id = current_app._get_current_object(), row["agy_conversation_id"]
+
+        def load() -> None:
+            with flask_app.app_context():
+                try:                        # a new chat gets its session with its first message: 0.05 s
+                    HELIOS.preload(workspace, conversation_id) if conversation_id else HELIOS.start()
+                except helios_acp.AcpError as exc:
+                    logger.warning("%s couldn't open chat %s ahead: %s", AGY_LABEL, chat_id, exc)
+        threading.Thread(target=load, name=f"helios-open-{chat_id}", daemon=True).start()
+        return True
     with _HELIOS_WARMING:
         if not _HELIOS_SPARE.has(_agy_session_key(chat_id, model, agy_mode, workspace), row["agy_conversation_id"]):
             _HELIOS_SPARE.keep(_agy_start(binary, chat_id, model, agy_mode, workspace, row["agy_conversation_id"], own=bool(row["own_windows"])))
@@ -18775,6 +18868,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     """
     import queue as _queue
 
+    asked_at = time.monotonic()
     chat_id = args["chat_id"]
     message = args["message"]
     database = get_db()
@@ -18853,11 +18947,15 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     logger.info("Chat %s answered by AGY (%s), conversation %s", chat_id, model,
                 conversation_id or "new")
 
-    # In the desktop app the session that answered this chat last is still open
-    # (helios_session.py); anywhere else a process runs for this one turn.
-    session = None
+    # In the desktop app one Helios is always ready for every chat (helios_acp.py); a task in Vormir's own
+    # Windows keeps a process of its own, whose session stays open between messages (helios_session.py);
+    # anywhere else a process runs for this one turn.
+    session = turn = None
+    how = "always ready" if agy_acp() and not own else ("own process" if agy_warm() else "one-off process")
     try:
-        if agy_warm():
+        if agy_acp() and not own:
+            turn = _helios_turn(workspace, conversation_id, model, agy_mode, prompt)
+        elif agy_warm():
             session = _HELIOS_SPARE.take(
                 _agy_session_key(chat_id, model, agy_mode, workspace), conversation_id)
             if session:
@@ -18873,6 +18971,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
             session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, prompt, own=own)
     except Exception as exc:
         logger.exception("Could not start AGY")
+        _helios_stopwatch(chat_id, model, how, asked_at, None, None, time.monotonic(), 0, "NOT STARTED")
         if session:
             _agy_kill_tree(session.proc)
         yield {"type": "error",
@@ -18880,7 +18979,9 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
         return
     # Reading blocks, which would make cancellation unresponsive, so the session
     # drains both streams on threads of its own, onto a queue this loop polls.
-    proc, lines = session.proc, session.lines
+    proc, lines = (None, turn.lines) if turn else (session.proc, session.lines)
+    ready_at, first_at = time.monotonic(), None
+    by_hand_stop = False
 
     reply_parts: list[str] = []
     new_conversation_id = conversation_id
@@ -18920,6 +19021,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
             except json.JSONDecodeError:
                 continue
             kind = ev.get("event")
+            if first_at is None and kind == "step_update":
+                first_at = time.monotonic()
             if kind == "init":
                 new_conversation_id = ev.get("conversation_id") or new_conversation_id
             elif kind == "step_update":
@@ -18940,6 +19043,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                     summary = _tool_summary(name, info.get("parameters") or {})
                     by_hand = _agy_forbidden(name, info.get("parameters") or {}, workspace)
                     if by_hand:
+                        by_hand_stop = True
                         logger.warning("Helios was stopped: its own command used %s", by_hand)
                         result_status, result_error = "ERROR", (
                             f"Stopped: Helios tried to use this PC with a command of its own ({by_hand}), which goes round "
@@ -18974,9 +19078,18 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                 if agy_warm():
                     break                           # an open session doesn't end by itself
     finally:
+        _helios_stopwatch(chat_id, model, how, asked_at, ready_at, first_at, time.monotonic(),
+                          len(tool_row_ids), "STOPPED" if cancelled_turn else result_status)
+        if turn is not None:
+            # The always-ready Helios stays. A command of its own that went round Vormir's rules may still run:
+            # only ending the process ends that. A turn stopped, failed or overrun is stopped in its session.
+            if by_hand_stop:
+                HELIOS.kill()
+            elif cancelled_turn or result_status != "SUCCESS":
+                HELIOS.cancel(turn.session_id)
         # Only a session whose turn ended well is worth another: a stopped or
         # failed one may still be busy with it.
-        if agy_warm() and result_status == "SUCCESS" and not cancelled_turn and proc.poll() is None:
+        elif agy_warm() and result_status == "SUCCESS" and not cancelled_turn and proc.poll() is None:
             session.conversation_id = new_conversation_id
             _HELIOS_SPARE.keep(session)
         else:

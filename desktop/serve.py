@@ -181,6 +181,7 @@ def build_app():
     })
     with flask_app.app_context():
         _ensure_owner(owner)
+    A.helios_prewarm(flask_app)             # Helios is ready before the first message, not after it
 
     @flask_app.get("/desktop/enter")
     def desktop_enter():
