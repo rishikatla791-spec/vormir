@@ -3242,6 +3242,9 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("gemini_key_enc", "TEXT"),
         ("gemini_key_hint", "TEXT"),
         ("gemini_key_added_at", "TEXT"),
+        # How hard Helios thinks: NULL is Auto (as much as each message needs, habit 6), 'fixed' is
+        # always the level in preferred_model.
+        ("helios_thinking", "TEXT"),
     ],
     "chats": [
         ("name", "TEXT"),
@@ -3497,7 +3500,7 @@ def _drop_foreign_triggers(conn: sqlite3.Connection, schema_sql: str) -> None:
 
 # Bumped with every change to schema.sql or _ADDED_COLUMNS, and stored in
 # the database's user_version, so a database can say which code made it.
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 
 @contextlib.contextmanager
@@ -18683,12 +18686,13 @@ HELIOS_TIMES_MAX = 2 * 1024 * 1024        # past this the file starts again: it 
 
 
 def _helios_stopwatch(chat_id, model: str, how: str, asked: float, ready: float | None,
-                      first: float | None, done: float, tools: int, status: str | None) -> None:
+                      first: float | None, done: float, tools: int, status: str | None,
+                      sorted_as: str | None = None) -> None:
     """How long a Helios turn took, step by step: in the log, and one line in helios-times.jsonl (no words)."""
     secs = lambda t: round(t - asked, 2) if t else None
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "chat": int(chat_id), "model": model, "how": how,
            "ready_s": secs(ready), "first_step_s": secs(first), "done_s": secs(done), "tools": tools,
-           "status": status or "none"}
+           "status": status or "none", "thinking": "auto: " + sorted_as if sorted_as else "fixed"}
     logger.info("%s took %.1f s in chat %s (%s): ready %s s, first step %s s, %d tools, %s", AGY_LABEL,
                 done - asked, chat_id, how, row["ready_s"], row["first_step_s"], tools, row["status"])
     data = os.environ.get("VORMIR_DATA_DIR", "").strip()
@@ -18803,6 +18807,68 @@ def _agy_model_for(database, user_id) -> str:
     row = database.execute("SELECT preferred_model FROM users WHERE id = ?", (user_id,)).fetchone()
     preferred = row["preferred_model"] if row else None
     return preferred if preferred in agy_models() else AGY_DEFAULT_MODEL
+
+
+# Habit 6, small thinking for small steps (docs/HELIOS_HABITS.md). With thinking on Auto, the default, the
+# always-ready Helios thinks as much as each message needs, sorted by classify(). Measured on eight real tasks
+# with the real Helios, each at every level, twice: all were right at every level; medium was fastest on hard
+# work (57 s against 86 s for low, which rushes and needs more steps, and 89 s for high, which over-explores);
+# high was fastest at nothing. So: small messages think lightly, all work thinks at medium, and deep thinking
+# is for an answer that failed and is asked again (or a level the user fixed).
+HELIOS_THINKING_FOR = {"swift": "low", "lunarity": "low", "core": "medium", "obsidian": "medium"}
+HELIOS_RETRY_THINKING = "high"
+HELIOS_THINKING_WORDS = {"low": "light thinking", "medium": "balanced thinking", "high": "deep thinking"}
+HELIOS_THINKING_CHOICES = ("auto", "fixed")
+HELIOS_LAST_MAX = 512                       # chats whose last sort is remembered, for follow-ups
+_HELIOS_LAST: "_collections.OrderedDict[int, tuple[str, str | None]]" = _collections.OrderedDict()
+_HELIOS_LAST_LOCK = threading.Lock()
+# How a turn ended that a follow-up should try again with deep thinking: it failed, or never answered.
+_HELIOS_UNFINISHED = ("ERROR", "none")
+
+
+def _agy_family(model: str) -> str:
+    """'gemini-4-hydrogen-high' -> 'gemini-4-hydrogen': the model without its thinking level."""
+    head, _, tail = model.rpartition("-")
+    return head if head and tail in _AGY_EFFORTS else model
+
+
+def _helios_thinking_of(database, user_id) -> str:
+    row = database.execute("SELECT helios_thinking FROM users WHERE id = ?", (user_id,)).fetchone()
+    return "fixed" if row and row["helios_thinking"] == "fixed" else "auto"
+
+
+def _helios_thinks(database, user_id, chat_id, message: str, attachment_names=()) -> tuple[str, str, str | None]:
+    """The model for this turn of the always-ready Helios, why, and how the message was sorted (None when
+    the user fixed the thinking). The model family stays the user's; only the thinking level changes."""
+    model = _agy_model_for(database, user_id)
+    if _helios_thinking_of(database, user_id) == "fixed":
+        return model, f"thinking fixed at {_agy_effort_for(model)}", None
+    with _HELIOS_LAST_LOCK:
+        prev_tier, prev_status = _HELIOS_LAST.get(int(chat_id), (None, None))
+    text = (message or "").strip()
+    if prev_status in _HELIOS_UNFINISHED and len(text) < 120 and _FOLLOW_UP.search(text):
+        tier, reason, effort = "obsidian", "trying again after an answer that didn't finish", HELIOS_RETRY_THINKING
+    else:
+        kinds = [Path(str(n)).suffix.lstrip(".") for n in attachment_names if n]
+        tier, reason = classify(message or "", kinds, prev_tier)
+        effort = HELIOS_THINKING_FOR.get(tier, "medium")
+    picked = f"{_agy_family(model)}-{effort}"
+    if picked not in agy_models():
+        return model, f"{reason}; {effort} thinking isn't offered", tier
+    return picked, f"{reason}: {HELIOS_THINKING_WORDS[effort]}", tier
+
+
+def _helios_remember(chat_id, tier: str | None, status: str | None) -> None:
+    """How a chat's last turn was sorted and ended, so a follow-up continues it at the right depth. A turn
+    at a fixed level leaves nothing: what came before it is no guide once thinking is on Auto again."""
+    with _HELIOS_LAST_LOCK:
+        if tier is None:
+            _HELIOS_LAST.pop(int(chat_id), None)
+            return
+        _HELIOS_LAST[int(chat_id)] = (tier, status or "none")
+        _HELIOS_LAST.move_to_end(int(chat_id))
+        while len(_HELIOS_LAST) > HELIOS_LAST_MAX:
+            _HELIOS_LAST.popitem(last=False)
 
 
 def agy_warm_up(database, user_id, chat_id, mode: str) -> bool:
@@ -18941,8 +19007,13 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     prompt = (f"{AGY_IDENTITY}{connector_note}{attach_note}"
               f"{_instant_note(database, chat_id, args.get('done_note'))}{message}")
 
-    yield {"type": "route", "tier": "agy", "label": AGY_LABEL,
-           "model": model, "reason": "answered by the agentic backend"}
+    # The always-ready Helios changes its thinking per message for free; a process of its own (Own Windows,
+    # the website) keeps one model, since a new level there means a new process.
+    sorted_as, reason = None, "answered by the agentic backend"
+    if agy_acp() and not own:
+        model, reason, sorted_as = _helios_thinks(database, user_id, chat_id, message,
+                                                  [a["original_name"] for a in attached])
+    yield {"type": "route", "tier": "agy", "label": AGY_LABEL, "model": model, "reason": reason}
     yield {"type": "status", "text": f"{AGY_LABEL} is working…"}
     logger.info("Chat %s answered by AGY (%s), conversation %s", chat_id, model,
                 conversation_id or "new")
@@ -18971,7 +19042,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
             session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, prompt, own=own)
     except Exception as exc:
         logger.exception("Could not start AGY")
-        _helios_stopwatch(chat_id, model, how, asked_at, None, None, time.monotonic(), 0, "NOT STARTED")
+        _helios_stopwatch(chat_id, model, how, asked_at, None, None, time.monotonic(), 0, "NOT STARTED", sorted_as)
+        _helios_remember(chat_id, sorted_as, "ERROR")       # "try again" then thinks deeply
         if session:
             _agy_kill_tree(session.proc)
         yield {"type": "error",
@@ -19078,8 +19150,10 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                 if agy_warm():
                     break                           # an open session doesn't end by itself
     finally:
+        ended = "STOPPED" if cancelled_turn else result_status
         _helios_stopwatch(chat_id, model, how, asked_at, ready_at, first_at, time.monotonic(),
-                          len(tool_row_ids), "STOPPED" if cancelled_turn else result_status)
+                          len(tool_row_ids), ended, sorted_as)
+        _helios_remember(chat_id, sorted_as, ended)
         if turn is not None:
             # The always-ready Helios stays. A command of its own that went round Vormir's rules may still run:
             # only ending the process ends that. A turn stopped, failed or overrun is stopped in its session.
@@ -22573,6 +22647,13 @@ def update_preferences():
         # meaning one thing: set only when the user left the default.
         database.execute("UPDATE users SET preferred_provider = ? WHERE id = ?",
                          (None if provider in (None, "gemini") else provider, g.user["id"]))
+    if "helios_thinking" in body:
+        thinking = str(body.get("helios_thinking") or "").strip().lower() or "auto"
+        if thinking not in HELIOS_THINKING_CHOICES:
+            return jsonify({"error": "Thinking is auto or fixed."}), 400
+        # Auto is the default, so it is stored as NULL.
+        database.execute("UPDATE users SET helios_thinking = ? WHERE id = ?",
+                         (None if thinking == "auto" else thinking, g.user["id"]))
     if "preferred_model" in body:
         model = str(body.get("preferred_model") or "").strip() or None
         # A model is valid if either backend offers it: the Gemini turn and
@@ -22712,7 +22793,7 @@ def who_am_i():
         return jsonify({"error": "You are signed out. Sign in again."}), 401
     u = g.user
     # preferred_provider is not among g.user's fixed columns; read it directly.
-    prov_row = get_db().execute("SELECT preferred_provider FROM users WHERE id = ?",
+    prov_row = get_db().execute("SELECT preferred_provider, helios_thinking FROM users WHERE id = ?",
                                 (u["id"],)).fetchone()
     provider = (prov_row and prov_row["preferred_provider"]) or "gemini"
     agy_ok = agy_enabled_for(bool(u["is_admin"]))
@@ -22726,6 +22807,7 @@ def who_am_i():
         "timezone": u["timezone"],
         "preferred_model": u["preferred_model"],
         "preferred_provider": provider,
+        "helios_thinking": (prov_row and prov_row["helios_thinking"]) or "auto",
         "agy_available": agy_ok,
     }
     # Only when asked: listing them can mean a call to Google (and to AGY),

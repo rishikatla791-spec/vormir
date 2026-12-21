@@ -56,7 +56,10 @@ CREATE TABLE IF NOT EXISTS users (
     -- the database; its last four characters; when it was added.
     gemini_key_enc      TEXT,
     gemini_key_hint     TEXT,
-    gemini_key_added_at TEXT
+    gemini_key_added_at TEXT,
+    -- How hard Helios thinks: NULL (Auto, as much as each message needs) or
+    -- 'fixed' (always the level of preferred_model).
+    helios_thinking TEXT
 );
 
 -- Who did what to which account. No foreign keys on purpose: the record
