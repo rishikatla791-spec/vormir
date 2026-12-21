@@ -306,7 +306,7 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
     def ask(self, message, stop=None, own_process=False, **args):
         patches = {"register_generation": stop or threading.Event(), "is_stopped": False, "release_generation": None,
                    "notify_user": None, "_redis_client": MagicMock(), "agy_binary": "/fake/agy",
-                   "agy_models": ["gemini-4-hydrogen-high"]}
+                   "agy_models": list(A.AGY_FALLBACK_MODELS)}
         with self.app.app_context(), ExitStack() as stack:
             for name, value in patches.items():
                 stack.enter_context(patch.object(A, name, return_value=value))
@@ -390,6 +390,103 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertEqual([r["sid"] for r in self.agy.ops("load")], [sid])
+
+    # --- habit 6: small thinking for small steps ---------------------------------------------------
+
+    def models_set(self):
+        return [r["value"] for r in self.agy.ops("set_model")]
+
+    def route_of(self, evs):
+        return next(e for e in evs if e["type"] == "route")
+
+    def test_helios_thinks_as_much_as_each_message_needs(self):
+        light = self.route_of(self.ask("hi"))
+        deep = self.route_of(self.ask("why does this crash: Traceback (most recent call last)"))
+        balanced = self.route_of(self.ask("open whatsapp and send me a message"))
+        # hard work thinks at medium too: measured, medium beat high on it (high over-explores)
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"])
+        self.assertEqual([r["model"] for r in (light, deep, balanced)],
+                         ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium"])
+        self.assertIn("light thinking", light["reason"])
+        self.assertIn("a pasted error", deep["reason"])
+        self.assertIn("balanced thinking", balanced["reason"])
+
+    def test_the_users_model_family_is_kept(self):
+        with self.app.app_context():
+            A.get_db().execute("UPDATE users SET preferred_model='gemini-helium-xhigh' WHERE id=1")
+            A.get_db().commit()
+        with patch.object(A, "AGY_FALLBACK_MODELS", A.AGY_FALLBACK_MODELS + ("gemini-helium-low", "gemini-helium-xhigh")):
+            self.ask("hi")
+        self.assertEqual(self.models_set(), ["gemini-helium-low"])
+
+    def test_a_level_not_offered_leaves_the_users_model(self):
+        with patch.object(A, "AGY_FALLBACK_MODELS", ("gemini-4-hydrogen-high",)):
+            evs = self.ask("hi")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-high"])
+        self.assertIn("isn't offered", self.route_of(evs)["reason"])
+
+    def test_thinking_fixed_by_the_user_is_kept(self):
+        with self.app.app_context():
+            A.get_db().execute("UPDATE users SET helios_thinking='fixed', preferred_model='gemini-4-hydrogen-xhigh' WHERE id=1")
+            A.get_db().commit()
+        evs = self.ask("hi")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-xhigh"])
+        self.assertIn("fixed", self.route_of(evs)["reason"])
+
+    def test_a_follow_up_continues_at_the_same_depth(self):
+        self.ask("why does this crash: Traceback (most recent call last)")
+        evs = self.ask("yes do it")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-medium"])     # no change, so no second set
+        self.assertIn("follow-up", self.route_of(evs)["reason"])
+
+    def test_trying_again_after_an_answer_that_failed_thinks_deeply(self):
+        self.ask("hi")
+        self.ask("note this failure")                     # the stand-in Helios fails it; the sort says everyday work
+        self.ask("again")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"])
+
+    def test_trying_again_after_helios_could_not_start_thinks_deeply(self):
+        with patch.object(A, "_helios_turn", side_effect=RuntimeError("it closed as soon as it started")):
+            evs = self.ask("hi")
+        self.assertTrue(any(e["type"] == "error" for e in evs))
+        self.assertIn("deep thinking", self.route_of(self.ask("again"))["reason"])
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-high"])
+
+    def test_a_failure_before_thinking_was_fixed_is_forgotten(self):
+        self.ask("note this failure")
+        with self.app.app_context():
+            A.get_db().execute("UPDATE users SET helios_thinking='fixed' WHERE id=1")
+            A.get_db().commit()
+        self.ask("hi")
+        with self.app.app_context():
+            A.get_db().execute("UPDATE users SET helios_thinking=NULL WHERE id=1")
+            A.get_db().commit()
+        self.assertNotIn("didn't finish", self.route_of(self.ask("again"))["reason"])
+        self.assertEqual(self.models_set()[-1], "gemini-4-hydrogen-medium")     # everyday depth, not deep
+
+    def test_the_stopwatch_says_how_it_thought(self):
+        self.ask("hi")
+        with self.app.app_context():
+            A.get_db().execute("UPDATE users SET helios_thinking='fixed' WHERE id=1")
+            A.get_db().commit()
+        self.ask("hi")
+        rows = [json.loads(line) for line in (self.data / A.HELIOS_TIMES_FILE).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r["model"], r["thinking"]) for r in rows],
+                         [("gemini-4-hydrogen-low", "auto: swift"), ("gemini-4-hydrogen-high", "fixed")])
+
+    def test_thinking_is_set_in_preferences_and_shown(self):
+        client = self.app.test_client()
+        with client.session_transaction() as s:
+            s["user_id"] = 1
+        with patch.object(A, "agy_models", return_value=list(A.AGY_FALLBACK_MODELS)):
+            self.assertEqual(client.get("/api/me").json["helios_thinking"], "auto")
+            self.assertEqual(client.post("/api/me/preferences", json={"helios_thinking": "fixed"}).status_code, 200)
+            self.assertEqual(client.get("/api/me").json["helios_thinking"], "fixed")
+            self.assertEqual(client.post("/api/me/preferences", json={"helios_thinking": "sometimes"}).status_code, 400)
+            self.assertEqual(client.post("/api/me/preferences", json={"helios_thinking": "auto"}).status_code, 200)
+            self.assertEqual(client.get("/api/me").json["helios_thinking"], "auto")
+        with self.app.app_context():
+            self.assertIsNone(A.get_db().execute("SELECT helios_thinking FROM users WHERE id=1").fetchone()[0])
 
     def test_it_can_be_switched_off(self):
         with patch.dict(os.environ, {"VORMIR_AGY_ACP": "0"}), self.app.app_context():
