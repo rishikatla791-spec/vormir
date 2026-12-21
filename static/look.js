@@ -79,7 +79,15 @@
   const models = {
     list: null, fallback: "", chosen: "",
     provider: "gemini", agyList: null, agyDefault: "", agyAvailable: false,
+    thinking: "auto",     // Helios's thinking: "auto" (as much as each message needs) or "fixed" (the model's level)
   };
+
+  /* The thinking level shown: Auto, or the chosen model's own level when it is fixed. */
+  function shownEffort() {
+    if (models.thinking !== "fixed") return "auto";
+    return agyEffort(models.chosen || models.agyDefault || "") || "high";
+  }
+  function effortLabel(effort) { return effort === "auto" ? "Auto" : agyEffortLabel(effort); }
 
   function isAgy() { return models.provider === "agy" && models.agyAvailable; }
   function activeList() { return isAgy() ? (models.agyList || []) : (models.list || []); }
@@ -98,17 +106,17 @@
     pill.classList.remove("is-auto");
     const name = modelName(chosen)[0];
     pillName.textContent = name;
-    const effort = isAgy() ? agyEffort(chosen) : null;
+    const effort = isAgy() && agyEffort(chosen) ? shownEffort() : null;
     if (pillEffort) {
       if (effort) {
-        pillEffort.textContent = agyEffortLabel(effort);
+        pillEffort.textContent = effortLabel(effort);
         pillEffort.hidden = false;
       } else {
         pillEffort.hidden = true;
       }
     }
     pill.title = effort
-      ? `Model: ${name} · ${agyEffortLabel(effort)} (${chosen})`
+      ? `Model: ${name} · thinking ${effortLabel(effort)} (${chosen})`
       : `Model: ${name} (${chosen})`;
   }
 
@@ -128,8 +136,8 @@
 
   function syncEffortUI() {
     if (!effortSub) return;
-    const effort = models.chosen ? (agyEffort(models.chosen) || "high") : "high";
-    if (effortVal) effortVal.textContent = agyEffortLabel(effort);
+    const effort = shownEffort();
+    if (effortVal) effortVal.textContent = effortLabel(effort);
     for (const btn of effortSub.querySelectorAll("[data-effort]")) {
       btn.setAttribute("aria-checked", String(btn.dataset.effort === effort));
     }
@@ -187,6 +195,9 @@
     }
   }
 
+  // Settings saved a change: read the account again before the menu is next shown.
+  window.addEventListener("vormir:preferences", () => { models.list = null; loadModels(); });
+
   async function loadModels() {
     if (models.list) return;
     try {
@@ -198,6 +209,7 @@
       models.agyList = me.agy_models || null;
       models.agyDefault = me.agy_default_model || "";
       models.agyAvailable = !!me.agy_available;
+      models.thinking = me.helios_thinking === "fixed" ? "fixed" : "auto";
     } catch (err) {
       models.list = [];
       note("Couldn't load models: " + err.message);
@@ -232,17 +244,28 @@
     choose(target);
   }
 
-  function chooseEffort(effort) {
-    if (!models.chosen) return;
-    const fam = agyFamily(models.chosen);
-    const ids = (models.agyList || []);
-    const target = ids.find((m) => agyFamily(m) === fam && agyEffort(m) === effort);
-    if (target && target !== models.chosen) {
-      models.chosen = target;
-      showChoice();
-      renderList();
-      request("/api/me/preferences", { method: "POST", body: JSON.stringify({ preferred_model: target }) }).catch(() => {});
+  /* Auto lets Helios think as much as each message needs; a level fixes it, on the chosen family. */
+  async function chooseEffort(effort) {
+    if (!models.list) await loadModels();         // picked before the models arrived: wait for them
+    const before = { chosen: models.chosen, thinking: models.thinking };
+    const body = { helios_thinking: effort === "auto" ? "auto" : "fixed" };
+    if (effort !== "auto") {
+      const fam = agyFamily(models.chosen || activeFallback() || "");
+      const target = (models.agyList || []).find((m) => agyFamily(m) === fam && agyEffort(m) === effort);
+      if (!target) { closeEffortSub(); return; }
+      body.preferred_model = models.chosen = target;
     }
+    models.thinking = body.helios_thinking;
+    showChoice();
+    syncEffortUI();
+    renderList();
+    request("/api/me/preferences", { method: "POST", body: JSON.stringify(body) }).catch((err) => {
+      models.chosen = before.chosen;
+      models.thinking = before.thinking;
+      showChoice();
+      syncEffortUI();
+      list.prepend(el("li", "model-empty", "Couldn't change the thinking: " + err.message));
+    });
     closeEffortSub();
   }
 

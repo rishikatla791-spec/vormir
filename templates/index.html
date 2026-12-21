@@ -317,7 +317,7 @@
                   <path d="M8 1l2 5h5l-4 3.5 1.5 5L8 11.5 3.5 14.5 5 9.5 1 6h5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
                 </svg>
                 <span>Reasoning effort</span>
-                <span class="model-effort-val" id="model-effort-val">High</span>
+                <span class="model-effort-val" id="model-effort-val">Auto</span>
                 <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
                   <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
@@ -326,6 +326,10 @@
             <div id="model-effort-sub" class="model-effort-sub" hidden>
               <div class="model-effort-sub-header">Reasoning effort</div>
               <div class="model-effort-sub-hint">Choose how long Helios thinks.</div>
+              <button type="button" class="model-effort-opt" data-effort="auto" aria-checked="true">
+                <span class="meo-name">Auto</span>
+                <span class="meo-desc">As much as each message needs.</span>
+              </button>
               <button type="button" class="model-effort-opt" data-effort="low">
                 <span class="meo-name">Low</span>
               </button>
@@ -333,7 +337,7 @@
                 <span class="meo-name">Medium</span>
                 <span class="meo-desc">Balanced</span>
               </button>
-              <button type="button" class="model-effort-opt" data-effort="high" aria-checked="true">
+              <button type="button" class="model-effort-opt" data-effort="high">
                 <span class="meo-name">High</span>
                 <span class="meo-desc">For complex, multi-step tasks.</span>
               </button>
