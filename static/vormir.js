@@ -143,7 +143,7 @@
   if (modeBtn && modeMenu) {
     modeBtn.addEventListener("click", (e) => { e.stopPropagation(); modeMenu.hidden ? openModeMenu() : closeModeMenu(); });
     document.addEventListener("click", (e) => { if (!modeMenu.contains(e.target)) closeModeMenu(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModeMenu(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modeMenu.hidden) { e.preventDefault(); closeModeMenu(); } });
     document.addEventListener("vormir:mode", (e) => showMode(e.detail.mode));
     if (window.vormirMode) showMode(window.vormirMode.get());
   }

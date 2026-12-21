@@ -90,7 +90,7 @@ class DoctorFixTests(unittest.TestCase):
     def test_no_backup_means_one_is_made_and_checked_and_no_incident_is_raised(self):
         with patch.object(A, "notify_user") as notify:
             A.run_doctor(self.app, force=True)
-        copies = list((self.root / "backups").glob("stellar-*.db"))
+        copies = list((self.root / "backups").glob("vormir-*.db"))
         self.assertEqual(len(copies), 1)
         conn = sqlite3.connect(copies[0])
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1, "a real copy of the database")

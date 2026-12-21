@@ -359,6 +359,8 @@ const TOOLS = [
   ...QUICK_TOOLS,
   { name: "whatsapp_talk", connector: "services", description: "Hold a conversation with the user on WhatsApp: they write from their phone, in their chat with themselves, and Vormir hands you each message and sends your answer there, until they write stop. Use it when the user wants to chat, talk or have a convo with you on WhatsApp; never watch or poll a chat yourself. Only for the user's own chat (WhatsApp calls it Message yourself), never with other people.",
     inputSchema: obj({ action: { type: "string", enum: ["start", "stop"] }, phone: { type: "string", description: "The user's own number, with its country code, when they gave it" }, answer_last: { type: "boolean", description: "True when the user has already written there and waits for an answer" } }) },
+  { name: "desktop_my_windows", connector: "desktop", description: "Only in Vormir's own Windows: when the user wants this task done on their own desktop instead (\"in my windows\", \"on my laptop\", \"not in Vormir's windows\"), call this instead of saying you can't. Vormir starts it in a new chat on their own desktop, in their own words. Then stop working here.",
+    inputSchema: obj({}) },
   { name: "desktop_show", connector: "desktop", description: "Show the user where things are: marks on the screen, with a short label each, that touch nothing. For \"how do I ...\", \"where is ...\" and everything in guide mode. Each mark is a part by its name on screen (or element_id from desktop_read, or x, y of the last screenshot). Several are numbered in order. They stay about 12 seconds, or until the next ones.",
     inputSchema: obj({ marks: { type: "array", maxItems: 6, items: obj({ name: { type: "string" }, role: { type: "string" }, element_id: { type: "integer" }, x: { type: "number" }, y: { type: "number" }, shape: { type: "string", enum: ["circle", "box", "arrow", "point"] }, label: { type: "string", description: "A few words: what to do there" } }) }, app: { type: "string", description: "The app, when its window isn't in front" } }, ["marks"]) },
   { name: "desktop_instant", connector: "desktop", description: "Do a common thing from one plain sentence, in a fraction of a second: \"remind me in 20 minutes to call Dad\", \"set a timer for 5 minutes\", \"show my reminders\", \"weather in Delhi\", \"play Believer on YouTube\", \"search GitHub for flask\", \"open gmail\", \"open display settings\", \"take a screenshot\", \"put Chrome on the left and Notepad on the right\", \"close Notepad\", \"15% of 240\", \"100 usd in inr\", \"note: buy milk\", \"add gym to my calendar tomorrow at 6 am\" (Google Calendar: it sets the time zone, saves and checks; always say am or pm). Several can be joined with \"and\". It says so when it doesn't know one; then use the other tools. Installing, updating, shutting down, force closing, zipping and sorting folders are done only when the user types them: tell them the words, like \"install vlc\".",
@@ -368,6 +370,8 @@ const TOOLS = [
 const text = (value) => [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 1) }];
 const image = (data, mimeType = "image/png") => ({ type: "image", data, mimeType });
 
+// Tools only Helios in Vormir's own Windows has.
+const ONLY_IN_OWN = new Set(["desktop_my_windows"]);
 const EXPECT_APPS = 6;
 const CONTEXT_MS = 600;
 const ENOUGH_PARTS = 6;
@@ -502,7 +506,8 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     onChange: () => { const s = voice.state(); hud.bar.listen(!s.handsFree && s.phase !== "off"); desktop.heard(s); } });
   const enabled = () => ({ browser: true, services: true, desktop: desktop.enabled });
   const own = new OwnDesk({ second: new SecondDesktop(), rules: () => desktop.rules, system, files: createFiles(dataDir, system), service, dataDir, newConsent,
-    begin: (t) => send("own:begin", t), say: (t) => send("own:say", t), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify });
+    begin: (t) => send("own:begin", t), say: (t) => send("own:say", t), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify,
+    mine: (t) => send("own:mine", t) });
   own.on("state", (s) => send("own:state", s));
 
   let turn = new AbortController();
@@ -520,15 +525,20 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     return `This window says what its parts are, so here they are instead of a picture: use them by name. Call desktop_screenshot again only if what you need isn't here.\n${readText(r)}`;
   }
   // Where Helios works: the user's own desktop and the Browser panel, or Vormir's own Windows (desk-own.js).
-  const here = () => ({ own: false, desktop, quick, consent, signal: turn.signal, hidden: new Set() });
+  const here = () => ({ own: false, desktop, quick, consent, signal: turn.signal, hidden: ONLY_IN_OWN });
   const toolsOf = (place) => TOOLS.filter((t) => !place.hidden.has(t.name) && !(place.own && t.connector === "browser"));
-  const call = (place, name, args, chatId) => asHelios.run(true, () => (place.own ? inOwn(place, name, args, chatId) : callTool(place, name, args)));
+  const call = (place, name, args, chatId) => asHelios.run(true, () => (place.own ? inOwn(place, name, args, chatId) : place.hidden.has(name)
+    ? Promise.reject(new Error(`There is no ${name} here: it is only for tasks in Vormir's own Windows.`)) : callTool(place, name, args)));
   async function inOwn(place, name, args, chatId) {
     if (!own.mayUse(chatId)) throw new Error("This task is over or was stopped, so nothing more is done in Vormir's own Windows. Stop here.");
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
     await own.free();
     if (!own.mayUse(chatId)) throw new Error("This task was stopped.");
     if (name === "whatsapp_talk") return text(await own.talkTool(args));
+    if (name === "desktop_my_windows") {
+      if (!desktop.enabled) throw new Error("Desktop is switched off on the user's own Windows. Tell them to switch it on in Vormir's title bar and ask again; until then it can only be done here.");
+      return text(own.handOver(chatId));
+    }
     return callTool(own.place, name, args.learn ? { ...args, learn: false } : args);
   }
   async function callTool({ own: there, desktop, quick, consent, signal }, name, args) {

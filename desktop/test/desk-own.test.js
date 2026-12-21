@@ -17,7 +17,7 @@ const WIN = { handle: 7, app: "WhatsApp.Root.exe", appName: "WhatsApp", title: "
 const part = (id, role, name) => ({ id, role, name, value: "", bounds: [300, 560 + id * 20, 200, 18], actions: ["click"] });
 
 function own(t, { start = async () => {}, idleMs, beginMs, system = null } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vx-own-")), log = { begun: [], said: [], halted: [], told: [], did: [], opened: [], second: [] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vx-own-")), log = { begun: [], said: [], halted: [], told: [], did: [], opened: [], second: [], mine: [] };
   const second = Object.assign(new EventEmitter(), { phase: "off", shown: false, why: "", session: 0,
     state() { return { phase: this.phase, shown: this.shown, why: this.why }; },
     to(phase, why = "") { this.phase = phase; this.why = why; this.emit("state", this.state()); },
@@ -26,7 +26,7 @@ function own(t, { start = async () => {}, idleMs, beginMs, system = null } = {})
     async open(file, args = []) { log.opened.push([path.basename(file), ...args]); },
     async end() { log.second.push("end"); this.to("off"); }, leave() { log.second.push("leave"); }, watch() {}, hide() {}, spawn() { throw new Error("nothing is started in this test"); } });
   const d = new OwnDesk({ second, rules: () => policy.cleanRules(null), system, files: {}, service: null, dataDir: () => dir, idleMs, beginMs,
-    begin: (x) => log.begun.push(x), say: (x) => log.said.push(x), halt: (q) => log.halted.push(q), notify: (n) => log.told.push(n) });
+    begin: (x) => log.begun.push(x), say: (x) => log.said.push(x), halt: (q) => log.halted.push(q), notify: (n) => log.told.push(n), mine: (x) => log.mine.push(x) });
   const windows = [WIN];
   d.helper.start = async () => ({});
   d.helper.kill = () => {};
@@ -419,4 +419,42 @@ test("a picture out of sight is scrolled to, looked at, and the chat goes back t
   d.turn(40, Q(40), "done", "Nice one!");
   await looking;
   assert.deepEqual(chat.sent, ["Nice one!"]);
+});
+
+test("asked for their own Windows in a chat here, the task goes there in the user's own words", async (t) => {
+  const { d, log } = own(t);
+  await d.message(21, "complete this course in my windows itself dont use vormir windows");
+  assert.match(d.handOver(21), /new chat on the user's own desktop/);
+  assert.deepEqual(log.mine, [{ text: "complete this course in my windows itself dont use vormir windows" }]);
+  assert.throws(() => d.handOver(21), /already been started/);
+  assert.equal(log.mine.length, 1, "asked twice, it starts once");
+  d.began({ chatId: 21, queryId: Q(21) });
+  d.turn(21, Q(21), "done");
+  await tick(5);
+  await d.message(21, "start this cource in this windows not in vormir's windows");
+  d.handOver(21);
+  assert.equal(log.mine[1].text, "start this cource in this windows not in vormir's windows", "a task that is over hands nothing on");
+});
+
+test("a task given here and then wanted on the user's own desktop takes all their words along", async (t) => {
+  const { d, log } = own(t);
+  d.task("rename the photos in Pictures");
+  await tick(5);
+  d.began({ id: log.begun[0].id, chatId: 8, queryId: Q(8) });
+  await d.message(8, "no, do it on my laptop instead");
+  d.handOver(8);
+  assert.deepEqual(log.mine, [{ text: "rename the photos in Pictures\nno, do it on my laptop instead" }]);
+});
+
+test("only the user's own words move a task to their desktop: not a page, not hands-free, not another chat", async (t) => {
+  const { d, log } = own(t);
+  await d.message(3, "close this window and draw a cat");
+  assert.throws(() => d.handOver(3), /didn't ask for their own Windows/);
+  assert.throws(() => d.handOver(4), /task is over/);
+  const heard = own(t);
+  heard.d.task("do it on my pc", { overheard: true });
+  await tick(5);
+  heard.d.began({ id: heard.log.begun[0].id, chatId: 5, queryId: Q(5) });
+  assert.throws(() => heard.d.handOver(5), /didn't ask for their own Windows/);
+  assert.deepEqual([log.mine, heard.log.mine], [[], []]);
 });

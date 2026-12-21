@@ -446,11 +446,16 @@ class WarmHelios(AgyCase):
         self.spare, self.started = spare, []
         self.addCleanup(lambda: spare.take((), None))
 
-    def ask(self, message, *scripts, cancelled=False, **args):
-        """One turn; a process that has to be started for it answers with `scripts`."""
+    def ask(self, message, *scripts, cancelled=False, dead=0, **args):
+        """One turn; a process that has to be started for it answers with `scripts`.
+        dead: how many of the processes it starts close at once, saying why on stderr."""
         def popen(cmd, **kw):
             proc = FakeSession(scripts)
             proc.cmd = list(cmd)
+            if len(self.started) < dead:
+                proc.err.put("agy: please sign in again\n")
+                proc.close()
+                proc.code = 1
             self.started.append(proc)
             return proc
         stop = threading.Event()
@@ -502,6 +507,18 @@ class WarmHelios(AgyCase):
         self.started[0].close()
         self.assertEqual(self.said(self.ask("two", self.answer("second"))), ["second"])
         self.assertEqual(len(self.started), 2)
+
+    def test_a_new_session_that_closes_at_once_is_started_again(self):
+        self.assertEqual(self.said(self.ask("one", self.answer("first"), dead=1)), ["first"])
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_session_that_keeps_closing_says_why(self):
+        events = self.ask("one", self.answer("first"), dead=2)
+        errors = [e["message"] for e in events if e["type"] == "error"]
+        self.assertEqual(len(self.started), A.AGY_START_TRIES)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("please sign in again", errors[0])
+        self.assertNotIn("Broken pipe", errors[0])
 
     def test_stop_and_failure_end_the_session(self):
         self.ask("one", self.answer("first"), cancelled=True)

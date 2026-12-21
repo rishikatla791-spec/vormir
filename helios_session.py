@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import queue
+from collections import deque
 import subprocess
 import threading
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from collections.abc import Callable
 IDLE_S = 15 * 60
 CLOSE_WAIT_S = 5
 END = object()                          # a stream of the process has closed
+ERR_TAIL = 20                           # the last lines it wrote on stderr, kept to say why it stopped
 
 
 class Session:
@@ -30,17 +32,32 @@ class Session:
         self.key = key
         self.conversation_id = conversation_id
         self.lines: queue.Queue = queue.Queue()
-        for stream, tag in ((proc.stdout, "out"), (proc.stderr, "err")):
-            threading.Thread(target=self._read, args=(stream, tag), daemon=True).start()
+        self.err_tail: deque[str] = deque(maxlen=ERR_TAIL)
+        self._readers = [threading.Thread(target=self._read, args=(stream, tag), daemon=True)
+                         for stream, tag in ((proc.stdout, "out"), (proc.stderr, "err"))]
+        for reader in self._readers:
+            reader.start()
 
     def _read(self, stream, tag: str) -> None:
         try:
             for line in stream:
+                if tag == "err" and line.strip():
+                    self.err_tail.append(line.strip())
                 self.lines.put((tag, line))
         except (OSError, ValueError):
             pass                        # the process was ended while its output was read
         finally:
             self.lines.put((tag, END))
+
+    def last_words(self, wait_s: float) -> list[str]:
+        """What it wrote on stderr, once it has ended (waiting up to wait_s): why it stopped."""
+        try:
+            self.proc.wait(timeout=wait_s)
+        except Exception:  # noqa: BLE001 - still running: what it said so far
+            pass
+        for reader in self._readers:
+            reader.join(timeout=wait_s)
+        return list(self.err_tail)
 
     def fits(self, key: tuple, conversation_id: str | None) -> bool:
         return self.proc.poll() is None and self.key == key and self.conversation_id == conversation_id

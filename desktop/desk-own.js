@@ -51,6 +51,10 @@ const FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300, THINK_MS
 // The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
 const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
 const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
+// The user's own words asking for a task on their own desktop, not in Vormir's Windows: "in my windows", "on my laptop",
+// "not in vormir's windows", "don't use vormir".
+const MINE = [/\b(?:my|this)\s+(?:own\s+)?(?:windows|desktop|screen|pc|laptop|computer)\b/i, /\bnot\s+(?:in|on)\s+vormir/i, /\b(?:don'?t|do not)\s+use\s+vormir/i];
+const wantsMine = (words) => MINE.some((r) => r.test(words));
 const digits = (s) => String(s || "").replace(/\D/g, "");
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
@@ -110,11 +114,11 @@ const runThere = (second) => (file, args, timeout) => new Promise((resolve, reje
 class OwnDesk extends EventEmitter {
   /** second: the SecondDesktop. rules(): the user's rules for apps. system, files, service: shared with the user's
       desktop (they touch no window). begin(task): has the page make the chat and send it; halt(queryId): has it stopped.
-      notify({ title, body, chatId }). */
-  constructor({ second, newConsent = () => new Consent(), rules, system, files, service, dataDir, begin, say, halt, notify, now = () => Date.now(), idleMs = IDLE_MS, beginMs = BEGIN_MS }) {
+      notify({ title, body, chatId }). mine({ text }): has the page start a task on the user's own desktop. */
+  constructor({ second, newConsent = () => new Consent(), rules, system, files, service, dataDir, begin, say, halt, notify, mine = () => {}, now = () => Date.now(), idleMs = IDLE_MS, beginMs = BEGIN_MS }) {
     super();
     const dir = () => { const d = path.join(dataDir(), "own"); fs.mkdirSync(d, { recursive: true }); return d; };
-    Object.assign(this, { second, newConsent, rules, begin, say, halt, notify, now, idleMs, beginMs, dir });
+    Object.assign(this, { second, newConsent, rules, begin, say, halt, notify, mine, now, idleMs, beginMs, dir });
     Object.assign(this, { waiting: [], doing: null, last: null, next: 1, control: false, idle: null, sending: null, turnAbort: new AbortController(), consents: new Map(), needsYes: false, opening: null, words: new Map(), talkIn: null, saying: false, reopenedAt: 0 });
     this.talk = new WhatsAppTalk({ read: ({ peek = false } = {}) => this._chat({ reopen: !peek }), send: (text) => this._write(text), think: (text, more) => this._think(text, more),
       cut: () => this._cut("You ended it on WhatsApp."),
@@ -216,7 +220,13 @@ class OwnDesk extends EventEmitter {
     this._emit();
   }
   // The last things the user wrote in a task's chat, in Vormir: what they asked for there.
-  _heard(chatId, text) { const all = this.words.get(chatId) || []; if (all[all.length - 1] !== text) this.words.set(chatId, [...all.slice(-4), text]); }
+  _heard(chatId, text) {
+    const all = this.words.get(chatId) || [];
+    if (all[all.length - 1] !== text) this.words.set(chatId, [...all.slice(-4), text]);
+    // And what they wrote for the task under way, apart: a task that is over hands nothing on.
+    const d = this.doing;
+    if (d && d.chatId === chatId && !(d.said || []).includes(text)) this.doing = { ...d, said: [...(d.said || []).slice(-4), text] };
+  }
   /** The page couldn't send it. */
   refused(id, why) { if (this.doing && this.doing.id === id) this._over(false, why); }
 
@@ -236,6 +246,7 @@ class OwnDesk extends EventEmitter {
     this.consents.set(chatId, this.consent);
     this.consent.said(text);
     this.doing = t;
+    this._heard(chatId, t.text);
     this._emit();
     return t.id;
   }
@@ -293,6 +304,18 @@ class OwnDesk extends EventEmitter {
     return `Vormir watches the chat ${state.to} from now on. It gives you each message the user writes there, and sends your answer by itself. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that they can write on their phone, and that "stop" there ends it.`;
   }
   endTalk() { this.talk.stop(); if (this.doing && this.doing.then) this._cut("You stopped it."); }
+
+  /** Helios's tool: the user wants this task done on their own desktop, not here. Their own words in this chat have to
+      say so. What they asked goes to a new chat there, in their words; the task here is over. */
+  handOver(chatId) {
+    if (!this.mayUse(chatId)) throw new Error("This task is over.");
+    if (this.doing.handed) throw new Error("It has already been started on the user's own desktop. Do nothing more here.");
+    const words = [this.doing.text, ...(this.doing.said || [])].filter((w, i, all) => w && all.indexOf(w) === i);
+    if (this.doing.overheard || !wantsMine(words.join("\n"))) throw new Error("The user's own words didn't ask for their own Windows, so do the task here. If you aren't sure, ask them.");
+    this.doing = { ...this.doing, handed: true };
+    this.mine({ text: words.join("\n") });
+    return "Vormir started it in a new chat on the user's own desktop, where it works with their mouse and keyboard. Tell them so in one sentence, and that moving the mouse pauses it. Do nothing more here.";
+  }
 
   async _window() { return (await this.helper.call("windows")).find((w) => WHATSAPP.test(String(w.app)) && !w.minimized) || null; }
   /** The chat that is open there. Another task may have left a different one: then the user's own is opened again. */

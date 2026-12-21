@@ -675,11 +675,12 @@ async function start() {
     // A load that is cut short was replaced by another one (the page was reloaded): that is no failure to start.
     await win.loadURL(`${origin}/desktop/enter?token=${token}`).catch((err) => { if (!/ERR_ABORTED/.test(err.message)) throw err; });
   } catch (err) {
+    if (app.isQuitting || !win || win.isDestroyed()) return;       // closed while it was starting: nothing to show
     const page = `data:text/html;charset=utf-8,${encodeURIComponent(
       `<body style="background:#000;color:#ccc;font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0">
        <div style="max-width:520px;text-align:center"><p>Vormir could not start.</p><p style="color:#888">${String(err.message).replace(/[<&]/g, "")}</p>
        <p style="color:#666">${dataDir.replace(/[<&]/g, "")}\\server.log</p></div></body>`)}`;
-    if (win) win.loadURL(page);
+    win.loadURL(page).catch(() => { /* closed meanwhile */ });
   }
 }
 

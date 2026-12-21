@@ -721,7 +721,7 @@
       // Picking a chat opens it; the panel steps aside.
       if (e.target.closest(".chat-open")) setTimeout(closePanel, 0);
     });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { e.preventDefault(); closePanel(); } });
     document.addEventListener("click", (e) => {
       if (!panel.hidden && e.target instanceof Element && !e.target.closest("#side-panel") && !e.target.closest(".menu")
           && !e.target.closest("dialog")) closePanel();

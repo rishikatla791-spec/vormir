@@ -257,7 +257,7 @@
   document.addEventListener("pointerdown", (e) => {
     if (!panel.hidden && !e.target.closest("#vx-sc")) setOpen(false);
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { e.preventDefault(); setOpen(false); btn.focus(); } });
 
   load();   // the count on the plug, from the start
 })();

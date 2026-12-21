@@ -297,10 +297,13 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { items[(i + 1) % items.length].focus(); e.preventDefault(); return; }
     if (e.key === "ArrowUp") { items[(i - 1 + items.length) % items.length].focus(); e.preventDefault(); return; }
   }
-  if (e.key === "Escape" && drawerOpen()) { closeDrawer(); return; }
-  // Esc stops a reply - unless a dialog, menu or the terminal has it.
-  if (e.key === "Escape" && state.turn && !state.turn.stopping
-      && !document.querySelector("dialog[open]") && !e.target.closest(".terminal-screen")) {
+  if (e.key === "Escape" && drawerOpen()) { closeDrawer(); e.preventDefault(); }
+});
+/* Esc stops a reply only when nothing else took it. On the window, so it comes after every menu, panel and pane: each
+   one that closes on Esc marks the key as used (preventDefault), and then the reply goes on. */
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.defaultPrevented && state.turn && !state.turn.stopping
+      && !document.querySelector("dialog[open]") && !(e.target.closest && e.target.closest(".terminal-screen"))) {
     stopGeneration();
   }
 });
@@ -456,10 +459,15 @@ function renderLink(label, url, raw) {
   return a;
 }
 
+/* A name from a link, readable; a broken %-sequence in it stays as written instead of throwing. */
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch (e) { return s; }
+}
+
 /* A file a tool made, shown like an uploaded one: a card with its name and
    size rather than a bare link. The size is asked for once, lazily. */
 function fileCard(label, url) {
-  const name = decodeURIComponent(url.split("/").pop() || label);
+  const name = safeDecode(url.split("/").pop() || label);
   const a = document.createElement("a");
   a.className = "att-file file-card";
   a.href = url;
@@ -716,7 +724,11 @@ function renderMarkdown(text) {
    complete: re-parsing on every token would flicker on half-written syntax.
    Tokens stream as plain text; the bubble is upgraded when the turn ends. */
 function renderBubble(bubble, text) {
-  bubble.replaceChildren(renderMarkdown(text));
+  // Something in a reply that can't be drawn shows it as plain text, never a chat that won't open.
+  try { bubble.replaceChildren(renderMarkdown(text)); } catch (err) {
+    console.error("A reply couldn't be drawn, so it is shown as plain text:", err);
+    bubble.replaceChildren(document.createTextNode(String(text || "")));
+  }
   bubble.classList.add("md");
   bubble.dataset.raw = text;
   addReplyActions(bubble);
@@ -808,6 +820,21 @@ function scheduledTask(content) {
   if (!m) return null;
   const text = m[2].replace(/\s*\(This task is running on its schedule;[\s\S]*$/, "");
   return { id: m[1], text };
+}
+
+/* A saved message. One that can't be shown leaves a short note in its place, and the rest of the chat still opens. */
+function appendSaved(msg) {
+  try { return appendMessage(msg, { markdown: true }); } catch (err) {
+    console.error(`Message ${msg && msg.id} couldn't be shown:`, err);
+    const note = document.createElement("div"), bubble = document.createElement("div");
+    note.className = "msg task";
+    note.dataset.id = msg && msg.id;
+    bubble.className = "bubble";
+    bubble.textContent = "This message couldn't be shown.";
+    note.appendChild(bubble);
+    el.messages.appendChild(note);
+    return null;
+  }
 }
 
 function appendMessage(msg, { markdown = false } = {}) {
@@ -1058,7 +1085,7 @@ async function selectChat(chatId) {
   el.messages.replaceChildren();
   el.messages.removeAttribute("aria-busy");
   if (messages.length === 0) renderEmptyState();
-  else messages.forEach((m) => appendMessage(m, { markdown: true }));
+  else messages.forEach(appendSaved);
   scrollToBottom();
   setComposerMode();
   if (!TOUCH) el.input.focus();
@@ -2462,6 +2489,7 @@ window.vormirChats = {
   did: keepInstant,
   isOwn,
   startOwn: startOwnTask,
+  startMine: startMineTask,
   sayInOwn,
   warm: (chatId) => api(`/api/chats/${chatId}/warm`, { method: "POST", body: JSON.stringify({ mode: state.mode }) }).catch(() => { /* the message starts it then */ }),
   stop: stopGeneration,
@@ -2490,6 +2518,14 @@ async function startOwnTask(text) {
   state.chats.unshift({ id: chat.id, name: text.slice(0, 60), generating: true, mode: "develop", folder: null, own: true });
   renderChatList();
   return { chatId: chat.id, queryId: await sendUnseen(chat.id, { message: text }) };
+}
+/* A task the user wanted on their own desktop, not in Vormir's own Windows (desktop/desk-own.js handOver): a new chat,
+   opened, with their words sent in it. What is half-written in the box stays there. */
+async function startMineTask(text) {
+  const chat = await api("/api/chats", { method: "POST" });
+  state.chats.unshift({ id: chat.id, name: null, generating: false, mode: "develop", folder: null });
+  await selectChat(chat.id);
+  if (!await askFromBar(text)) throw new Error("another message was being sent; give it again in the new chat");
 }
 /* What the user wrote in their WhatsApp chat (desktop/desk-whatsapp.js), as a message in the chat that holds the
    conversation. With that chat open it is followed like any reply. */
@@ -3857,7 +3893,7 @@ async function appendNewMessages(chatId) {
   let added = 0;
   for (const m of messages) {
     if (!el.messages.querySelector(`.msg[data-id="${m.id}"]`)) {
-      appendMessage(m, { markdown: true });
+      appendSaved(m);
       added += 1;
     }
   }

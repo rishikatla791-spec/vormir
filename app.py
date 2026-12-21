@@ -23,6 +23,7 @@ import sys
 import os
 from pathlib import Path
 import re
+import random
 import secrets
 import base64
 import shutil
@@ -4991,6 +4992,7 @@ OVERLOAD_BLOCK = 120
 # When every model is busy, a turn waits this long and tries again, once per
 # entry, before it gives up.
 OVERLOAD_WAITS = (5, 15, 30)
+OVERLOAD_JITTER = 0.5                   # up to half as long again, different for each turn
 INVALID_BLOCK = 24 * 60 * 60    # a bad key stays bad
 # "This model is no longer available to new users" does not change on a
 # retry, so the pair is parked for the day rather than hammered.
@@ -5345,8 +5347,11 @@ class KeyManager:
         with self._lock:
             return self._model_blocks.get(model, 0) > time.time()
 
-    def first_available(self, keys: list[str], model: str) -> int | None:
+    def first_available(self, keys: list[str], model: str, past_busy: bool = False) -> int | None:
         """Index of the lowest-numbered usable key on this model, or None.
+
+        past_busy: for a turn that has waited out a busy spell and tries once more. The model-wide busy mark
+        stays for everyone else, so turns don't wipe each other's marks and retry all at the same moment.
 
         Earliest-available rather than round-robin, and the difference is
         deliberate. Each key carries its own daily allowance, so the goal is
@@ -5357,7 +5362,7 @@ class KeyManager:
         """
         # An overloaded model has no usable key by definition - the failure
         # is upstream of the credential.
-        if self.is_model_blocked(model):
+        if self.is_model_blocked(model) and not past_busy:
             return None
 
         for i, k in enumerate(keys):
@@ -5846,6 +5851,10 @@ class SandboxUnavailable(RuntimeError):
         self.admin_hint = admin_hint
 
 
+# Whether Docker was found away the last time it was asked for (its warning is given once).
+_DOCKER_DOWN = [False]
+
+
 def _docker():
     """A Docker client, or an error a human can act on.
 
@@ -5875,10 +5884,16 @@ def _docker():
         # back as "timed out" while it carried on inside the container.
         c = docker.from_env(timeout=LAB_MAX_TIMEOUT + 60)
         c.ping()
+        if _DOCKER_DOWN[0]:
+            _DOCKER_DOWN[0] = False
+            logger.info("Docker is reachable again")
         return c
     except Exception as exc:
-        logger.warning("Docker is not reachable (%s): start Docker, then run "
-                       "docker_setup.py", type(exc).__name__)
+        # Said once when it goes away, not every few minutes while it stays away.
+        if not _DOCKER_DOWN[0]:
+            _DOCKER_DOWN[0] = True
+            logger.warning("Docker is not reachable (%s): start Docker, then run "
+                           "docker_setup.py", type(exc).__name__)
         raise SandboxUnavailable(
             "The sandbox is not available right now because Docker is not running on "
             "the server. Tell the user it is temporarily unavailable; the "
@@ -6927,9 +6942,11 @@ def _remove_chat_files(user_id: int, chat_id: int) -> bool:
             client.containers.get(_lab_container_name(user_id, chat_id)).remove(force=True)
         except docker.errors.NotFound:
             pass
+    except SandboxUnavailable:
+        ok = False                    # Docker down (said once by _docker): try again later
     except Exception as exc:
         logger.warning("Could not remove the container of chat %s: %s", chat_id, exc)
-        ok = False                    # Docker down: try again later
+        ok = False
     return _remove_folders(client, _chat_folders(user_id, chat_id)) and ok
 
 
@@ -7663,10 +7680,22 @@ def _genui_normalize(node):
     return out
 
 
+# A widget's state path: how deep it goes, and how far past a list's end it may write (one: it adds an item).
+UI_PATH_DEPTH_MAX = 32
+_UI_INDEX = re.compile(r"[0-9]+")
+
+
+def _is_index(p: str) -> bool:
+    return bool(_UI_INDEX.fullmatch(p))
+
+
 def _ptr(path) -> list[str]:
     if not isinstance(path, str) or path in ("", "/"):
         return []
-    return [p.replace("~1", "/").replace("~0", "~") for p in path.lstrip("/").split("/")]
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.lstrip("/").split("/")]
+    if len(parts) > UI_PATH_DEPTH_MAX:
+        raise ValueError(f"the path {path[:80]!r} goes deeper than {UI_PATH_DEPTH_MAX} levels")
+    return parts
 
 
 def _get_path(obj, path):
@@ -7674,7 +7703,7 @@ def _get_path(obj, path):
     for p in _ptr(path):
         if isinstance(cur, dict):
             cur = cur.get(p)
-        elif isinstance(cur, list) and p.isdigit() and int(p) < len(cur):
+        elif isinstance(cur, list) and _is_index(p) and int(p) < len(cur):
             cur = cur[int(p)]
         else:
             return None
@@ -7692,10 +7721,12 @@ def _set_path(obj, path, value):
     root = json.loads(json.dumps(obj if isinstance(obj, (dict, list)) else {}))
     cur = root
     for i, k in enumerate(ps[:-1]):
-        nxt_is_index = ps[i + 1].isdigit()
+        nxt_is_index = _is_index(ps[i + 1])
         if isinstance(cur, list):
-            k = int(k) if k.isdigit() else 0
-            while len(cur) <= k:
+            k = int(k) if _is_index(k) else 0
+            if k > len(cur):
+                raise ValueError(f"index {k} is past the end of a list of {len(cur)}")
+            if k == len(cur):
                 cur.append({})
             if not isinstance(cur[k], (dict, list)):
                 cur[k] = [] if nxt_is_index else {}
@@ -7706,7 +7737,7 @@ def _set_path(obj, path, value):
             cur = cur[k]
     last = ps[-1]
     if isinstance(cur, list):
-        idx = int(last) if last.isdigit() else len(cur)
+        idx = int(last) if _is_index(last) else len(cur)
         if value is _DELETE:
             if idx < len(cur):
                 cur.pop(idx)
@@ -7896,9 +7927,13 @@ def _genui_stale_figures(spec: dict, ops: list) -> list[str]:
         path = str(op.get("path") or "")
         if op.get("op") in ("set", "merge", "delete", "push"):
             set_paths.add(path)
+        try:
+            parts = _ptr(path)
+        except ValueError:
+            parts = []                  # too deep: that operation is refused when it is applied
         if op.get("op") == "push" or (op.get("op") in ("set", "delete")
                                        and (isinstance(op.get("value"), list)
-                                            or any(p.isdigit() for p in _ptr(path)))):
+                                            or any(_is_index(p) for p in parts))):
             touched_list = True
     if not touched_list:
         return []
@@ -9418,6 +9453,7 @@ def _attachment_kind(name: str, mime: str) -> str:
 DOC_EXT = {".docx", ".xlsx", ".xlsm", ".pptx"}
 DOC_MEMBER_MAX = 30 * 1024 * 1024      # one XML part, uncompressed
 DOC_MEMBERS_MAX = 5000
+DOC_TOTAL_MAX = 300 * 1024 * 1024       # all parts together, uncompressed: a PowerPoint is read whole into memory
 DOC_SHEET_ROWS = 2000
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -9570,13 +9606,17 @@ def document_text(path: Path) -> str | None:
     except OSError:
         pass
     try:
+        # The same checks for every kind, before anything is unpacked: a file that would grow too big is not read.
+        with zipfile.ZipFile(path) as zf:
+            parts = zf.infolist()
+            if len(parts) > DOC_MEMBERS_MAX:
+                raise ValueError("too many parts")
+            if sum(p.file_size for p in parts) > DOC_TOTAL_MAX:
+                raise ValueError("it would unpack to more than %d MB" % (DOC_TOTAL_MAX // (1024 * 1024)))
+            if ext != ".pptx":
+                text = _read_docx(zf) if ext == ".docx" else _read_xlsx(zf)
         if ext == ".pptx":
             text = _read_pptx(path)
-        else:
-            with zipfile.ZipFile(path) as zf:
-                if len(zf.infolist()) > DOC_MEMBERS_MAX:
-                    raise ValueError("too many parts")
-                text = _read_docx(zf) if ext == ".docx" else _read_xlsx(zf)
     except Exception as exc:
         logger.info("Could not read %s: %s", path.name, exc)
         return None
@@ -18247,7 +18287,9 @@ AGY_OWN_NOTE = (
     "on the user's desktop: if one doesn't open, say so. The files are the same on both, so don't change one the user "
     "may have open; save new files in Documents, unless they said where. At the end look that it really worked, and "
     "answer in a few short sentences: what is done, where it is, and what is left for the user. When the user wants to "
-    "chat with you on WhatsApp, call whatsapp_talk: it watches their own chat and hands you each message.\n\n"
+    "chat with you on WhatsApp, call whatsapp_talk: it watches their own chat and hands you each message. When they "
+    "want the task done on their own desktop instead (\"in my windows\", \"not in Vormir's windows\"), never say you "
+    "can't: call desktop_my_windows, which starts it there, and stop.\n\n"
 )
 
 
@@ -18649,6 +18691,32 @@ def _agy_start(binary: str, chat_id, model: str, agy_mode: str, workspace: Path,
                                   conversation_id)
 
 
+AGY_START_TRIES = 2
+AGY_GONE_WAIT_S = 3
+AGY_WHY_LINES = 3
+
+
+def _agy_why_closed(session: helios_session.Session) -> str:
+    """The last lines a session that closed at once wrote to stderr: why it went."""
+    return " ".join(session.last_words(AGY_GONE_WAIT_S)[-AGY_WHY_LINES:])
+
+
+def _agy_open(start, prompt: str) -> helios_session.Session:
+    """A new session with the prompt given to it. One that closes as soon as it starts is
+    started once more; when that one closes too, the error says what it wrote on its way out."""
+    why = ""
+    for _ in range(AGY_START_TRIES):
+        session = start()
+        try:
+            session.ask(prompt)
+            return session
+        except OSError:
+            why = _agy_why_closed(session)
+            _agy_kill_tree(session.proc)
+            logger.warning("%s closed as soon as it started: %s", AGY_LABEL, why or "(it said nothing)")
+    raise RuntimeError(f"it closed as soon as it started{': ' + why if why else ''}")
+
+
 def _agy_model_for(database, user_id) -> str:
     """The user's model choice if it names an AGY model, else AGY's default."""
     row = database.execute("SELECT preferred_model FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -18799,8 +18867,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                     _HELIOS_SPARE.end(session)      # it closed while it waited: start again
                     session = None
             if session is None:
-                session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, own=own)
-                session.ask(prompt)
+                session = _agy_open(lambda: _agy_start(binary, chat_id, model, agy_mode, workspace,
+                                                       conversation_id, own=own), prompt)
         else:
             session = _agy_start(binary, chat_id, model, agy_mode, workspace, conversation_id, prompt, own=own)
     except Exception as exc:
@@ -19039,11 +19107,16 @@ def gemini_producer(r: redis.Redis, args: dict):
                 event = {'type':'message','id':rid,'text':text,'build_status':'blocked'}
             yield event
     finally:
-        if build:
-            row = get_db().execute('SELECT status FROM agent_build_runs WHERE query_id=?', (query_id,)).fetchone()
-            if row and row['status'] == 'running':
-                build.update('paused', 'Worker interrupted or cancelled. Review saved work before resuming; commands are not replayed.')
-        release_generation(chat_id, query_id, args.get("_redis_url"))
+        # A database that is busy for a moment must not leave the chat "working" for good: it is freed whatever happens.
+        try:
+            if build:
+                row = get_db().execute('SELECT status FROM agent_build_runs WHERE query_id=?', (query_id,)).fetchone()
+                if row and row['status'] == 'running':
+                    build.update('paused', 'Worker interrupted or cancelled. Review saved work before resuming; commands are not replayed.')
+        except sqlite3.Error:
+            logger.exception("Could not mark build %s as paused", query_id)
+        finally:
+            release_generation(chat_id, query_id, args.get("_redis_url"))
 
 
 def _generate_turn(r: redis.Redis, args: dict):
@@ -19335,10 +19408,10 @@ def _generate_turn(r: redis.Redis, args: dict):
                 break
     if key_idx is None and any(KEY_MANAGER.is_model_blocked(m) for m in turn_chain):
         # Busy rather than spent: ask anyway. If it is still busy, the
-        # loop below waits and asks again before giving up.
-        KEY_MANAGER.clear_model_block(turn_model)
+        # loop below waits and asks again before giving up. The busy mark
+        # stays for the other turns.
         model = turn_model
-        key_idx = KEY_MANAGER.first_available(keys, model)
+        key_idx = KEY_MANAGER.first_available(keys, model, past_busy=True)
     if key_idx is None:
         recovered_model, key_idx = yield from _build_capacity(build, keys, turn_chain, cancelled)
         if recovered_model is not None:
@@ -19540,17 +19613,18 @@ def _generate_turn(r: redis.Redis, args: dict):
                         client, chat_session = rebuild(model, key_idx)
                         continue
                     if overload_waits:
-                        wait = overload_waits.pop(0)
+                        # Each turn waits a little differently, so they don't all ask again at once.
+                        wait = round(overload_waits.pop(0) * random.uniform(1.0, 1.0 + OVERLOAD_JITTER))
                         logger.warning("Every model is overloaded; waiting %ds", wait)
                         yield {"type": "status",
                                "text": f"Gemini is busy right now; trying again in {wait} seconds…"}
                         if _wait_unless(cancelled, wait):
                             break
                         # The block keeps other turns off the model for a
-                        # while; it is not proof the spike has lasted.
+                        # while; it is not proof the spike has lasted. This
+                        # turn has waited, so it tries again; the block stays.
                         model = turn_model
-                        KEY_MANAGER.clear_model_block(model)
-                        key_idx = KEY_MANAGER.first_available(keys, model)
+                        key_idx = KEY_MANAGER.first_available(keys, model, past_busy=True)
                         if key_idx is None:
                             break
                         client, chat_session = rebuild(model, key_idx)
@@ -21152,6 +21226,23 @@ def delete_project(process_id: str):
     return jsonify({"deleted": process_id})
 
 
+# The longest message a chat takes: about 25,000 words. Longer goes in as a file, which is read in parts.
+MESSAGE_MAX_CHARS = 100_000
+
+
+def _message_text(value):
+    """(text, None) for a message that can be taken; (None, (response, status)) when it can't."""
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        return None, (jsonify({"error": "message must be text"}), 400)
+    text = value.strip()
+    if len(text) > MESSAGE_MAX_CHARS:
+        return None, (jsonify({"error": f"That message is too long ({len(text):,} characters; the most is "
+                                         f"{MESSAGE_MAX_CHARS:,}). Attach it as a file instead."}), 413)
+    return text, None
+
+
 @chat_bp.post("/chats/<int:chat_id>/inject")
 @require_approval
 def inject_message(chat_id: int):
@@ -21168,7 +21259,10 @@ def inject_message(chat_id: int):
     _owned_chat(chat_id)
     if rate_limited(f"inject:{g.user['id']}", INJECT_PER_MINUTE, 60):
         return jsonify({"error": "Too many follow-ups at once. Wait a moment."}), 429
-    message = ((request.get_json(silent=True) or {}).get("message") or "").strip()
+    body = request.get_json(silent=True)
+    message, refused = _message_text(body.get("message") if isinstance(body, dict) else None)
+    if refused:
+        return refused
     if not message:
         return jsonify({"error": "message is required"}), 400
 
@@ -21497,11 +21591,11 @@ def register_chat_query(chat_id: int):
             rate_limited(f"query-day:{uid}", QUERY_PER_DAY, 24 * 3600):
         return jsonify({"error": "You're sending messages faster than Vormir can answer. "
                                  "Wait a moment and try again."}), 429
-    body = request.get_json(silent=True) or {}
-    message = body.get("message", "")
-    if not isinstance(message, str):
-        return jsonify({"error": "message must be text"}), 400
-    message = message.strip()
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    message, refused = _message_text(body.get("message", ""))
+    if refused:
+        return refused
 
     # Attachments must already be uploaded to THIS chat, by this user, and
     # not yet sent. Anything else is refused rather than quietly dropped:

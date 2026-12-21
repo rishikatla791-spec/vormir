@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
     onSay: listen("own:say"),
     onHalt: listen("own:halt"),
     onShowChat: listen("own:show-chat"),
+    onMine: listen("own:mine"),
   },
   voice: {
     state: () => ipcRenderer.invoke("voice:state"),

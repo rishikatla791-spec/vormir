@@ -100,7 +100,7 @@
   }
   btn.addEventListener("click", () => setOpen(panel.hidden));
   document.addEventListener("pointerdown", (e) => { if (!panel.hidden && !wrap.contains(e.target) && !(e.target.closest && e.target.closest("dialog"))) setOpen(false); });
-  panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { setOpen(false); btn.focus(); } });
+  panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); btn.focus(); } });
 
   desk.onState((s) => { state = s; draw(); });
   desk.state().then((s) => { state = s; draw(); }).catch(() => {});
@@ -114,6 +114,10 @@
   });
   desk.onHalt(({ queryId }) => { if (window.vormirStopReply) window.vormirStopReply(queryId); });
   desk.onShowChat(({ chatId }) => window.vormirChats.select(chatId));
+  // The user wanted a task on their own desktop rather than here: a chat of its own there, opened.
+  desk.onMine(async ({ text }) => {
+    try { await window.vormirChats.startMine(text); } catch (err) { toast(`Couldn't start it on your own Windows: ${plain(err).message}`, "error"); }
+  });
 
   window.vormirOwn = {
     show: () => setOpen(true),
