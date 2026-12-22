@@ -638,12 +638,12 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
           const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || "") })
             // Held only when nothing was sent and only the user can answer it: the lock, a name, which of two people.
             .catch((err) => { if (err.locked || err.ask) consent.holdTalk(words, { locked: !!err.locked, chatId: turnChat }); throw err; });
-          consent.talkBegan();
+          consent.dropTalk();
           if (contact) return text(`Vormir has begun the conversation with ${state.to}: its first message, saying it is Vormir, an AI writing because the user asked, is sent. It gives you each message they write and sends your answer by itself, until they write bye vormir. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that it has begun.`);
           return text(`Vormir has begun the conversation in the user's own chat ${state.to}: its first message is sent. It gives you each message the user writes there, and sends your answer by itself. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that they can write on their phone, and that "stop" there ends it.`);
         }
         own.task(words);
-        consent.talkBegan();
+        consent.dropTalk();
         return text("Vormir begins that in its own Windows, with a chat of its own in the list. Tell the user so in one sentence, and to sign in there if it asks.");
       }
       // Read-only: from here on this request sends and deletes nothing (desk-consent.js readOnly).
