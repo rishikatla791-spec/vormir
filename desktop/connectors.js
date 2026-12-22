@@ -41,6 +41,7 @@ const { SHAPES } = require("./desk-byname");
 const { shows } = require("./desk-match");
 const { checkup } = require("./desk-checkup");
 const { Consent, asHelios, SENDS_BY_LINK } = require("./desk-consent");
+const { TalkHere } = require("./desk-talk-here");
 const { OnlyMe } = require("./desk-only-me");
 const { SecondDesktop } = require("./desk-second");
 const { OwnDesk } = require("./desk-own");
@@ -509,6 +510,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     begin: (t) => send("own:begin", t), say: (t) => send("own:say", t), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify,
     mine: (t) => send("own:mine", t) });
   own.on("state", (s) => send("own:state", s));
+  // A conversation on WhatsApp where WhatsApp is open: on the user's own desktop (desk-talk-here.js).
+  const talkHere = new TalkHere({ desktop, helper, quick, consent, say: (m) => send("talk:say", m), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify });
+  let turnChat = null;                   // the chat in Vormir whose reply is under way: it holds such a conversation
 
   let turn = new AbortController();
   /** The reply is over or was stopped: a list of steps it left running ends too. */
@@ -601,10 +605,15 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         const extra = r.extra ? "\nThe box ALSO holds text that was there before, so the whole of it would be sent. Set the box to exactly this message with desktop_act set_value and read it again before sending." : "";
         return text(`${head}${extra}\n${r.read ? readText(r.read) : r.readError}`);
       }
-      // It takes place in Vormir's own Windows, so it is never in the user's way.
+      // Held where WhatsApp is: it runs once on a PC, so once it is open on the user's desktop Vormir's own Windows can't
+      // open it too. With Desktop off it takes place there, never in the user's way.
       case "whatsapp_talk": {
-        if (args.action === "stop") { own.endTalk(); return text("The conversation on WhatsApp has ended."); }
+        if (args.action === "stop") { const was = talkHere.on || own.talk.on; talkHere.stop(); own.endTalk(); return text(was ? "The conversation on WhatsApp has ended." : "There was none."); }
         if (!consent.wish || consent.wish.overheard || !/whats ?app/i.test(consent.text)) throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+        if (desktop.enabled) {
+          const state = await talkHere.start({ chatId: turnChat, words: consent.text, phone: args.phone, answerLast: args.answer_last === true });
+          return text(`Vormir watches the chat ${state.to} on the user's desktop from now on. It gives you each message the user writes there, and sends your answer by itself. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that they can write on their phone, and that "stop" there ends it.`);
+        }
         own.task(consent.text);
         return text("Vormir begins that in its own Windows, with a chat of its own in the list. Tell the user so in one sentence, and to sign in there if it asks.");
       }
@@ -649,6 +658,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       // Vormir's server, about a reply in the chat of a task there.
       case "vormir/turn":
         if (place().own) own.turn(Number(params.chat_id), String(params.query_id || ""), String(params.phase), String(params.text || ""));
+        else talkHere.turn(Number(params.chat_id), String(params.query_id || ""), String(params.phase), String(params.text || ""));
         return ok({});
       default: return { jsonrpc: "2.0", id, error: { code: -32601, message: `No method ${method}` } };
     }
@@ -686,7 +696,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     });
   }
 
-  return { endTurn, browser, desktop, instant, reminders, recipes, helper, system, office, hud, voice, voiceWindow, voiceSettings, speech, watches, appNotes, context, check, consent, onlyMe, own, enabled, startServer, normaliseUrl };
+  return { endTurn, browser, desktop, instant, reminders, recipes, helper, system, office, hud, voice, voiceWindow, voiceSettings, speech, watches, appNotes, context, check, consent, onlyMe, own, talkHere, setTurnChat: (id) => { turnChat = id; }, enabled, startServer, normaliseUrl };
 }
 
 module.exports = { createConnectors, normaliseUrl, TOOLS };

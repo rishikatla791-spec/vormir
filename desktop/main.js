@@ -329,6 +329,7 @@ function stopDesktop(why) {
   connectors.voice.stop();
   connectors.watches.clear();
   connectors.desktop.stop(why);
+  connectors.talkHere.stop("Desktop was switched off.");
   syncStopKey();
   if (win && !win.isDestroyed()) send("connector:desktop-stopped", { why });
 }
@@ -432,6 +433,7 @@ function haltDesktop() {
   connectors.instant.halt();
   connectors.voice.cancel();
   connectors.desktop.halt();
+  connectors.talkHere.stop("You pressed Stop.");
   if (hands) connectors.desktop.say("Stopped. Hands-free is off.");
   // Stopping ends the helper, which watches the talk key: have it back before the next press.
   connectors.helper.start().catch(() => {});
@@ -495,7 +497,13 @@ function wireIpc() {
   on("desktop:forget-note", (app, index) => { connectors.appNotes.forget(String(app), Number.isInteger(index) ? index : undefined); return aboutDesktop(); });
   on("desktop:check", () => connectors.check());
   on("desktop:asked", () => connectors.desktop.asked({ thinking: false }));
-  on("desktop:turn", (phase, text) => turnChanged(String(phase), String(text || "")));
+  on("desktop:turn", (phase, text, chatId) => {
+    if (phase === "thinking" && Number.isInteger(chatId) && chatId > 0) connectors.setTurnChat(chatId);
+    turnChanged(String(phase), String(text || ""));
+  });
+  // A conversation on WhatsApp on the user's desktop (desk-talk-here.js): its page sent a message, or couldn't.
+  on("talk:began", (what) => connectors.talkHere.began({ id: Number(what.id), chatId: Number(what.chatId), queryId: String(what.queryId) }));
+  on("talk:refused", (id, why) => connectors.talkHere.refused(Number(id), String(why)));
   on("connectors:state", () => connectors.enabled());
   on("folders:list", () => readFolders());
   on("folders:pick", () => pickFolder());
