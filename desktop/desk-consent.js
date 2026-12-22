@@ -151,7 +151,7 @@ const NOT_AN_ANSWER = /\b(?:no|not|nope|never|cancel|stop|wait|forget|don'?t|lea
 
 class Consent {
   /** onlyMe(): may messages go to the user only (desk-only-me.js)? */
-  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, talkHeld: null, talkFor: null, talkJoined: null, readOnly: false, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
+  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, talkHeld: null, talkFor: null, talkJoined: null, readOnly: false, request: 0, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
 
   /** The user's own words, as they are sent. More of them while it is being answered add to the request; "don't" and
       "wait" take it back. overheard: from hands-free, where anyone could have said it. */
@@ -172,7 +172,8 @@ class Consent {
     if (!open) { this.talkFor = TAKEN_BACK.test(s) || DROPPED.test(s) ? null : this.talkHeld; this.talkHeld = null; this.talkJoined = null; } else if (TAKEN_BACK.test(s) || DROPPED.test(s)) this.talkFor = null;
     if (!open || next.yes) this.done = { send: 0, remove: 0 };
     // readOnly: this request read a WhatsApp chat (desk-whatsapp-read.js); a new one may do more.
-    if (!open) { this.looked = false; this.readOnly = false; }
+    // request: counts requests, not messages: words typed while a reply is under way belong to the same one.
+    if (!open) { this.looked = false; this.readOnly = false; this.request += 1; }
     Object.assign(this, { text: s, wish: next, held: null });
   }
   /** The request was answered, or stopped. What was held back can still be answered by the very next message. */
