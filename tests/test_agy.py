@@ -620,8 +620,9 @@ class OwnWindowsTasks(AgyProvider):
 
     def setUp(self):
         super().setUp()
-        self.told, self.started = [], []
-        for patcher in (patch.dict(os.environ, self.ENV), patch.object(A, "_tell_own_windows", side_effect=lambda *a: self.told.append(a))):
+        self.told, self.told_here, self.started = [], [], []
+        for patcher in (patch.dict(os.environ, self.ENV), patch.object(A, "_tell_own_windows", side_effect=lambda *a: self.told.append(a)),
+                        patch.object(A, "_tell_desktop", side_effect=lambda *a: self.told_here.append(a))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -656,7 +657,24 @@ class OwnWindowsTasks(AgyProvider):
         self.turn(self.GOOD, via="whatsapp")
         self.turn(self.GOOD)
         self.turn(self.GOOD, own=False, via="whatsapp")
-        self.assertEqual([A.AGY_WHATSAPP_NOTE in command[1] for command, _ in self.started], [True, False, False])
+        self.assertEqual([A.AGY_WHATSAPP_NOTE in command[1] for command, _ in self.started], [True, False, True])
+
+    def test_an_answer_for_whatsapp_on_the_users_desktop_is_told_to_the_desktop_app(self):
+        """A conversation held on the user's own desktop (desktop/desk-talk-here.js) waits for the answer to send it."""
+        _, notified = self.turn(self.GOOD, own=False, via="whatsapp")
+        self.assertEqual(self.told_here, [(1, "q", "thinking"), (1, "q", "done", "Drawn.")])
+        self.assertEqual((self.told, notified), ([], False))        # read on WhatsApp: no notification as well
+        self.turn(self.GOOD, own=False)
+        self.assertEqual(len(self.told_here), 2)                     # an ordinary reply isn't told
+
+    def test_the_desktop_app_is_told_through_its_own_tool_server(self):
+        with patch("urllib.request.urlopen") as opened:
+            A._tell_desktop_app("VORMIR_MCP", 1, "q", "done", "Hi")
+            A._tell_desktop_app("VORMIR_OWN_MCP", 2, "r", "failed")
+        mine, own = (c.args[0] for c in opened.call_args_list)
+        self.assertEqual((mine.full_url, mine.get_header("Authorization")), ("http://127.0.0.1:1/mcp", "Bearer user"))
+        self.assertEqual((own.full_url, own.get_header("Authorization")), ("http://127.0.0.1:2/mcp", "Bearer own"))
+        self.assertEqual(json.loads(mine.data)["params"], {"chat_id": 1, "query_id": "q", "phase": "done", "text": "Hi"})
 
     def test_an_ordinary_chat_is_as_before(self):
         _, notified = self.turn(self.GOOD, own=False)

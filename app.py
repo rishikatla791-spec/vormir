@@ -18740,8 +18740,19 @@ def _agy_env(own_chat: int | None) -> dict:
 
 def _tell_own_windows(chat_id, query_id: str, phase: str, text: str = "") -> None:
     """Say to the desktop app that a reply in the chat of such a task began or ended (desktop/desk-own.js)."""
+    _tell_desktop_app("VORMIR_OWN_MCP", chat_id, query_id, phase, text)
+
+
+def _tell_desktop(chat_id, query_id: str, phase: str, text: str = "") -> None:
+    """Say to the desktop app that the answer to a message written on WhatsApp began or ended: a conversation held on
+    the user's own desktop sends it there (desktop/desk-talk-here.js)."""
+    _tell_desktop_app("VORMIR_MCP", chat_id, query_id, phase, text)
+
+
+def _tell_desktop_app(server: str, chat_id, query_id: str, phase: str, text: str = "") -> None:
+    """Through the desktop app's tool server named by server (VORMIR_MCP, VORMIR_OWN_MCP): vormir/turn."""
     import urllib.request
-    url, token = os.environ.get("VORMIR_OWN_MCP_URL", "").strip(), os.environ.get("VORMIR_OWN_MCP_TOKEN", "")
+    url, token = os.environ.get(f"{server}_URL", "").strip(), os.environ.get(f"{server}_TOKEN", "")
     if not url:
         return
     body = {"jsonrpc": "2.0", "id": 1, "method": "vormir/turn", "params": {"chat_id": chat_id, "query_id": query_id, "phase": phase, "text": text[:2000]}}
@@ -19002,7 +19013,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     # user's project folder) so AGY can read them.
     attach_note = _agy_attachment_preamble(attached, _agy_workspace(user_id, chat_id))
     connector_note = AGY_CONNECTOR_NOTE + (AGY_OWN_NOTE if own else "") + agy_skills_note() if os.environ.get("VORMIR_MCP_URL", "").strip() else ""
-    if own and args.get("via") == "whatsapp":
+    if args.get("via") == "whatsapp":
         attach_note += AGY_WHATSAPP_NOTE
     prompt = (f"{AGY_IDENTITY}{connector_note}{attach_note}"
               f"{_instant_note(database, chat_id, args.get('done_note'))}{message}")
@@ -19207,7 +19218,8 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     database.commit()
     chat_row = database.execute("SELECT name FROM chats WHERE id = ?",
                                 (chat_id,)).fetchone()
-    if not own:                             # the desktop app says it itself when such a task is over
+    # The desktop app says it itself when such a task is over; an answer for WhatsApp is read there.
+    if not own and args.get("via") != "whatsapp":
         notify_user(user_id, (chat_row and chat_row["name"]) or "Vormir replied",
                     reply, url=f"/?chat={chat_id}", tag=f"chat-{chat_id}")
     yield {"type": "message", "id": reply_id, "text": reply, "build_status": None}
@@ -19219,10 +19231,12 @@ def agy_producer(r: redis.Redis, args: dict):
     chat_id = args["chat_id"]
     query_id = args.get("_query_id") or ""
     own = own_windows_chat(get_db(), chat_id)
+    # A conversation on WhatsApp on the user's own desktop waits for its answer as such a task does.
+    tell = _tell_own_windows if own else _tell_desktop if args.get("via") == "whatsapp" else None
     phase, said = "idle", ""
     try:
-        if own:
-            _tell_own_windows(chat_id, query_id, "thinking")
+        if tell:
+            tell(chat_id, query_id, "thinking")
         for event in _generate_turn_agy(r, args):
             if event.get("type") == "message":
                 phase, said = "done", event.get("text") or ""
@@ -19233,8 +19247,8 @@ def agy_producer(r: redis.Redis, args: dict):
             yield event
     finally:
         release_generation(chat_id, query_id, args.get("_redis_url"))
-        if own:
-            _tell_own_windows(chat_id, query_id, phase, said)
+        if tell:
+            tell(chat_id, query_id, phase, said)
 
 
 def chat_producer_for(args: dict):
@@ -21811,8 +21825,8 @@ def register_chat_query(chat_id: int):
     command = body.get("command") if body.get("command") in WORK_COMMANDS else None
     # What the desktop app did of this message before handing it over (desk-instant.js).
     done_note = str(body.get("done_note") or "")[:600] if os.environ.get("VORMIR_DESKTOP") == "1" else ""
-    # Written on WhatsApp: only in the chat of a task in Vormir's own Windows, which holds such a conversation.
-    via = "whatsapp" if body.get("via") == "whatsapp" and own_windows_chat(get_db(), chat_id) else None
+    # Written on WhatsApp: only in the desktop app, where a conversation is held (desktop/desk-whatsapp.js).
+    via = "whatsapp" if body.get("via") == "whatsapp" and os.environ.get("VORMIR_DESKTOP") == "1" else None
     if mode:
         db_m = get_db()
         db_m.execute("UPDATE chats SET mode = ? WHERE id = ?", (mode, chat_id))
