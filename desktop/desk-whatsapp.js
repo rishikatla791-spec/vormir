@@ -25,6 +25,9 @@ const NOT_OWN = "That isn't the user's own chat. Vormir only holds a conversatio
 const GOODBYE = "Okay, I'll stop here. Ask me in Vormir when you want to chat again.";
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
+// The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
+const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
+const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
 const key = (m) => `${m.time}|${m.media ? "+" : ""}|${tidy(m.text)}`;
 
 /* WhatsApp doesn't show a text as it was written: *bold* loses its stars, an emoji and a link stand apart, a link gets a
@@ -200,4 +203,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, ENDS };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS };
