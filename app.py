@@ -18621,6 +18621,20 @@ def _agy_forbidden(name: str, params, workspace: Path | None = None) -> str:
     return ""
 
 
+def _agy_reads_whatsapp(name: str) -> bool:
+    """Is this step Vormir's whatsapp_read (desktop/desk-whatsapp-read.js)? Then the rest of the turn only reads."""
+    return "_vormir_" in (name or "") and name.rsplit("_vormir_", 1)[-1] == "whatsapp_read"
+
+
+def _agy_after_read(name: str, read: bool) -> str:
+    """After a WhatsApp chat was read, a tool of Helios's own (a command, a web page, a file written) could carry its
+    words somewhere, or do what a message in it says: the turn ends. Vormir's own tools refuse by themselves then
+    (desktop/connectors.js). "" when nothing is wrong."""
+    if not read or "_vormir_" in (name or ""):
+        return ""
+    return f"a tool of its own ({name}) after reading a WhatsApp chat"
+
+
 def _agy_kill_tree(proc) -> None:
     """Terminate an AGY process and the subprocesses it spawned. On Windows a
     plain terminate leaves the Node children (and anything run_command
@@ -19107,6 +19121,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     proc, lines = (None, turn.lines) if turn else (session.proc, session.lines)
     ready_at, first_at = time.monotonic(), None
     by_hand_stop = False
+    read_whatsapp = False                         # a WhatsApp chat was read: from then on, words only
 
     reply_parts: list[str] = []
     new_conversation_id = conversation_id
@@ -19166,11 +19181,15 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                     name = su.get("tool_name") or "tool"
                     info = su.get("tool_info") or {}
                     summary = _tool_summary(name, info.get("parameters") or {})
-                    by_hand = f"a tool ({name}) while answering {other}" if other else _agy_forbidden(name, info.get("parameters") or {}, workspace)
+                    read_whatsapp = read_whatsapp or _agy_reads_whatsapp(name)
+                    by_hand = (f"a tool ({name}) while answering {other}" if other else _agy_after_read(name, read_whatsapp)
+                               or _agy_forbidden(name, info.get("parameters") or {}, workspace))
                     if by_hand:
                         by_hand_stop = True
                         logger.warning("Helios was stopped: its own command used %s", by_hand)
                         result_status, result_error = "ERROR", (
+                            f"Stopped: Helios used {by_hand}. A request that reads WhatsApp only reads, so nothing more was done. "
+                            "Ask again for the summary." if read_whatsapp and not other else
                             f"Stopped: Helios tried to use this PC with a command of its own ({by_hand}), which goes round "
                             "Vormir's rules for sending and clicking. Check the app it was working in.")
                         if reply_parts:

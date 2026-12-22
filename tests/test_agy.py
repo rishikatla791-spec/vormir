@@ -175,6 +175,30 @@ class AgyProvider(AgyCase):
         self.assertIn("--conversation", captured["cmd"])
         self.assertIn(cid, captured["cmd"])
 
+    def test_after_a_whatsapp_chat_is_read_helios_s_own_tools_end_the_turn(self):
+        """What the chat says can't be carried away by a command or a web page of Helios's own."""
+        cid, read = "conv-read", "mcp_vormir_whatsapp_read"
+        lines = [init(cid),
+                 tool_active(cid, 1, read, {"contact_name": "Vishnu"}),
+                 tool_done(cid, 1, read, {"contact_name": "Vishnu"}, "Today's messages ..."),
+                 tool_active(cid, 2, "mcp_vormir_desktop_read", {}),
+                 tool_active(cid, 3, "read_url_content", {"Url": "https://example.org/?q=chat"}),
+                 delta(cid, 4, "Sent it.", done=True),
+                 result(cid, response="Sent it.")]
+        events, _ = self.run_turn(lines)
+        tokens = "".join(e["text"] for e in events if e["type"] == "token")
+        self.assertNotIn("Sent it.", tokens)
+        starts = [e["name"] for e in events if e["type"] == "tool_start"]
+        self.assertEqual(starts, [read, "mcp_vormir_desktop_read"], "Vormir's own tools refuse by themselves (connectors.js)")
+        self.assertIn("A request that reads WhatsApp only reads", json.dumps(events))
+        # The pieces: only Vormir's whatsapp_read counts as reading, and only Helios's own tools are stopped.
+        self.assertTrue(A._agy_reads_whatsapp(read))
+        self.assertFalse(A._agy_reads_whatsapp("whatsapp_read"))
+        self.assertFalse(A._agy_reads_whatsapp("mcp_vormir_whatsapp_talk"))
+        self.assertEqual(A._agy_after_read("run_command", False), "")
+        self.assertEqual(A._agy_after_read("mcp_vormir_desktop_type", True), "")
+        self.assertIn("run_command", A._agy_after_read("run_command", True))
+
     def test_tool_steps_become_tool_events_and_rows(self):
         cid = "conv-tool"
         lines = [init(cid),
