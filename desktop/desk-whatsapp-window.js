@@ -2,8 +2,8 @@
    close-ups of the pictures in it. The same on the user's own desktop (desk-talk-here.js) and in Vormir's own Windows
    (desk-own.js): only the helper and the Desktop connector it is given differ.
 
-   Nothing here decides whom to answer: read() says whether the chat is the user's own, and write() looks at that again
-   right before Send is pressed. */
+   Nothing here decides whom to answer: read() says which chat is open, and write() looks again right before Send is
+   pressed that it is the right one: right(chat), the user's own unless the conversation is with someone they named. */
 "use strict";
 
 const { bare } = require("./desk-whatsapp");
@@ -23,7 +23,7 @@ class WhatsAppWindow {
   /** helper: calls the native helper there (windows, chat_read, at, scroll, screenshot). desktop: its Desktop connector
       (read, window, act, key, type). quick: opens a chat by number. where: "in Vormir's Windows", for what is said. */
   constructor({ helper, desktop, quick, where, now = () => Date.now() }) {
-    Object.assign(this, { helper, desktop, quick, where, now, phone: "", reopenedAt: 0 });
+    Object.assign(this, { helper, desktop, quick, where, now, phone: "", reopenedAt: 0, right: (chat) => !!chat.own, wrong: "your own chat isn't the one that is open." });
   }
 
   async window() { return (await this.helper.call("windows")).find((w) => WHATSAPP.test(String(w.app)) && !w.minimized) || null; }
@@ -71,13 +71,12 @@ class WhatsAppWindow {
     await this.desktop.window({ window_handle: handle, action: "move", x: win.bounds[0], y: win.bounds[1], width: win.bounds[2], height: top - win.bounds[1] });
     return true;
   }
-  /** Write one answer in the user's own chat and send it. Looked at again before the press: nobody else may get it.
+  /** Write one answer in the chat of the conversation and send it. Looked at again before the press: nobody else may get it.
       An error says unsent: true when Send wasn't pressed, so it surely didn't go. */
   async write(text) {
     let pressed = false;
     try {
-      const { own } = await this.chat();
-      if (!own) throw new Error("your own chat isn't the one that is open.");
+      if (!this.right(await this.chat())) throw new Error(this.wrong);
       // WhatsApp's box takes only what is typed into it: a value given to it from outside is ignored.
       const handle = await this.front();
       let box = await this.part(handle, /edit/i, MESSAGE_BOX);
@@ -87,11 +86,11 @@ class WhatsAppWindow {
       await this.desktop.key({ keys: "ctrl+a" });
       await this.inFront(handle);
       await this.desktop.type({ text });
-      const there = await this.until(async () => { const c = await this.chat({ reopen: false }); return c.own && bare(c.draft) === bare(text); }, FILL_MS);
+      const there = await this.until(async () => { const c = await this.chat({ reopen: false }); return this.right(c) && bare(c.draft) === bare(text); }, FILL_MS);
       if (!there) throw new Error("the message box didn't take the words.");
       const send = await this.part(handle, /button/i, SEND_BUTTON);
       const last = await this.chat({ reopen: false });
-      if (!last.own || bare(last.draft) !== bare(text)) throw new Error("the chat changed before it was sent.");
+      if (!this.right(last) || bare(last.draft) !== bare(text)) throw new Error("the chat changed before it was sent.");
       pressed = true;
       await this.desktop.act({ element_id: send.id, action: "click" });
       if (!await this.until(async () => bare((await this.chat({ reopen: false })).draft) !== bare(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
