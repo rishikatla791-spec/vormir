@@ -1187,6 +1187,7 @@ public static class VxDesk
        list is beside the messages when a chat is open, else in the left part of the window. A row inside another one is
        part of it. Looks only. */
     const int ROWS_MOST = 60;
+    static readonly System.Text.RegularExpressions.Regex SearchLine = new System.Text.RegularExpressions.Regex(@"^(?:chats?|contacts?(?: on whatsapp)?|groups?(?: in common)?|messages?|not in your contacts|other contacts|people|no (?:chats|contacts|results|messages)\b.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static object ChatRows(D a)
     {
         var h = new IntPtr(Long(a, "handle"));
@@ -1220,6 +1221,18 @@ public static class VxDesk
                 if (words.Count == 0 && name.Length == 0) continue;
                 taken.Add(r);
                 rows.Add(new D { { "name", Clip(name, 160) }, { "texts", words }, { "bounds", new[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) } } });
+            }
+            // The headings over what search finds ("Chats", "Contacts", "Messages") and its "nothing found" may be plain
+            // text, outside every row: they are given as rows of their own, where they are.
+            foreach (var e in all)
+            {
+                if (rows.Count >= ROWS_MOST) break;
+                if (e.Cached.ControlType != ControlType.Text) continue;
+                var r = e.Cached.BoundingRectangle;
+                string name = (e.Cached.Name ?? "").Trim();
+                if (r.IsEmpty || r.Right > edge + 2 || !SearchLine.IsMatch(name) || taken.Any(t => t.Contains(r))) continue;
+                taken.Add(r);
+                rows.Add(new D { { "name", Clip(name, 160) }, { "texts", new List<string> { Clip(name, 160) } }, { "bounds", new[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) } } });
             }
         });
         if (!done || rows == null) throw new TimeoutException("WhatsApp took too long to describe its list of chats.");

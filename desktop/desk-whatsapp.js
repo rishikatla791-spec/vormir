@@ -45,8 +45,13 @@ const isYou = (m) => /^you$/i.test(tidy(m.from));
 // A name, word by word: "Vishnu" is in "Vishnu Kumar", not in "Vishnupriya". Any script: Telugu names too.
 const wordsOf = (s) => nameOf(s).split(/\s+/).map(bare).filter(Boolean);
 const sameName = (asked, shown) => { const a = wordsOf(asked), b = wordsOf(shown); return a.length > 0 && a.every((w) => b.includes(w)); };
-/** Is every word of the name among the words the user wrote? */
-const namedIn = (said, name) => { const all = new Set(String(said || "").normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).map(bare).filter(Boolean)), w = wordsOf(name); return w.length > 0 && w.every((x) => all.has(x)); };
+/** Did the user write the name, its words together and in order ("Vishnu Kumar", not "Vishnu ... Kumar")? */
+const namedIn = (said, name) => {
+  const all = String(said || "").normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).map(bare).filter(Boolean), w = wordsOf(name);
+  return w.length > 0 && all.some((_, i) => w.every((x, k) => all[i + k] === x));
+};
+/** The whole name a chat shows, emoji and all, uncut: what every Send is checked against. */
+const fullName = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, ""));
 /** Vormir's first message. With another person it says, before anything, that it is Vormir, an AI, writing because the
     user asked: never the user themselves. Both say how to end it. */
 function opener({ contact = null, first = "" } = {}) {
@@ -256,4 +261,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName };
