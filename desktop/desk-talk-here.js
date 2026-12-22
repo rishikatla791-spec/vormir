@@ -9,7 +9,7 @@
    is done (vormir/turn, app.py). */
 "use strict";
 
-const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare } = require("./desk-whatsapp");
+const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn } = require("./desk-whatsapp");
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
 const { asHelios } = require("./desk-consent");
 
@@ -19,8 +19,9 @@ const KEPT_ENDS = 20;                    // answers whose end came before the pa
 const OFF = "Desktop was switched off.";
 const STARTED = "Chatting with you on WhatsApp. Write stop there to end it.";
 const LOCKED = "The user's lock \"only me\" is on, so Vormir chats on WhatsApp only with them, in their own chat. Tell them that, and that they can switch it off in the Desktop panel (Send messages: only to me) or by saying \"you can send messages to others\" in Vormir: then Vormir begins this conversation by itself, without them asking again.";
-const UNNAMED = "The user's own words in Vormir have to give this person's number. Ask them for it.";
-const NO_NAME = "Give contact_name: the name the user called this person. Vormir checks it against the name WhatsApp shows for the number.";
+const UNNAMED = "The number has to be one the user wrote in Vormir. Leave contact_phone out to find the person by name.";
+const NO_NAME = "Give contact_name: the name the user called this person, as they wrote it. Vormir finds them by it in WhatsApp, or checks it against the name WhatsApp shows for the number.";
+const NOT_SAID = (name) => `The user's own words don't name ${name}. Give contact_name exactly as they wrote it.`;
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
 const LOCAL_DIGITS = 10, INDIA = "91";
 
@@ -29,9 +30,6 @@ const withCountry = (s) => { const n = digits(s); return n.length === LOCAL_DIGI
 // The numbers in what the user wrote, each whole: "+1 98765 43210" is not "98765 43210".
 const PHONES = /\+?\d[\d\s().-]{6,}\d/g;
 const numbersIn = (said) => (String(said).match(PHONES) || []).map(withCountry);
-// The name the user gave, word by word, in the name WhatsApp shows: "Vishnu" is "Vishnu Kumar", not "Vishnupriya".
-const wordsOf = (s) => nameOf(s).split(/\s+/).map(bare).filter(Boolean);
-const sameName = (asked, shown) => { const a = wordsOf(asked), b = wordsOf(shown); return a.length > 0 && a.every((w) => b.includes(w)); };
 
 class TalkHere {
   /** desktop: the user's Desktop connector; helper: its native helper; quick: opens a chat by number; consent: what the
@@ -59,7 +57,7 @@ class TalkHere {
     if (!this.desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar.");
     if (!Number.isInteger(chatId) || chatId <= 0) throw new Error("Vormir doesn't know which of its chats asked for this. Ask the user to ask again in Vormir.");
     this.stop("A new conversation began.");
-    const them = contact && digits(contact.phone) ? await this._openContact(said, contact) : null;
+    const them = contact ? await this._openContact(said, contact) : null;
     if (contact && !them) throw new Error(UNNAMED);
     if (!them) await this._openOwn(phone);
     this.chatId = chatId;
@@ -79,23 +77,28 @@ class TalkHere {
     if (!chat.open) throw new Error("No WhatsApp chat is open. Open the user's own chat (WhatsApp calls it Message yourself), then try again; or give phone, the user's own number with its country code.");
     if (!chat.own) throw new Error(NOT_OWN);
   }
-  /** The chat with the person the user named: their number has to be in the user's own words, the lock "only me" off,
-      and the chat opened by that number. Its name, as WhatsApp shows it, is then whom every Send is checked against. */
+  /** The chat with the person the user named: by their name, found with WhatsApp's own search, or by their number. Both
+      have to be in the user's own words, and the lock "only me" off. The name WhatsApp shows is then whom every Send is
+      checked against. */
   async _openContact(said, contact) {
-    const number = withCountry(contact.phone);
-    if (!numbersIn(said).includes(number)) return null;
-    if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
-    const asked = nameOf(contact.name);
+    const asked = nameOf(contact.name), number = digits(contact.phone) ? withCountry(contact.phone) : "";
+    if (number && !numbersIn(said).includes(number)) return null;
     if (!wordsOf(asked).length) throw new Error(NO_NAME);
+    if (!number && !namedIn(said, asked)) throw new Error(NOT_SAID(asked));
+    if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
+    const name = number ? await this._byNumber(number, asked) : (await this.wa.find(asked)).name;
+    this.wa.right = (c) => !c.own && bare(nameOf(c.to)) === bare(name);
+    this.wa.wrong = `the chat with ${name} isn't the one that is open.`;
+    return { name, phone: number };
+  }
+  async _byNumber(number, asked) {
     const opened = await this.wa.quick.whatsapp({ phone: number });
     const chat = await this.wa.chat({ reopen: false });
     const name = nameOf(chat.to);
     // Not "opened": it was the chat open already, which only its name can tell.
     if (!chat.open || chat.own || !bare(name) || (!(opened && opened.ready) && !sameName(asked, name))) throw new Error(`The chat with +${number} didn't open: the number may not be on WhatsApp. Nothing was sent.`);
     if (!sameName(asked, name)) throw new Error(`WhatsApp shows +${number} as ${name}, not ${asked}. Nothing was sent: ask the user whether ${name} is the one they meant.`);
-    this.wa.right = (c) => !c.own && bare(nameOf(c.to)) === bare(name);
-    this.wa.wrong = `the chat with ${name} isn't the one that is open.`;
-    return { name, phone: number };
+    return name;
   }
   stop(why = "") { this.talk.stop(why); this._cut(why || "You stopped it."); }
 

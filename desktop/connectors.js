@@ -358,10 +358,10 @@ const TOOLS = [
       from: { type: "number", description: "First group to draw, 0 first" }, to: { type: "number", description: "Stop before this group" }, pace: { type: "number", description: "Seconds between mouse moves, default 0.001" },
       verify: { type: "boolean", description: "false: don't check colours on the canvas" } }, ["action"]) },
   ...QUICK_TOOLS,
-  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words with their number (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. Use it whenever the user wants you to chat, talk or have a convo on WhatsApp, with them or with someone they name; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
+  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search, or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. Use it whenever the user wants you to chat, talk or have a convo on WhatsApp, with them or with someone they name; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
     inputSchema: obj({ action: { type: "string", enum: ["start", "stop"] }, phone: { type: "string", description: "The user's own number, with its country code, when they gave it" },
-      contact_phone: { type: "string", description: "For a conversation with another person: their number exactly as the user wrote it in Vormir. Left out, it is with the user" },
-      contact_name: { type: "string", description: "That person's name, as the user called them" },
+      contact_name: { type: "string", description: "For a conversation with another person: their name exactly as the user wrote it in Vormir. Left out, it is with the user" },
+      contact_phone: { type: "string", description: "Only when the user wrote that person's number: it, exactly as they wrote it" },
       owner_name: { type: "string", description: "The user's own first name, when you know it: Vormir's first message to the other person says it writes for them" },
       first_message: { type: "string", description: "What Vormir asks in its first message, in a few friendly words, after saying who it is. Left out: how their day is going" },
       answer_last: { type: "boolean", description: "True when the user has already written in their own chat and waits for an answer" } }) },
@@ -545,7 +545,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
     await own.free();
     if (!own.mayUse(chatId)) throw new Error("This task was stopped.");
-    if (name === "whatsapp_talk" && args.contact_phone) throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is, never in Vormir's own Windows. Ask the user to ask for it in a chat of their own, with Desktop on.");
+    if (name === "whatsapp_talk" && (args.contact_phone || args.contact_name)) throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is, never in Vormir's own Windows. Ask the user to ask for it in a chat of their own, with Desktop on.");
     if (name === "whatsapp_talk") return text(await own.talkTool(args));
     if (name === "desktop_my_windows") {
       if (!desktop.enabled) throw new Error("Desktop is switched off on the user's own Windows. Tell them to switch it on in Vormir's title bar and ask again; until then it can only be done here.");
@@ -620,7 +620,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         // Their words now, and the ones they answer when a conversation they asked for was held back just before.
         const words = consent.talkWords();
         if (!/whats ?app/i.test(words)) throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
-        const contact = args.contact_phone ? { phone: String(args.contact_phone), name: String(args.contact_name || "") } : null;
+        const contact = args.contact_name || args.contact_phone ? { phone: String(args.contact_phone || ""), name: String(args.contact_name || "") } : null;
         if (contact && !desktop.enabled) { consent.holdTalk(words); throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on in Vormir's title bar, then ask again."); }
         if (desktop.enabled) {
           const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || "") })
