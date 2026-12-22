@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
   desktop: {
     state: () => ipcRenderer.invoke("desktop:state"),
     set: (on) => ipcRenderer.invoke("desktop:set", on === true),
-    turn: (phase, text) => ipcRenderer.invoke("desktop:turn", String(phase), String(text || "")),
+    turn: (phase, text, chatId) => ipcRenderer.invoke("desktop:turn", String(phase), String(text || ""), Number.isInteger(chatId) ? chatId : null),
     asked: () => ipcRenderer.invoke("desktop:asked"),
     instant: (text) => ipcRenderer.invoke("desktop:instant", String(text)),
     said: (text) => ipcRenderer.invoke("desktop:said", String(text)),
@@ -51,6 +51,10 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
     onWriting: listen("desktop:writing"),
     onHalt: listen("desktop:halt"),
     onStopped: listen("connector:desktop-stopped"),
+    // A conversation on WhatsApp on this desktop: a message to send in its chat (desk-talk-here.js).
+    onTalkSay: listen("talk:say"),
+    talkBegan: (what) => ipcRenderer.invoke("talk:began", what),
+    talkRefused: (id, why) => ipcRenderer.invoke("talk:refused", id, String(why)),
   },
   own: {
     state: () => ipcRenderer.invoke("own:state"),

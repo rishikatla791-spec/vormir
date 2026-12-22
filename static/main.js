@@ -2490,7 +2490,7 @@ window.vormirChats = {
   isOwn,
   startOwn: startOwnTask,
   startMine: startMineTask,
-  sayInOwn,
+  sayFromWhatsApp,
   warm: (chatId) => api(`/api/chats/${chatId}/warm`, { method: "POST", body: JSON.stringify({ mode: state.mode }) }).catch(() => { /* the message starts it then */ }),
   stop: stopGeneration,
 };
@@ -2528,8 +2528,9 @@ async function startMineTask(text) {
   if (!await askFromBar(text)) throw new Error("another message was being sent; give it again in the new chat");
 }
 /* What the user wrote in their WhatsApp chat (desktop/desk-whatsapp.js), as a message in the chat that holds the
-   conversation. With that chat open it is followed like any reply. */
-async function sayInOwn(chatId, text, { pictures = [], unseen = 0 } = {}) {
+   conversation: a task's in Vormir's own Windows, or the one on this desktop where they asked for it. With that chat
+   open it is followed like any reply. */
+async function sayFromWhatsApp(chatId, text, { pictures = [], unseen = 0 } = {}) {
   const here = state.chatId === chatId && !state.turn, ids = [];
   let lost = unseen;
   for (const [i, image] of pictures.entries()) {

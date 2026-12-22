@@ -38,6 +38,11 @@
   });
   desk.desktop.onState(render);
   desk.desktop.state().then(render).catch(() => {});
+  // Written on WhatsApp, in a conversation held on this desktop (desktop/desk-talk-here.js): into its chat here.
+  desk.desktop.onTalkSay(async ({ id, chatId, text, pictures = [], unseen = 0 }) => {
+    try { await desk.desktop.talkBegan({ id, ...(await window.vormirChats.sayFromWhatsApp(chatId, text, { pictures, unseen })) }); }
+    catch (err) { desk.desktop.talkRefused(id, (err && err.message) || "it couldn't be sent"); }
+  });
   desk.desktop.onStopped((e) => toast(`Desktop is off: ${(e && e.why) || "Helios stopped"}.`));
 
   /* --- the chat, for the bar ------------------------------------------------------ */
@@ -50,14 +55,14 @@
   let watched = null;                  // the turn being answered: { turn, text, error }
   let stopEarly = false;               // Stop was pressed before the reply began: stop it as it does
   // Also with Desktop off: the end of a reply ends what it was still doing in the Browser panel.
-  const report = (phase, text) => { desk.desktop.turn(phase, text).catch(() => {}); };
+  const report = (phase, text, chatId) => { desk.desktop.turn(phase, text, chatId).catch(() => {}); };
 
   document.addEventListener("vormir:turn-event", (e) => {
     const { turn, ev } = e.detail;
     if (window.vormirChats.isOwn(turn.chatId)) return;           // that one is about the other desktop
     if (!watched || watched.turn !== turn) {
       watched = { turn, text: "", error: "" };
-      report("thinking");
+      report("thinking", "", turn.chatId);         // the chat a conversation on WhatsApp would be held in
       if (stopEarly) { stopEarly = false; window.vormirChats.stop(); }
     }
     if (ev.type === "token") watched.text += ev.text || "";
