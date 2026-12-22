@@ -271,6 +271,7 @@ public static class VxDesk
             case "ui_read": return UiRead(a);
             case "focused": return Focused();
             case "chat_read": return ChatRead(a);
+            case "chat_rows": return ChatRows(a);
             case "ui_act": return UiAct(Int(a, "element"), Str(a, "action", "click"), Str(a, "text", ""), Int(a, "quiet", 0) == 1);
             default: throw new ArgumentException("unknown op: " + op);
         }
@@ -1181,6 +1182,59 @@ public static class VxDesk
         });
         if (!done || answer == null) throw new TimeoutException("WhatsApp took too long to describe its chat.");
         return answer;
+    }
+    /* The rows of WhatsApp's list of chats, or of what its search found: each row's words, in order, and where it is. The
+       list is beside the messages when a chat is open, else in the left part of the window. A row inside another one is
+       part of it. Looks only. */
+    const int ROWS_MOST = 60;
+    static object ChatRows(D a)
+    {
+        var h = new IntPtr(Long(a, "handle"));
+        if (h == IntPtr.Zero || !IsWindow(h)) throw new ArgumentException("No such window. List the windows again.");
+        List<D> rows = null;
+        bool done = Within(8000, () =>
+        {
+            var content = WebContentOf(h);
+            var cr = new CacheRequest { AutomationElementMode = AutomationElementMode.Full, TreeFilter = Automation.ControlViewCondition };
+            foreach (var p in new AutomationProperty[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty }) cr.Add(p);
+            List<AutomationElement> all;
+            using (cr.Activate()) all = AutomationElement.FromHandle(content == IntPtr.Zero ? h : content).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToList();
+            var box = all.FirstOrDefault(e => e.Cached.ControlType == ControlType.Edit && e.Cached.Name.StartsWith("Type a message", StringComparison.OrdinalIgnoreCase));
+            var win = Bounds(h);
+            double edge = box != null ? box.Cached.BoundingRectangle.Left : win.L + (win.R - win.L) * 0.45;
+            var raw = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeFilter = Automation.RawViewCondition, TreeScope = TreeScope.Subtree };
+            raw.Add(AutomationElement.NameProperty); raw.Add(AutomationElement.ControlTypeProperty);
+            var taken = new List<System.Windows.Rect>();
+            rows = new List<D>();
+            foreach (var e in all)
+            {
+                if (rows.Count >= ROWS_MOST) break;
+                var kind = e.Cached.ControlType;
+                if (kind != ControlType.DataItem && kind != ControlType.ListItem) continue;
+                var r = e.Cached.BoundingRectangle;
+                if (r.IsEmpty || r.Width < 2 || r.Height < 2 || r.Right > edge + 2) continue;
+                if (taken.Any(t => t.Contains(r))) continue;
+                var words = new List<string>();
+                try { Texts(e.GetUpdatedCache(raw), words, 0); } catch (ElementNotAvailableException) { continue; }
+                string name = (e.Cached.Name ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                if (words.Count == 0 && name.Length == 0) continue;
+                taken.Add(r);
+                rows.Add(new D { { "name", Clip(name, 160) }, { "texts", words }, { "bounds", new[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) } } });
+            }
+        });
+        if (!done || rows == null) throw new TimeoutException("WhatsApp took too long to describe its list of chats.");
+        return rows;
+    }
+    static void Texts(AutomationElement e, List<string> words, int deep)
+    {
+        if (deep > 30 || words.Count >= 12) return;
+        foreach (AutomationElement c in e.CachedChildren)
+        {
+            string name = (c.Cached.Name ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            if (c.Cached.ControlType == ControlType.Text && name.Length > 0) { words.Add(Clip(name, 160)); continue; }
+            if (c.Cached.ControlType == ControlType.Button) continue;
+            Texts(c, words, deep + 1);
+        }
     }
     static bool InMessage(AutomationElement e)
     {
