@@ -142,10 +142,13 @@ function names(who, there) {
 const MOST = 25, DELETES = 2;                  // a delete and the "Are you sure?" after it
 const ANSWER_WITHIN_MS = 10 * 60000;
 const WHATSAPP = /whats ?app/i;
+// What answers a question about a held conversation: a name, a number, a yes. Nothing longer.
+const SHORT_ANSWER = 4, AN_ANSWER = /^[\p{L}\p{M}\d\s.,'+!-]+$/u;
+const DROPPED = /^(?:never ?mind|forget (?:it|that|about it)|leave it|no thanks?|not now)\b/i;
 
 class Consent {
   /** onlyMe(): may messages go to the user only (desk-only-me.js)? */
-  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, talkHeld: null, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
+  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, talkHeld: null, talkFor: null, talkJoined: null, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
 
   /** The user's own words, as they are sent. More of them while it is being answered add to the request; "don't" and
       "wait" take it back. overheard: from hands-free, where anyone could have said it. */
@@ -162,26 +165,38 @@ class Consent {
       const keep = (what, no) => (back || no.test(s) ? false : next[what] || was[what]);
       next = { ...next, send: keep("send", NOT_YET), remove: keep("remove", NOT_DELETE), who: [...new Set([...was.who, ...next.who])], where: [...new Set([...was.where, ...next.where])], many: next.many || was.many, manyGone: next.manyGone || was.manyGone };
     }
-    if (TAKEN_BACK.test(s)) this.talkHeld = null;
+    // A held conversation is for the very next request only, whatever it says; "no" or "never mind" drop it.
+    if (!open) { this.talkFor = TAKEN_BACK.test(s) || DROPPED.test(s) ? null : this.talkHeld; this.talkHeld = null; this.talkJoined = null; } else if (TAKEN_BACK.test(s) || DROPPED.test(s)) this.talkFor = null;
     if (!open || next.yes) this.done = { send: 0, remove: 0 };
     if (!open) this.looked = false;
     Object.assign(this, { text: s, wish: next, held: null });
   }
   /** The request was answered, or stopped. What was held back can still be answered by the very next message. */
   end() { if (this.wish) { this.last = this.wish; this.wish = null; } }
-  /* A conversation on WhatsApp the user asked for that couldn't begin yet: because of their lock "only me" (locked), or
-     because something was missing. Their very next words carry it on: "vishnu", "yes", or switching the lock off. So
-     what they answer isn't asked a second time. "No", "wait" or ten minutes end it. */
-  holdTalk(text, { locked = false } = {}) { this.talkHeld = { text: String(text || ""), locked: !!locked, at: this.now() }; }
-  heldTalk({ locked = false } = {}) { const h = this.talkHeld; return h && h.text && this.now() - h.at < ANSWER_WITHIN_MS && (!locked || h.locked) ? h.text : ""; }
-  takeHeldTalk(opts) { const text = this.heldTalk(opts); if (text) this.talkHeld = null; return text; }
-  talkBegan() { this.talkHeld = null; }
-  /** The user's own words that ask for a conversation on WhatsApp: this request's, and the one they are answering, when
-      it is about one that was held. Nothing that was overheard. */
-  talkWords() {
+  /* A conversation on WhatsApp the user asked for in a chat of Vormir (chatId) that couldn't begin yet, for something
+     only they can answer: their lock "only me" (locked), a missing name, two people who fit. Only their very next
+     request may carry it on, in the same chat, and only by a short answer ("vishnu", "yes go ahead"); or switching the
+     lock off. Anything else, "no", "never mind", Stop, Desktop off or ten minutes drop it. */
+  holdTalk(text, { locked = false, chatId = null } = {}) {
+    // An answer that still left something to ask: what was asked first is held again, as long as at first, never longer.
+    const j = this.talkJoined;
+    this.talkHeld = j && j.joined === text ? { ...j.held, locked: !!locked } : { text: String(text || ""), locked: !!locked, chatId, at: this.now() };
+  }
+  _fresh(h) { return h && h.text && this.now() - h.at < ANSWER_WITHIN_MS ? h : null; }
+  /** What the lock held back, for switching it off to begin: { text, chatId }, or null. */
+  heldTalk({ locked = false } = {}) { const h = this._fresh(this.talkFor) || this._fresh(this.talkHeld); return h && (!locked || h.locked) ? h : null; }
+  takeHeldTalk(opts) { const h = this.heldTalk(opts); if (h) this.dropTalk(); return h; }
+  dropTalk() { this.talkHeld = null; this.talkFor = null; this.talkJoined = null; }
+  /** The user's own words that ask for a conversation on WhatsApp in chat chatId: this request's, joined to the held one
+      when this is a short answer to it. Nothing that was overheard. */
+  talkWords(chatId = null) {
     if (!this.wish || this.wish.overheard) return "";
-    const held = WHATSAPP.test(this.text) ? "" : this.heldTalk();
-    return held && held !== this.text ? `${held}\n${this.text}` : this.text;
+    const h = this._fresh(this.talkFor), s = this.text;
+    const answers = !!h && h.chatId === chatId && h.text !== s && !WHATSAPP.test(s) && s.split(/\s+/).length <= SHORT_ANSWER && AN_ANSWER.test(s);
+    if (!answers) return s;
+    const joined = `${h.text}\n${s}`;
+    this.talkJoined = { joined, held: h };
+    return joined;
   }
   /** A number's chat carries a name in the app. */
   knows(phone, name) { if (digits(phone) && plain(name)) this.names.set(digits(phone).slice(-10), plain(name)); }

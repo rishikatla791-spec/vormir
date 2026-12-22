@@ -479,67 +479,52 @@ test("only me: the own chat is still known when its messages are scrolled", asyn
 });
 
 
-/* A conversation on WhatsApp that couldn't begin yet is carried on by the user's very next words: they answered the
-   question about it, so it isn't asked a second time. */
-test("a held WhatsApp conversation: the next words carry it on, once and not for long", () => {
+/* A conversation on WhatsApp that couldn't begin yet is carried on by the user's very next words, when they only answer
+   the question about it: a name, a number, a yes. Nothing else ever joins it. */
+test("a held WhatsApp conversation: only the very next short answer, in the same chat, carries it on", () => {
   let t = 0;
   const c = new Consent({ now: () => t });
-  const asked = "open whatsapp and search for vishnu 98765 43210 send message and start conversation with him";
-  c.said(asked);
-  assert.equal(c.talkWords(), asked);
-  c.holdTalk(asked, { locked: true });
-  c.end();
-  // Only the name, or only a yes: the request it answers counts with it.
-  c.said("vishnu");
-  assert.equal(c.talkWords(), `${asked}\nvishnu`);
-  c.end();
-  c.said("yes go ahead");
-  assert.equal(c.talkWords(), `${asked}\nyes go ahead`);
-  c.end();
-  // A request of its own about WhatsApp stands by itself.
-  c.said("chat with sam 98765 00000 on whatsapp");
-  assert.equal(c.talkWords(), "chat with sam 98765 00000 on whatsapp");
-  c.end();
-  // "No", "wait", "cancel" take it back: nothing is carried on after that.
-  for (const no of ["no", "wait", "cancel it", "stop"]) {
-    c.holdTalk(asked);
-    c.said(no);
-    assert.equal(c.talkWords(), no, no);
-    c.end();
-    c.said("vishnu");
-    assert.equal(c.talkWords(), "vishnu", `after ${no}`);
-    c.end();
-  }
-  // Ten minutes later it is forgotten.
-  c.holdTalk(asked);
-  t += 10 * 60000;
-  c.said("vishnu");
-  assert.equal(c.talkWords(), "vishnu");
-  c.end();
+  const asked = "open whatsapp and search for vishnu and start conversation with him";
+  const next = (said, chat = 7, opts) => { c.end(); c.said(said, opts); return c.talkWords(chat); };
+  const hold = () => { c.end(); c.said(asked); c.holdTalk(asked, { chatId: 7 }); };
+  for (const answer of ["vishnu", "Vishnu Kumar", "vishnu 98765 43210", "yes go ahead", "ok"]) { hold(); assert.equal(next(answer), `${asked}\n${answer}`, answer); }
+  // Only once: the request after it stands alone.
+  hold(); next("vishnu"); assert.equal(next("yes"), "yes");
+  // Not a short answer: an unrelated request is never joined to it, however it names someone.
+  for (const other of ["summarize the page about priya", "reply to the mail from john", "chat with sam on whatsapp", "what is the weather?"]) { hold(); assert.equal(next(other), other, other); }
+  // And not after something else came first.
+  hold(); next("what time is it"); assert.equal(next("vishnu"), "vishnu");
+  // Another chat in Vormir, or ten minutes later: not carried on.
+  hold(); assert.equal(next("vishnu", 8), "vishnu");
+  hold(); t += 10 * 60000; assert.equal(next("vishnu"), "vishnu");
+  // "No", "wait", "never mind", "forget it" drop it, also said in the same request.
+  for (const no of ["no", "wait", "cancel it", "stop", "never mind", "forget it"]) { hold(); next(no); assert.equal(c.heldTalk(), null, no); }
+  hold(); c.end(); c.said("vishnu"); c.said("never mind"); assert.equal(c.talkWords(7), "never mind");
+  // An answer that still leaves a question holds what was asked first again, no longer than at first.
+  hold(); t += 4 * 60000; const joined = next("vishnu"); c.holdTalk(joined, { chatId: 7 });
+  assert.equal(next("vishnu kumar"), `${asked}\nvishnu kumar`);
+  hold(); t += 9 * 60000; c.holdTalk(next("vishnu"), { chatId: 7 }); t += 2 * 60000;
+  assert.equal(next("vishnu kumar"), "vishnu kumar", "not kept past ten minutes from the first ask");
   // What was heard in hands-free, or written on WhatsApp, carries nothing on.
-  c.holdTalk(asked);
-  c.said("vishnu", { overheard: true });
-  assert.equal(c.talkWords(), "");
-  c.end();
-  c.said("vishnu", { overheard: "whatsapp" });
-  assert.equal(c.talkWords(), "");
+  hold(); assert.equal(next("vishnu", 7, { overheard: true }), "");
+  hold(); assert.equal(next("vishnu", 7, { overheard: "whatsapp" }), "");
 });
 
-test("a held WhatsApp conversation: switching the lock off brings back only what the lock held", () => {
+test("a held WhatsApp conversation: switching the lock off brings back only what the lock held, once", () => {
   let t = 0;
   const c = new Consent({ now: () => t });
-  c.holdTalk("chat with sam 98765 00000 on whatsapp");
-  assert.equal(c.heldTalk({ locked: true }), "");
-  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
-  assert.equal(c.heldTalk({ locked: true }), "chat with sam 98765 00000 on whatsapp");
-  // Taken once: it isn't brought back a second time.
-  assert.equal(c.takeHeldTalk({ locked: true }), "chat with sam 98765 00000 on whatsapp");
-  assert.equal(c.heldTalk(), "");
-  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { chatId: 7 });
+  assert.equal(c.heldTalk({ locked: true }), null);
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true, chatId: 7 });
+  // The words that switch it off are the next request: what it held is still there for them.
+  c.said("you can send messages to others");
+  assert.deepEqual(c.takeHeldTalk({ locked: true }), { text: "chat with sam 98765 00000 on whatsapp", locked: true, chatId: 7, at: 0 });
+  assert.equal(c.heldTalk(), null);
+  c.end();
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true, chatId: 7 });
   t += 10 * 60000;
-  assert.equal(c.takeHeldTalk({ locked: true }), "");
-  // Begun: nothing is held any more.
-  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
-  c.talkBegan();
-  assert.equal(c.heldTalk(), "");
+  assert.equal(c.takeHeldTalk({ locked: true }), null);
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true, chatId: 7 });
+  c.dropTalk();
+  assert.equal(c.heldTalk(), null);
 });
