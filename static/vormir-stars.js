@@ -74,23 +74,22 @@
   }
 
   function scheduleShot(now) {
-    nextShot = now + rand(5000, 14000); /* rare + random, so it feels like a real event */
+    nextShot = now + rand(22000, 48000); /* long, random gap — a rare, quiet event */
   }
 
   function spawnShot() {
     const dir = Math.random() < 0.5 ? 1 : -1;        /* down-right or down-left */
-    const ang = rand(0.3, 0.52) * Math.PI;            /* downward slant */
-    const speed = rand(1.4, 2.3) * dpr;               /* fast, so it flashes across */
-    const len = rand(55, 115) * dpr;                  /* short tail — a streak, not a line */
+    const ang = rand(0.34, 0.5) * Math.PI;            /* gentle downward slant */
     shoot = {
-      x: dir === 1 ? rand(-0.05, 0.55) * W : rand(0.45, 1.05) * W,
-      y: rand(-0.05, 0.3) * H,
-      vx: Math.cos(ang) * speed * dir,
-      vy: Math.sin(ang) * speed,
-      len,
-      hw: rand(0.8, 1.2) * dpr,                        /* head half-width for the comet taper */
+      sx: dir === 1 ? rand(0.08, 0.5) * W : rand(0.5, 0.92) * W,
+      sy: rand(0.12, 0.46) * H,
+      ux: Math.cos(ang) * dir,                         /* unit direction of travel */
+      uy: Math.sin(ang),
+      dist: rand(120, 220) * dpr,                      /* SHORT range it actually crosses */
+      len: rand(38, 68) * dpr,                         /* short tapered tail */
+      hw: rand(0.75, 1.05) * dpr,                      /* head half-width for the comet taper */
       life: 0,
-      dur: rand(420, 720),                            /* quick */
+      dur: rand(1100, 1700),                           /* slow, so it glides smoothly */
       col: Math.random() < 0.85 ? '255,255,255' : '208,224,255'
     };
   }
@@ -146,44 +145,43 @@
   function drawShot(dt, now) {
     const sh = shoot;
     sh.life += dt;
-    sh.x += sh.vx * dt;
-    sh.y += sh.vy * dt;
-    const p = sh.life / sh.dur;
-    const alpha = p < 0.12 ? p / 0.12 : 1 - (p - 0.12) / 0.88; /* quick appear, fast fade */
-    const mag = Math.hypot(sh.vx, sh.vy) || 1;
-    const ux = sh.vx / mag, uy = sh.vy / mag;
-    const tx = sh.x - ux * sh.len, ty = sh.y - uy * sh.len;
-    const px = -uy, py = ux;                              /* perpendicular, for the taper */
+    const p = clamp(sh.life / sh.dur, 0, 1);
+    const ease = 0.5 - 0.5 * Math.cos(Math.PI * p);        /* easeInOut — a smooth glide */
+    const hx = sh.sx + sh.ux * sh.dist * ease;             /* head travels only `dist` */
+    const hy = sh.sy + sh.uy * sh.dist * ease;
+    const alpha = Math.pow(Math.sin(Math.PI * p), 0.7);    /* smooth fade in and out */
+    const tx = hx - sh.ux * sh.len, ty = hy - sh.uy * sh.len;
+    const px = -sh.uy, py = sh.ux;                          /* perpendicular, for the taper */
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
     /* comet body: wide at the head, narrowing to a point at the tail */
-    const grad = ctx.createLinearGradient(sh.x, sh.y, tx, ty);
-    grad.addColorStop(0, `rgba(${sh.col},${0.85 * alpha})`);
-    grad.addColorStop(0.4, `rgba(${sh.col},${0.16 * alpha})`);
+    const grad = ctx.createLinearGradient(hx, hy, tx, ty);
+    grad.addColorStop(0, `rgba(${sh.col},${0.8 * alpha})`);
+    grad.addColorStop(0.4, `rgba(${sh.col},${0.14 * alpha})`);
     grad.addColorStop(1, `rgba(${sh.col},0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(sh.x + px * sh.hw, sh.y + py * sh.hw);
-    ctx.lineTo(sh.x - px * sh.hw, sh.y - py * sh.hw);
+    ctx.moveTo(hx + px * sh.hw, hy + py * sh.hw);
+    ctx.lineTo(hx - px * sh.hw, hy - py * sh.hw);
     ctx.lineTo(tx, ty);
     ctx.closePath();
     ctx.fill();
 
     /* sharp bright head */
-    const hr = 2 * dpr;
-    const hg = ctx.createRadialGradient(sh.x, sh.y, 0, sh.x, sh.y, hr);
+    const hr = 1.8 * dpr;
+    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, hr);
     hg.addColorStop(0, `rgba(255,255,255,${alpha})`);
-    hg.addColorStop(0.5, `rgba(${sh.col},${0.6 * alpha})`);
+    hg.addColorStop(0.5, `rgba(${sh.col},${0.55 * alpha})`);
     hg.addColorStop(1, `rgba(${sh.col},0)`);
     ctx.fillStyle = hg;
     ctx.beginPath();
-    ctx.arc(sh.x, sh.y, hr, 0, TAU);
+    ctx.arc(hx, hy, hr, 0, TAU);
     ctx.fill();
     ctx.restore();
 
-    if (p >= 1 || sh.x < -sh.len || sh.x > W + sh.len || sh.y > H + sh.len) {
+    if (p >= 1) {
       shoot = null;
       scheduleShot(now);
     }
