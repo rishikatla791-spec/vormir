@@ -4,12 +4,12 @@
    The reference is a 1600x900 window (a 1920x1080 screen at 120%), so its pixels are CSS pixels here:
      - a 32px title bar: sidebar toggle, the app and the open chat on the left; a workspace button,
        "Up to date", the connectors and the window's own controls on the right
-     - black from the top, lit from the bottom edge by a violet glow across the whole width
+     - pure black across the whole stage (no glow, no gradient)
      - one 772px column; 13px text on 19px lines; plain replies, bold lead-ins
      - the user's turn: a dark indigo pill on the right with a small mark under it
      - a run of work as one row: icon with a status dot, bold title, grey one-line summary,
        "Finished 7:32 pm >" at the right
-     - the bar at the bottom (772 x 41, translucent over the glow), attach under it on the left and the
+     - the bar at the bottom (772 x 41, translucent over the black), attach under it on the left and the
        model and the mode under it on the right; a minimap of ticks at the left edge; a thin scrollbar
    Only the logo is Vormir's: its mark in the title bar, its ember on the model's spark. */
 
@@ -82,18 +82,10 @@ html.vx .app.preview-open { grid-template-columns: var(--vx-side-w) minmax(340px
 html.vx .app::before, html.vx .brand-corner { display: none !important; }
 html.vx .topbar { display: none; }
 
-/* Black from the top; from about a fifth of the way down, a violet light rises to the bottom edge, the
-   whole width (sampled from the reference: #06030b at 1/3, #1a133e at 2/3, #4631a8 near the bar,
-   #707bee at the edge). A faint violet in the two top corners. */
+/* Pure black. The whole stage is solid #000 — no glow, no gradient, no imagery. */
 html.vx body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(38% 26% at 0% 0%, rgb(58 38 150 / .32), transparent 72%),
-    radial-gradient(38% 26% at 100% 0%, rgb(58 38 150 / .26), transparent 72%),
-    radial-gradient(70% 22% at 50% 102%, rgb(120 134 250 / .32), transparent 80%),
-    linear-gradient(to top,
-      #707BEE 0%, #6160E7 4%, #543DC7 7.5%, #4631A8 11%, #3B2789 14.5%, #281A61 22%,
-      #1A133E 33%, #110C2C 44%, #0A0720 55%, #05030C 66%, #000 79%);
+  background: #000;
 }
 
 html.vx .runtime-notice {
