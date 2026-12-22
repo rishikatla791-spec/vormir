@@ -6,7 +6,7 @@
    pressed that it is the right one: right(chat), the user's own unless the conversation is with someone they named. */
 "use strict";
 
-const { bare } = require("./desk-whatsapp");
+const { bare, nameOf, wordsOf, sameName } = require("./desk-whatsapp");
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
@@ -18,6 +18,37 @@ const SHOT_MAX = 1280, SHOT_QUALITY = 85;
 // The part of WhatsApp's window where messages are seen (under its heading, over the box), and how a wheel turn moves them.
 const VIEW_TOP = 130, VIEW_BOTTOM = 110, WHEEL_PX = 100, VIEW_TRIES = 4, SETTLE_MS = 350;
 const LOOK_MS = 15000, FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300;
+// WhatsApp's search: its box, the headings over what it finds, and how long it may take.
+const SEARCH_BOX = /^search/i, OPEN_MS = 20000, FOUND_MS = 6000, CHAT_OPEN_MS = 5000;
+const HEADINGS = /^(?:chats?|contacts?(?: on whatsapp)?|groups?(?: in common)?|messages?|not in your contacts|other contacts|people)$/i;
+// Under these are people and groups; under "Messages" only words someone wrote, which name nobody.
+const PEOPLE = /^(?:chats?|contacts?(?: on whatsapp)?|groups?(?: in common)?|not in your contacts|other contacts|people)$/i;
+const WHEN = /^(?:\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?|yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})$/i;
+
+/** The people and groups in what WhatsApp's search lists (desk-native.cs ChatRows), in its order: { title, section,
+    bounds }. A row's title is its first words that aren't a time. Pure. */
+function found(rows) {
+  let section = "";
+  const out = [];
+  for (const row of rows || []) {
+    const texts = (row.texts || []).map(tidy).filter(Boolean), alone = texts.length <= 1 ? texts[0] || tidy(row.name) : "";
+    if (alone && HEADINGS.test(alone)) { section = alone; continue; }
+    if (section && !PEOPLE.test(section)) continue;
+    const title = texts.find((t) => !WHEN.test(t)) || tidy(row.name);
+    if (bare(title) && Array.isArray(row.bounds)) out.push({ title, section, bounds: row.bounds });
+  }
+  return out;
+}
+/** The one the user named among them: { row }, { many: [names] } or { none: true }. All its words have to be in the name
+    WhatsApp shows; the name exactly as saved wins over longer ones. The same name under two headings (a chat, and the
+    contact) is one person; twice under one heading, two people. Pure. */
+function pick(asked, list) {
+  const fits = list.filter((f) => sameName(asked, f.title)), exact = fits.filter((f) => wordsOf(f.title).length === wordsOf(asked).length);
+  const sure = exact.length ? exact : fits;
+  const people = sure.filter((f, i) => !sure.slice(0, i).some((g) => bare(nameOf(g.title)) === bare(nameOf(f.title)) && g.section !== f.section));
+  return people.length === 1 ? { row: people[0] } : people.length ? { many: people.map((f) => nameOf(f.title)) } : { none: true };
+}
+const inside = (b, [x, y, w, h]) => b[0] + b[2] / 2 >= x && b[0] + b[2] / 2 <= x + w && b[1] + b[3] / 2 >= y && b[1] + b[3] / 2 <= y + h;
 
 class WhatsAppWindow {
   /** helper: calls the native helper there (windows, chat_read, at, scroll, screenshot). desktop: its Desktop connector
@@ -43,8 +74,52 @@ class WhatsAppWindow {
   async part(handle, role, name) {
     const read = await this.desktop.read({ window_handle: handle });
     const part = read.elements.find((e) => role.test(e.role) && name.test(tidy(e.name)));
-    if (!part) throw new Error(`WhatsApp's ${name === SEND_BUTTON ? "Send button" : "message box"} wasn't found.`);
+    if (!part) throw new Error(`WhatsApp's ${name === SEND_BUTTON ? "Send button" : name === SEARCH_BOX ? "search box" : "message box"} wasn't found.`);
     return part;
+  }
+  /** WhatsApp in front: opened when it isn't, brought back when it is minimised. */
+  async show() {
+    const was = (await this.helper.call("windows")).find((w) => WHATSAPP.test(String(w.app)));
+    if (!was) await this.desktop.openApp({ name: "WhatsApp" });
+    else if (was.minimized) await this.desktop.window({ window_handle: String(was.handle), action: "restore" });
+    if (!await this.until(() => this.window(), OPEN_MS)) throw new Error(`WhatsApp didn't open ${this.where}.`);
+    return this.front();
+  }
+  /** Open the chat of the one person or group the user named, by WhatsApp's own search: { name } as WhatsApp shows it.
+      Nothing is opened when nobody fits, or more than one does; nor kept when the chat that opens has another name. */
+  async find(asked) {
+    const handle = await this.show();
+    const box = await this.part(handle, /edit/i, SEARCH_BOX);
+    await this.desktop.act({ element_id: box.id, action: "click" });
+    await this.inFront(handle);
+    await this.desktop.key({ keys: "ctrl+a" });
+    await this.inFront(handle);
+    await this.desktop.type({ text: asked });
+    // What it finds comes while it is typed: the same twice in a row is all of it.
+    let before = "", rows = [];
+    await this.until(async () => {
+      const win = await this.window();
+      rows = win ? await this.helper.call("chat_rows", { handle: Number(win.handle) }, LOOK_MS) : [];
+      const now = JSON.stringify(rows.map((r) => r.texts)), same = rows.length > 0 && now === before;
+      before = now;
+      return same;
+    }, FOUND_MS);
+    const choice = pick(asked, found(rows));
+    const done = async (why) => { await this.desktop.key({ keys: "escape" }).catch(() => {}); return new Error(why); };
+    if (choice.none) throw await done(`WhatsApp has no chat or contact called ${asked}. Nothing was sent: ask the user how it is saved in WhatsApp, or for the number.`);
+    if (choice.many) throw await done(`${choice.many.length} chats fit ${asked}: ${choice.many.join(", ")}. Nothing was sent: ask the user which one, or for the number.`);
+    const title = nameOf(choice.row.title), read = await this.desktop.read({ window_handle: handle });
+    const part = read.elements.find((e) => inside(e.bounds || [0, 0, 0, 0], choice.row.bounds) && bare(nameOf(e.name)) === bare(title))
+      || read.elements.find((e) => inside(e.bounds || [0, 0, 0, 0], choice.row.bounds) && (e.actions || []).includes("click"));
+    if (!part) throw await done(`${title} was found, but its row couldn't be clicked. Nothing was sent.`);
+    await this.inFront(handle);
+    await this.desktop.act({ element_id: part.id, action: "click" });
+    const chat = await this.until(async () => { const c = await this.chat({ reopen: false }).catch(() => null); return c && c.open && !c.own && bare(nameOf(c.to)) === bare(title) ? c : null; }, CHAT_OPEN_MS);
+    if (!chat) {
+      const shown = nameOf((await this.chat({ reopen: false }).catch(() => ({ to: "" }))).to) || "no chat";
+      throw new Error(`WhatsApp opened ${shown}, not ${title}. Nothing was sent.`);
+    }
+    return { name: title };
   }
   async until(look, ms) { for (const end = this.now() + ms; ;) { const v = await look(); if (v || this.now() > end) return v; await new Promise((r) => setTimeout(r, 150)); } }
 
@@ -143,4 +218,4 @@ class WhatsAppWindow {
   }
 }
 
-module.exports = { WhatsAppWindow, FILL_MS, SENT_MS };
+module.exports = { WhatsAppWindow, FILL_MS, SENT_MS, found, pick };
