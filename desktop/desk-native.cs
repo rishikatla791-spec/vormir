@@ -1142,10 +1142,18 @@ public static class VxDesk
     /* The messages of the WhatsApp chat that is open: who from, the words, the time. WhatsApp's parts name a message only
        "You:"; its words are in the raw tree under it. own: it is the user's chat with themselves, which WhatsApp's own
        heading says ("Message yourself"); the same words inside a message don't count. Looks only. */
-    const int CHAT_LAST = 16, CHAT_TEXT = 4000;
+    const int CHAT_LAST = 16, CHAT_MOST = 120, CHAT_TEXT = 4000;
+    // WhatsApp's line between days: "Today", "Yesterday", a weekday, a date.
+    static readonly System.Text.RegularExpressions.Regex DayLine = new System.Text.RegularExpressions.Regex(@"^(?:today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2} [a-z]+ \d{4}|[a-z]+ \d{1,2}, \d{4})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    /* days: 1 also gives the lines between days, in their place among the messages ({ day }), and where each is (y);
+       last: how many of the newest rows, up to CHAT_MOST. */
+    // Where a part is on the screen, top edge; none when it has no box there (scrolled out of the tree's view).
+    static int? TopOf(System.Windows.Rect r) { return r.IsEmpty || double.IsNaN(r.Y) || double.IsInfinity(r.Y) ? (int?)null : (int)r.Y; }
     static object ChatRead(D a)
     {
         var h = new IntPtr(Long(a, "handle"));
+        bool days = Int(a, "days", 0) == 1;
+        int last = Math.Max(1, Math.Min(Int(a, "last", CHAT_LAST), CHAT_MOST));
         if (h == IntPtr.Zero || !IsWindow(h)) throw new ArgumentException("No such window. List the windows again.");
         D answer = null;
         bool done = Within(8000, () =>
@@ -1166,16 +1174,36 @@ public static class VxDesk
             var raw = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeFilter = Automation.RawViewCondition, TreeScope = TreeScope.Subtree };
             raw.Add(AutomationElement.NameProperty); raw.Add(AutomationElement.ControlTypeProperty);
             var messages = new List<D>();
-            foreach (var row in rows.Skip(Math.Max(0, rows.Count - CHAT_LAST)))
+            var lines = new List<D>();
+            foreach (var row in rows.Skip(Math.Max(0, rows.Count - last)))
             {
                 var m = new D { { "from", "" }, { "time", "" }, { "media", false } };
                 var words = new List<string>();
                 try { Words(row.GetUpdatedCache(raw), m, words, 0); } catch (ElementNotAvailableException) { continue; }
                 string text = string.Join(" ", words).Trim();
                 m["text"] = text.Length > CHAT_TEXT ? text.Substring(0, CHAT_TEXT) : text;
+                var rb = row.Cached.BoundingRectangle;
                 // Where a picture is, so that it can be looked at.
-                if ((bool)m["media"]) { var rb = row.Cached.BoundingRectangle; m["bounds"] = new[] { (int)rb.X, (int)rb.Y, (int)rb.Width, (int)rb.Height }; }
+                if ((bool)m["media"]) m["bounds"] = new[] { (int)rb.X, (int)rb.Y, (int)rb.Width, (int)rb.Height };
+                int? top = TopOf(rb);
+                if (days && top.HasValue) m["y"] = top.Value;
+                // The rows stay in WhatsApp's own order; a line between days among them keeps its place.
                 if (((string)m["from"]).Length > 0) messages.Add(m);
+                else if (days && DayLine.IsMatch(text)) { var line = new D { { "day", text } }; if (top.HasValue) line["y"] = top.Value; messages.Add(line); lines.Add(line); }
+            }
+            // A line between days may also stand outside the rows of messages: it goes before the first row below it.
+            // One without a box on the screen can't be placed, so it is left out.
+            if (days)
+            {
+                foreach (var e in all.Where(e => e.Cached.ControlType == ControlType.Text && e.Cached.BoundingRectangle.Left >= at.Left - 2 && e.Cached.BoundingRectangle.Bottom < at.Top && DayLine.IsMatch((e.Cached.Name ?? "").Trim()) && !InMessage(e)))
+                {
+                    int? y = TopOf(e.Cached.BoundingRectangle);
+                    if (!y.HasValue || lines.Any(l => l.ContainsKey("y") && Math.Abs((long)(int)l["y"] - y.Value) < 20)) continue;
+                    var line = new D { { "day", e.Cached.Name.Trim() }, { "y", y.Value } };
+                    int i = messages.FindIndex(m => m.ContainsKey("y") && (int)m["y"] > y.Value);
+                    messages.Insert(i < 0 ? messages.Count : i, line);
+                    lines.Add(line);
+                }
             }
             object draft = Cached(box, ValuePattern.ValueProperty);
             answer = new D { { "open", true }, { "own", own }, { "to", box.Cached.Name }, { "draft", draft as string ?? "" }, { "messages", messages } };
