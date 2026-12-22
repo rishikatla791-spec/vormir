@@ -149,7 +149,10 @@
     const ease = 0.5 - 0.5 * Math.cos(Math.PI * p);        /* easeInOut — a smooth glide */
     const hx = sh.sx + sh.ux * sh.dist * ease;             /* head travels only `dist` */
     const hy = sh.sy + sh.uy * sh.dist * ease;
-    const alpha = Math.pow(Math.sin(Math.PI * p), 0.7);    /* smooth fade in and out */
+    const fin = clamp(p / 0.12, 0, 1);                     /* quick appear, no pop */
+    const appear = fin * fin * (3 - 2 * fin);              /* smoothstep the fade-in */
+    const decay = Math.pow(1 - p, 1.8);                    /* then dim smoothly to nothing */
+    const alpha = appear * decay;                          /* bright at first, fading to invisible */
     const tx = hx - sh.ux * sh.len, ty = hy - sh.uy * sh.len;
     const px = -sh.uy, py = sh.ux;                          /* perpendicular, for the taper */
 
