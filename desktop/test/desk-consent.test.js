@@ -491,7 +491,8 @@ test("a held WhatsApp conversation: only the very next short answer, in the same
   // Only once: the request after it stands alone.
   hold(); next("vishnu"); assert.equal(next("yes"), "yes");
   // Not a short answer: an unrelated request is never joined to it, however it names someone.
-  for (const other of ["summarize the page about priya", "reply to the mail from john", "chat with sam on whatsapp", "what is the weather?"]) { hold(); assert.equal(next(other), other, other); }
+  for (const other of ["summarize the page about priya", "reply to the mail from john", "chat with sam on whatsapp", "what is the weather?",
+    "email priya the report", "call priya", "ok never mind", "actually forget it", "yes but not now", "send it to priya"]) { hold(); assert.equal(next(other), other, other); }
   // And not after something else came first.
   hold(); next("what time is it"); assert.equal(next("vishnu"), "vishnu");
   // Another chat in Vormir, or ten minutes later: not carried on.
@@ -500,7 +501,11 @@ test("a held WhatsApp conversation: only the very next short answer, in the same
   // "No", "wait", "never mind", "forget it" drop it, also said in the same request.
   for (const no of ["no", "wait", "cancel it", "stop", "never mind", "forget it"]) { hold(); next(no); assert.equal(c.heldTalk(), null, no); }
   hold(); c.end(); c.said("vishnu"); c.said("never mind"); assert.equal(c.talkWords(7), "never mind");
+  // Once the next request is over, the held one is gone: switching the lock off later brings nothing back.
+  hold(); next("what is the weather"); c.end(); assert.equal(c.heldTalk(), null);
   // An answer that still leaves a question holds what was asked first again, no longer than at first.
+  // Held by the lock, the answer stays with it: switching the lock off doesn't ask for the name again.
+  hold(); c.holdTalk(next("vishnu"), { locked: true, chatId: 7 }); assert.equal(c.takeHeldTalk({ locked: true }).text, `${asked}\nvishnu`);
   hold(); t += 4 * 60000; const joined = next("vishnu"); c.holdTalk(joined, { chatId: 7 });
   assert.equal(next("vishnu kumar"), `${asked}\nvishnu kumar`);
   hold(); t += 9 * 60000; c.holdTalk(next("vishnu"), { chatId: 7 }); t += 2 * 60000;

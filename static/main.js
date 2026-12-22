@@ -2458,7 +2458,7 @@ el.composer.addEventListener("submit", async (e) => {
       autosize();
       await keepInstant({ text, reply: quick.reply, ms: quick.ms });
       // The lock "only me" was switched off just after it held back a WhatsApp conversation the user asked for.
-      if (quick.resume) { if (Number.isInteger(quick.resumeChat) && quick.resumeChat !== state.chatId) await selectChat(quick.resumeChat); await sendMessage(quick.resume, []); }
+      if (quick.resume) await resumeIn(quick.resumeChat, quick.resume);
     } else await sendMessage(text, files, { note: quick.note });
   } finally {
     submitting = false;
@@ -2572,6 +2572,16 @@ async function sendUnseen(chatId, message, follow = false) {
 }
 /* A message from the desktop app's bar (vormir-desktops.js): into the running reply, or
    as a new one. What is half-written in this page's own box stays there. */
+/* To the chat a held request belongs to, but not when files wait to be sent here: leaving would throw them away. */
+async function leaveFor(chatId) {
+  if (attach.pending.length) { toast("Send or remove the files waiting here first, then ask again in the chat where you asked for it.", { kind: "info", timeout: 8000 }); return false; }
+  await selectChat(chatId);
+  return true;
+}
+async function resumeIn(chatId, text) {
+  if (Number.isInteger(chatId) && chatId !== state.chatId && !await leaveFor(chatId)) return;
+  await sendMessage(text, []);
+}
 /* inChat: a request that belongs to one chat (a WhatsApp conversation held back there): it is opened first. */
 async function askFromBar(text, note = "", inChat = null) {
   await keeping;
@@ -2579,7 +2589,9 @@ async function askFromBar(text, note = "", inChat = null) {
   submitting = true;
   const draft = el.input.value;
   try {
-    if (Number.isInteger(inChat) && inChat !== state.chatId) await selectChat(inChat);
+    if (Number.isInteger(inChat) && inChat !== state.chatId) {
+      if (!await leaveFor(inChat)) return false;
+    }
     if (state.turn && state.turn.chatId === state.chatId) return await sendFollowUp(text);
     return await sendMessage(text, [], { note });
   } finally {

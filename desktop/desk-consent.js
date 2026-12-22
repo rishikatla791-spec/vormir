@@ -142,9 +142,12 @@ function names(who, there) {
 const MOST = 25, DELETES = 2;                  // a delete and the "Are you sure?" after it
 const ANSWER_WITHIN_MS = 10 * 60000;
 const WHATSAPP = /whats ?app/i;
-// What answers a question about a held conversation: a name, a number, a yes. Nothing longer.
+// What answers a question about a held conversation: a yes, or a name or a number, nothing more. Not a new request ("email
+// priya the report"): none of its words may be one that asks for something, and nothing in it may take the ask back.
 const SHORT_ANSWER = 4, AN_ANSWER = /^[\p{L}\p{M}\d\s.,'+!-]+$/u;
 const DROPPED = /^(?:never ?mind|forget (?:it|that|about it)|leave it|no thanks?|not now)\b/i;
+const YES = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|go ahead|do it|haa?n?|avunu|sare|ha)(?:[\s,.!]+(?:yes|ok(?:ay)?|sure|go ahead|do it|please|plz|thanks?))*[\s.!]*$/i;
+const NOT_AN_ANSWER = /\b(?:no|not|nope|never|cancel|stop|wait|forget|don'?t|leave|later|mind|email|e-?mail|mail|send|sent|message|text|call|ring|post|share|forward|delete|remove|open|close|read|write|reply|tell|ask|show|find|search|play|buy|pay|book|schedule|remind|summari[sz]e|summary|report|file|photo|photos|picture|document|page|link|the|a|an|to|about|for|from|of|and|then|also|instead|what|who|why|how|when|where|is|are|can|could|please|my|me|his|her|their|our|your)\b/i;
 
 class Consent {
   /** onlyMe(): may messages go to the user only (desk-only-me.js)? */
@@ -172,7 +175,8 @@ class Consent {
     Object.assign(this, { text: s, wish: next, held: null });
   }
   /** The request was answered, or stopped. What was held back can still be answered by the very next message. */
-  end() { if (this.wish) { this.last = this.wish; this.wish = null; } }
+  // A held conversation is for the very next request only: once that is over, it is gone.
+  end() { if (this.wish) { this.last = this.wish; this.wish = null; } this.talkFor = null; }
   /* A conversation on WhatsApp the user asked for in a chat of Vormir (chatId) that couldn't begin yet, for something
      only they can answer: their lock "only me" (locked), a missing name, two people who fit. Only their very next
      request may carry it on, in the same chat, and only by a short answer ("vishnu", "yes go ahead"); or switching the
@@ -180,11 +184,12 @@ class Consent {
   holdTalk(text, { locked = false, chatId = null } = {}) {
     // An answer that still left something to ask: what was asked first is held again, as long as at first, never longer.
     const j = this.talkJoined;
-    this.talkHeld = j && j.joined === text ? { ...j.held, locked: !!locked } : { text: String(text || ""), locked: !!locked, chatId, at: this.now() };
+    // Held by the lock, the answer is kept with it, so that switching the lock off doesn't ask for it again.
+    this.talkHeld = j && j.joined === text ? { ...j.held, text: locked ? j.joined : j.held.text, locked: !!locked } : { text: String(text || ""), locked: !!locked, chatId, at: this.now() };
   }
   _fresh(h) { return h && h.text && this.now() - h.at < ANSWER_WITHIN_MS ? h : null; }
   /** What the lock held back, for switching it off to begin: { text, chatId }, or null. */
-  heldTalk({ locked = false } = {}) { const h = this._fresh(this.talkFor) || this._fresh(this.talkHeld); return h && (!locked || h.locked) ? h : null; }
+  heldTalk({ locked = false } = {}) { const h = this._fresh(this.talkHeld) || this._fresh(this.talkFor); return h && (!locked || h.locked) ? h : null; }
   takeHeldTalk(opts) { const h = this.heldTalk(opts); if (h) this.dropTalk(); return h; }
   dropTalk() { this.talkHeld = null; this.talkFor = null; this.talkJoined = null; }
   /** The user's own words that ask for a conversation on WhatsApp in chat chatId: this request's, joined to the held one
@@ -192,7 +197,8 @@ class Consent {
   talkWords(chatId = null) {
     if (!this.wish || this.wish.overheard) return "";
     const h = this._fresh(this.talkFor), s = this.text;
-    const answers = !!h && h.chatId === chatId && h.text !== s && !WHATSAPP.test(s) && s.split(/\s+/).length <= SHORT_ANSWER && AN_ANSWER.test(s);
+    const short = s.trim().split(/\s+/).length <= SHORT_ANSWER && AN_ANSWER.test(s);
+    const answers = !!h && h.chatId === chatId && h.text !== s && !WHATSAPP.test(s) && short && (YES.test(s.trim()) || !NOT_AN_ANSWER.test(s));
     if (!answers) return s;
     const joined = `${h.text}\n${s}`;
     this.talkJoined = { joined, held: h };

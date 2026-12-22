@@ -330,6 +330,7 @@ function stopDesktop(why) {
   connectors.watches.clear();
   connectors.desktop.stop(why);
   connectors.talkHere.stop("Desktop was switched off.");
+  connectors.consent.dropTalk();
   syncStopKey();
   if (win && !win.isDestroyed()) send("connector:desktop-stopped", { why });
 }
@@ -365,7 +366,9 @@ function taskOver({ title, body, chatId }) {
 /* The user's own words switched the lock "only me" off (desk-talk.js only_me): a WhatsApp conversation it held back just
    before begins now, in the chat in Vormir where they asked for it. Not when anything else was done. */
 function resumed(r, offsBefore) {
-  if (!r.handled || connectors.onlyMe.on || (connectors.onlyMe.offs || 0) === offsBefore) return r;
+  if (!r.handled) return r;
+  // Anything else done at once is the next request: what was held is gone.
+  if (connectors.onlyMe.on || (connectors.onlyMe.offs || 0) === offsBefore) { connectors.consent.dropTalk(); return r; }
   const again = connectors.consent.takeHeldTalk({ locked: true });
   return again ? { ...r, reply: `${r.reply} Now doing what you asked before.`, resume: again.text, resumeChat: again.chatId } : r;
 }
