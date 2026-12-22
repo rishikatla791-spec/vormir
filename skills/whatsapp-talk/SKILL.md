@@ -1,6 +1,6 @@
 ---
 name: whatsapp-talk
-description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, or read or sum up a chat on WhatsApp, and before every whatsapp_talk or whatsapp_read call.
+description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself or waits for the other person to write first; sends one message; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, send a message, or read or sum up a chat on WhatsApp, and before every whatsapp_talk, whatsapp_send or whatsapp_read call.
 ---
 
 # Chatting on WhatsApp
@@ -17,10 +17,20 @@ Never open, read, poll or write in WhatsApp yourself for a conversation. Call `w
 | "chat with me on WhatsApp", "let's have a convo in my whatsapp" | `{"action": "start"}` (add `phone` if they gave their own number) |
 | "open WhatsApp, search for Vishnu and start a conversation" | `{"action": "start", "contact_name": "Vishnu", "owner_name": "<the user's first name, if you know it>"}`: Vormir finds Vishnu with WhatsApp's own search. No number needed |
 | "chat with Vishnu 98765 43210 on WhatsApp" | the same, with `"contact_phone": "98765 43210"` as the user wrote it: then Vormir opens the chat by the number and checks the name |
+| "wait till Vishnu messages me, then chat with him", "answer Sam when he writes" | the same with `"wait_first": true`: Vormir writes nothing until they write; its first answer says who is answering |
 | "stop the WhatsApp chat" | `{"action": "stop"}` |
 
+**One message is not a conversation.** "Send Vishnu a WhatsApp message: I'll be late", "tell Amma on WhatsApp I
+reached", "vishnu ki whatsapp lo late ga vastha ani pampu": call `whatsapp_send` once, with `contact_name`, `text` and
+`owner_name`. `contact_name` is whom it goes to ("send Vishnu", "to Vishnu", "Vishnu ki"), never a name inside the
+message. Put the part of the user's words that is the message in `text`, unchanged, in their language and script: then
+it goes as it is. Anything you reworded ("Tell him politely I'm late") goes signed as Vormir's. One message a request,
+one line, at most 1000 characters. If Vormir says Send was pressed but it may have gone, never send it again: tell the
+user to look at the chat.
+Never from a request that asks to read or sum up a chat ("tell me what Vishnu said" reads), never when they said not to.
+
 - `first_message`: a few friendly words Vormir asks after saying who it is. If the user named a topic, ask about it.
-- Vormir sends the first message itself. You don't write a greeting yourself.
+- Vormir sends the first message itself (or, with `wait_first`, the introduction). You don't write a greeting yourself.
 - Then tell the user in one sentence that it has begun. Nothing more.
 - **Never ask twice.** When Vormir asked the user one thing (which of two people, the name, a yes), their very next
   message in the same chat, if it is only that short answer ("vishnu kumar", "yes"), is enough: call `whatsapp_talk`
@@ -52,7 +62,8 @@ Never open, read, poll or write in WhatsApp yourself for a conversation. Call `w
    ("bye vormir"). Never pose as the user, never hide that you are an AI. If asked how it works, say so truthfully.
 
 **Starting and stopping**
-7. Vormir begins with its own first message; the person doesn't have to write first.
+7. Vormir begins with its own first message, unless the user asked it to wait for the person (`wait_first`): then it
+   writes nothing until they write, and its first answer (even a goodbye) says it is Vormir, an AI answering for the user.
 8. It ends when stop or bye is written there (after one short goodbye), when the user presses Stop or switches Desktop
    off, after an hour of silence, when the chat can't be seen for a minute, or when more answers go out than people
    write (something would be answering itself). Another person may end it in any words: "stop messaging me",
