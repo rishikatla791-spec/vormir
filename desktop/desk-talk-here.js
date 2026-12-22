@@ -12,6 +12,8 @@
 const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn, fullName, sameFull } = require("./desk-whatsapp");
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
 const { asHelios } = require("./desk-consent");
+const { asksRead } = require("./desk-whatsapp-read");
+const { digits, withCountry, numbersIn } = require("./desk-whatsapp-numbers");
 
 const BEGIN_MS = 60000;                  // how long the page may take to send a message
 const THINK_MS = 15 * 60000;             // an answer that takes longer is given up
@@ -25,13 +27,6 @@ const NOT_SAID = (name) => `The user's own words don't name ${name}. Give contac
 // Something only the user can answer: held for their answer (desk-consent.js holdTalk), so it isn't asked twice.
 const asking = (why) => Object.assign(new Error(why), { ask: true });
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
-const LOCAL_DIGITS = 10, INDIA = "91";
-
-const digits = (s) => String(s || "").replace(/\D/g, "");
-const withCountry = (s) => { const n = digits(s); return n.length === LOCAL_DIGITS ? `${INDIA}${n}` : n; };
-// The numbers in what the user wrote, each whole: "+1 98765 43210" is not "98765 43210".
-const PHONES = /\+?\d[\d\s().-]{6,}\d/g;
-const numbersIn = (said) => (String(said).match(PHONES) || []).map(withCountry);
 
 class TalkHere {
   /** desktop: the user's Desktop connector; helper: its native helper; quick: opens a chat by number; consent: what the
@@ -56,6 +51,8 @@ class TalkHere {
   async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "" }) {
     const said = String(words || "");
     if (overheard || !wantsTalk(said)) throw new Error("The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+    // Reading is the safe one: a request that reads a chat ("summarise today's chat") never starts a conversation.
+    if (this.consent.readOnly || asksRead(said)) throw new Error("This request asked to read WhatsApp, so no conversation is started from it. Give the user what was read; they can ask for a conversation in a new message.");
     if (!this.desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar.");
     if (!Number.isInteger(chatId) || chatId <= 0) throw new Error("Vormir doesn't know which of its chats asked for this. Ask the user to ask again in Vormir.");
     this.stop("A new conversation began.");

@@ -97,6 +97,11 @@ test("it begins only when the user's own words in Vormir ask for it, in their ow
   await assert.rejects(here(t).h.start({ chatId: 7, words: "chat with me on whatsapp", overheard: true }), /didn't ask/);
   await assert.rejects(here(t, { own: false }).h.start({ chatId: 7, words: "chat with sam on whatsapp" }), /never with other people/);
   await assert.rejects(here(t).h.start({ chatId: null, words: "chat with me on whatsapp" }), /which of its chats/);
+  // A request that reads a chat never starts a conversation, whatever Helios is led to call.
+  const r = here(t);
+  for (const words of ["go to vishnu's whatsapp chat and summarise today's chat", "read my whatsapp chat with sam and reply"]) await assert.rejects(r.h.start({ chatId: 7, words }), /asked to read WhatsApp/, words);
+  r.h.consent.readOnly = true;
+  await assert.rejects(r.h.start({ chatId: 7, words: "chat with me on whatsapp" }), /asked to read WhatsApp/);
   const off = here(t);
   off.desktop.enabled = false;
   await assert.rejects(off.h.start({ chatId: 7, words: "chat with me on whatsapp" }), /Desktop is switched off/);
