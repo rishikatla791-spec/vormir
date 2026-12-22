@@ -39,8 +39,8 @@
   desk.desktop.onState(render);
   desk.desktop.state().then(render).catch(() => {});
   // Written on WhatsApp, in a conversation held on this desktop (desktop/desk-talk-here.js): into its chat here.
-  desk.desktop.onTalkSay(async ({ id, chatId, text, pictures = [], unseen = 0 }) => {
-    try { await desk.desktop.talkBegan({ id, ...(await window.vormirChats.sayFromWhatsApp(chatId, text, { pictures, unseen })) }); }
+  desk.desktop.onTalkSay(async ({ id, chatId, text, from = "", pictures = [], unseen = 0 }) => {
+    try { await desk.desktop.talkBegan({ id, ...(await window.vormirChats.sayFromWhatsApp(chatId, text, { from, pictures, unseen })) }); }
     catch (err) { desk.desktop.talkRefused(id, (err && err.message) || "it couldn't be sent"); }
   });
   desk.desktop.onStopped((e) => toast(`Desktop is off: ${(e && e.why) || "Helios stopped"}.`));
