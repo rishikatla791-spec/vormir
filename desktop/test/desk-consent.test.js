@@ -478,3 +478,68 @@ test("only me: the own chat is still known when its messages are scrolled", asyn
   await assert.rejects(apart.press("Send"), /only sends messages to the user/);
 });
 
+
+/* A conversation on WhatsApp that couldn't begin yet is carried on by the user's very next words: they answered the
+   question about it, so it isn't asked a second time. */
+test("a held WhatsApp conversation: the next words carry it on, once and not for long", () => {
+  let t = 0;
+  const c = new Consent({ now: () => t });
+  const asked = "open whatsapp and search for vishnu 98765 43210 send message and start conversation with him";
+  c.said(asked);
+  assert.equal(c.talkWords(), asked);
+  c.holdTalk(asked, { locked: true });
+  c.end();
+  // Only the name, or only a yes: the request it answers counts with it.
+  c.said("vishnu");
+  assert.equal(c.talkWords(), `${asked}\nvishnu`);
+  c.end();
+  c.said("yes go ahead");
+  assert.equal(c.talkWords(), `${asked}\nyes go ahead`);
+  c.end();
+  // A request of its own about WhatsApp stands by itself.
+  c.said("chat with sam 98765 00000 on whatsapp");
+  assert.equal(c.talkWords(), "chat with sam 98765 00000 on whatsapp");
+  c.end();
+  // "No", "wait", "cancel" take it back: nothing is carried on after that.
+  for (const no of ["no", "wait", "cancel it", "stop"]) {
+    c.holdTalk(asked);
+    c.said(no);
+    assert.equal(c.talkWords(), no, no);
+    c.end();
+    c.said("vishnu");
+    assert.equal(c.talkWords(), "vishnu", `after ${no}`);
+    c.end();
+  }
+  // Ten minutes later it is forgotten.
+  c.holdTalk(asked);
+  t += 10 * 60000;
+  c.said("vishnu");
+  assert.equal(c.talkWords(), "vishnu");
+  c.end();
+  // What was heard in hands-free, or written on WhatsApp, carries nothing on.
+  c.holdTalk(asked);
+  c.said("vishnu", { overheard: true });
+  assert.equal(c.talkWords(), "");
+  c.end();
+  c.said("vishnu", { overheard: "whatsapp" });
+  assert.equal(c.talkWords(), "");
+});
+
+test("a held WhatsApp conversation: switching the lock off brings back only what the lock held", () => {
+  let t = 0;
+  const c = new Consent({ now: () => t });
+  c.holdTalk("chat with sam 98765 00000 on whatsapp");
+  assert.equal(c.heldTalk({ locked: true }), "");
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
+  assert.equal(c.heldTalk({ locked: true }), "chat with sam 98765 00000 on whatsapp");
+  // Taken once: it isn't brought back a second time.
+  assert.equal(c.takeHeldTalk({ locked: true }), "chat with sam 98765 00000 on whatsapp");
+  assert.equal(c.heldTalk(), "");
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
+  t += 10 * 60000;
+  assert.equal(c.takeHeldTalk({ locked: true }), "");
+  // Begun: nothing is held any more.
+  c.holdTalk("chat with sam 98765 00000 on whatsapp", { locked: true });
+  c.talkBegan();
+  assert.equal(c.heldTalk(), "");
+});

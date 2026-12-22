@@ -141,10 +141,11 @@ function names(who, there) {
 
 const MOST = 25, DELETES = 2;                  // a delete and the "Are you sure?" after it
 const ANSWER_WITHIN_MS = 10 * 60000;
+const WHATSAPP = /whats ?app/i;
 
 class Consent {
   /** onlyMe(): may messages go to the user only (desk-only-me.js)? */
-  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
+  constructor({ now = () => Date.now(), onlyMe = () => false } = {}) { Object.assign(this, { now, onlyMe, text: "", wish: null, last: null, held: null, talkHeld: null, done: { send: 0, remove: 0 }, looked: false, names: new Map() }); }
 
   /** The user's own words, as they are sent. More of them while it is being answered add to the request; "don't" and
       "wait" take it back. overheard: from hands-free, where anyone could have said it. */
@@ -161,12 +162,27 @@ class Consent {
       const keep = (what, no) => (back || no.test(s) ? false : next[what] || was[what]);
       next = { ...next, send: keep("send", NOT_YET), remove: keep("remove", NOT_DELETE), who: [...new Set([...was.who, ...next.who])], where: [...new Set([...was.where, ...next.where])], many: next.many || was.many, manyGone: next.manyGone || was.manyGone };
     }
+    if (TAKEN_BACK.test(s)) this.talkHeld = null;
     if (!open || next.yes) this.done = { send: 0, remove: 0 };
     if (!open) this.looked = false;
     Object.assign(this, { text: s, wish: next, held: null });
   }
   /** The request was answered, or stopped. What was held back can still be answered by the very next message. */
   end() { if (this.wish) { this.last = this.wish; this.wish = null; } }
+  /* A conversation on WhatsApp the user asked for that couldn't begin yet: because of their lock "only me" (locked), or
+     because something was missing. Their very next words carry it on: "vishnu", "yes", or switching the lock off. So
+     what they answer isn't asked a second time. "No", "wait" or ten minutes end it. */
+  holdTalk(text, { locked = false } = {}) { this.talkHeld = { text: String(text || ""), locked: !!locked, at: this.now() }; }
+  heldTalk({ locked = false } = {}) { const h = this.talkHeld; return h && h.text && this.now() - h.at < ANSWER_WITHIN_MS && (!locked || h.locked) ? h.text : ""; }
+  takeHeldTalk(opts) { const text = this.heldTalk(opts); if (text) this.talkHeld = null; return text; }
+  talkBegan() { this.talkHeld = null; }
+  /** The user's own words that ask for a conversation on WhatsApp: this request's, and the one they are answering, when
+      it is about one that was held. Nothing that was overheard. */
+  talkWords() {
+    if (!this.wish || this.wish.overheard) return "";
+    const held = WHATSAPP.test(this.text) ? "" : this.heldTalk();
+    return held && held !== this.text ? `${held}\n${this.text}` : this.text;
+  }
   /** A number's chat carries a name in the app. */
   knows(phone, name) { if (digits(phone) && plain(name)) this.names.set(digits(phone).slice(-10), plain(name)); }
 
