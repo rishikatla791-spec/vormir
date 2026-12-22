@@ -94,10 +94,10 @@
     if (enabled) desk.desktop.asked().catch(() => {});
   }, { capture: true });
 
-  desk.desktop.onAsk(async ({ text, note }) => {
+  desk.desktop.onAsk(async ({ text, note, chat }) => {
     stopEarly = false;
     report("thinking");
-    const sent = await window.vormirChats.ask(String(text), String(note || "")).catch(() => false);
+    const sent = await window.vormirChats.ask(String(text), String(note || ""), Number.isInteger(chat) ? chat : null).catch(() => false);
     if (!sent) report("failed", "That wasn't sent. Open Vormir and try again.");
   });
   desk.desktop.onHalt(() => {

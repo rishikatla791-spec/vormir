@@ -320,7 +320,7 @@ function keepAwake(yes) {
 }
 function setDesktop(on) {
   const state = connectors.desktop.setEnabled(on === true);
-  if (on !== true) { connectors.instant.halt(); connectors.voice.stop(); connectors.watches.clear(); }
+  if (on !== true) { connectors.instant.halt(); connectors.voice.stop(); connectors.watches.clear(); connectors.consent.dropTalk(); }
   syncStopKey();
   return state;
 }
@@ -362,10 +362,12 @@ function taskOver({ title, body, chatId }) {
 }
 /* The user switched their lock "only me" off right after it held back a WhatsApp conversation they had asked for: that
    begins now, as they asked it, without asking them again. */
-function resumed(r, wasLocked) {
-  if (!r.handled || !wasLocked || connectors.onlyMe.on) return r;
+/* The user's own words switched the lock "only me" off (desk-talk.js only_me): a WhatsApp conversation it held back just
+   before begins now, in the chat in Vormir where they asked for it. Not when anything else was done. */
+function resumed(r, offsBefore) {
+  if (!r.handled || connectors.onlyMe.on || (connectors.onlyMe.offs || 0) === offsBefore) return r;
   const again = connectors.consent.takeHeldTalk({ locked: true });
-  return again ? { ...r, reply: `${r.reply} Now doing what you asked before.`, resume: again } : r;
+  return again ? { ...r, reply: `${r.reply} Now doing what you asked before.`, resume: again.text, resumeChat: again.chatId } : r;
 }
 async function askHelios(text, { heard = false } = {}) {
   const elsewhere = ownTask(text);
@@ -394,8 +396,8 @@ async function askHelios(text, { heard = false } = {}) {
   if (!connectors.desktop.enabled) return;
   // What a ready-made function does (desk-instant.js) is over before Helios would have read it.
   if (busy) connectors.recipes.begin(null);               // its words lean on what is being done
-  const locked = connectors.onlyMe.on;
-  const quick = busy || halts !== before ? { handled: false } : resumed(await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null }), locked);
+  const offs = connectors.onlyMe.offs || 0;
+  const quick = busy || halts !== before ? { handled: false } : resumed(await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null }), offs);
   if (halts !== before) { connectors.desktop.turn("idle"); return; }
   const took = { text, heard: heard ? connectors.voice.took : 0 };
   if (quick.handled) {
@@ -403,7 +405,7 @@ async function askHelios(text, { heard = false } = {}) {
     asking = null;
     turnChanged("done", quick.reply);
     send("desktop:did", { text, reply: quick.reply, ms: quick.ms });
-    if (quick.resume) await askHelios(quick.resume);
+    if (quick.resume) send("desktop:ask", { text: quick.resume, note: "", chat: quick.resumeChat });
     return;
   }
   keepAwake(true);
@@ -443,6 +445,7 @@ function haltDesktop() {
   connectors.voice.cancel();
   connectors.desktop.halt();
   connectors.talkHere.stop("You pressed Stop.");
+  connectors.consent.dropTalk();
   if (hands) connectors.desktop.say("Stopped. Hands-free is off.");
   // Stopping ends the helper, which watches the talk key: have it back before the next press.
   connectors.helper.start().catch(() => {});
@@ -493,8 +496,8 @@ function wireIpc() {
   on("desktop:instant", async (text) => {
     const said = String(text), free = connectors.desktop.enabled && (!connectors.desktop.thinking || connectors.instant.running);
     if (!free) connectors.recipes.begin(null);
-    const locked = connectors.onlyMe.on;
-    const r = free ? resumed(await connectors.instant.handle(said, { from: "chat" }), locked) : { handled: false };
+    const offs = connectors.onlyMe.offs || 0;
+    const r = free ? resumed(await connectors.instant.handle(said, { from: "chat" }), offs) : { handled: false };
     return r.handled ? r : { ...r, note: [r.note, await connectors.context(said)].filter(Boolean).join("\n") };
   });
   // Every message the user sends, as they wrote it: the only thing that can allow Helios to send or delete.

@@ -13,7 +13,8 @@ const TALK = {
     this.desktop.setOnly(app ? { app, name } : null);
     return app ? `From now on I only see and use ${name}. Say "use all apps" to end that.` : "I can use every app again.";
   },
-  async only_me({ on }) { return this.onlyMe.set(on); },
+  // Counted when the user's own words switch it off: a conversation it held back may then begin (main.js resumed).
+  async only_me({ on }) { const r = await this.onlyMe.set(on); if (!on) this.onlyMe.offs = (this.onlyMe.offs || 0) + 1; return r; },
   async again({ less }, { before }) {
     const last = this.scrolled;
     if (before || !last || Date.now() - last.at > AGAIN_MS) throw new Error("There is nothing recent to do again.");

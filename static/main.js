@@ -2458,7 +2458,7 @@ el.composer.addEventListener("submit", async (e) => {
       autosize();
       await keepInstant({ text, reply: quick.reply, ms: quick.ms });
       // The lock "only me" was switched off just after it held back a WhatsApp conversation the user asked for.
-      if (quick.resume) await sendMessage(quick.resume, []);
+      if (quick.resume) { if (Number.isInteger(quick.resumeChat) && quick.resumeChat !== state.chatId) await selectChat(quick.resumeChat); await sendMessage(quick.resume, []); }
     } else await sendMessage(text, files, { note: quick.note });
   } finally {
     submitting = false;
@@ -2572,12 +2572,14 @@ async function sendUnseen(chatId, message, follow = false) {
 }
 /* A message from the desktop app's bar (vormir-desktops.js): into the running reply, or
    as a new one. What is half-written in this page's own box stays there. */
-async function askFromBar(text, note = "") {
+/* inChat: a request that belongs to one chat (a WhatsApp conversation held back there): it is opened first. */
+async function askFromBar(text, note = "", inChat = null) {
   await keeping;
   if (submitting) return false;
   submitting = true;
   const draft = el.input.value;
   try {
+    if (Number.isInteger(inChat) && inChat !== state.chatId) await selectChat(inChat);
     if (state.turn && state.turn.chatId === state.chatId) return await sendFollowUp(text);
     return await sendMessage(text, [], { note });
   } finally {
