@@ -56,7 +56,7 @@ function here(t, { own = true, open = true, them = "", lock = true, people = [],
     },
   };
   // them: the name WhatsApp shows for a number the user names; else every number opens their own chat.
-  const quick = { whatsapp: async ({ phone }) => { log.opened.push(phone); chat.open = true; chat.own = !them; const was = chat.to; if (them) chat.to = `Type a message to ${them}`; return { ready: !chat.already && was !== chat.to }; } };
+  const quick = { whatsapp: async ({ phone }) => { log.opened.push(phone); chat.open = true; chat.own = !them; const was = chat.to; if (them) chat.to = `Type a message to ${them}`; const ready = !chat.already && was !== chat.to; return { ready, same: !ready }; } };
   const consent = new Consent({ onlyMe: () => lock });
   const h = new TalkHere({ desktop, helper, quick, consent, say: (m) => log.said.push(m), halt: (q) => log.halted.push(q), notify: (n) => log.told.push(n), beginMs: 1e6, thinkMs: 1e6 });
   h.talk.every = 1e6; h.talk.more = 0;
@@ -276,6 +276,12 @@ test("with someone else: their chat may be open already; a different one that st
   y.h.wa.quick = { whatsapp: async () => ({ ready: false }) };
   await assert.rejects(y.h.start(ASKS_SAM), /didn't open/);
   assert.deepEqual(y.chat.first, []);
+  // The link left another chat in front, with a name that only begins like theirs: refused too.
+  const z = here(t, { them: "Sam", lock: false });
+  z.chat.own = false; z.chat.to = "Type a message to Sam Rao";
+  z.h.wa.quick = { whatsapp: async () => ({ ready: false, same: true }) };
+  await assert.rejects(z.h.start(ASKS_SAM), /didn't open/);
+  assert.deepEqual(z.chat.first, []);
 });
 
 test("with someone else: no tool while an answer is written, and the lock switched on again ends it", async (t) => {

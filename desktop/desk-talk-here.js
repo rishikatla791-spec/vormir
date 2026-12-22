@@ -13,7 +13,7 @@ const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, named
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
 const { asHelios } = require("./desk-consent");
 const { asksRead } = require("./desk-whatsapp-read");
-const { digits, withCountry, numbersIn } = require("./desk-whatsapp-numbers");
+const { digits, withCountry, numbersIn, openNumber } = require("./desk-whatsapp-numbers");
 
 const BEGIN_MS = 60000;                  // how long the page may take to send a message
 const THINK_MS = 15 * 60000;             // an answer that takes longer is given up
@@ -48,7 +48,7 @@ class TalkHere {
       phone: their own number, to open their chat when another one is open. contact: { phone, name } of the person they
       named, for a conversation with them instead; owner: the user's name, said in Vormir's first message to them.
       first: what Vormir asks in its first message. */
-  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "" }) {
+  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "", waitFirst = false }) {
     const said = String(words || "");
     if (overheard || !wantsTalk(said)) throw new Error("The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
     // Reading is the safe one: a request that reads a chat ("summarise today's chat") never starts a conversation.
@@ -65,7 +65,7 @@ class TalkHere {
     this.contact = them;
     // Their own chat isn't opened again by itself here: on their desktop another one is open because they opened it.
     // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
-    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, contact: them && { name: them.name, full: them.full, owner } }));
+    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, waitFirst: waitFirst === true, contact: them && { name: them.name, full: them.full, owner } }));
     this.desktop.say(them ? `Chatting with ${them.name} on WhatsApp. They end it by writing bye vormir.` : STARTED);
     return state;
   }
@@ -93,15 +93,7 @@ class TalkHere {
     this.wa.wrong = `the chat with ${name} isn't the one that is open.`;
     return { name, full, phone: number };
   }
-  async _byNumber(number, asked) {
-    const opened = await this.wa.quick.whatsapp({ phone: number });
-    const chat = await this.wa.chat({ reopen: false });
-    const name = nameOf(chat.to);
-    // Not "opened": it was the chat open already, which only its name can tell.
-    if (!chat.open || chat.own || !bare(name) || (!(opened && opened.ready) && !sameName(asked, name))) throw new Error(`The chat with +${number} didn't open: the number may not be on WhatsApp. Nothing was sent.`);
-    if (!sameName(asked, name)) throw asking(`WhatsApp shows +${number} as ${name}, not ${asked}. Nothing was sent: ask the user whether ${name} is the one they meant.`);
-    return { name, full: fullName(chat.to) };
-  }
+  _byNumber(number, asked) { return openNumber(this.wa, number, asked); }
   stop(why = "") { this.talk.stop(why); this._cut(why || "You stopped it."); }
 
   /* --- an answer, from the chat in Vormir ---------------------------------------- */
