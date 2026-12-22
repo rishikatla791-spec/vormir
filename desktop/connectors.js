@@ -617,15 +617,20 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       // open it too. With Desktop off it takes place there, never in the user's way.
       case "whatsapp_talk": {
         if (args.action === "stop") { const was = talkHere.on || own.talk.on; talkHere.stop(); own.endTalk(); return text(was ? "The conversation on WhatsApp has ended." : "There was none."); }
-        if (!consent.wish || consent.wish.overheard || !/whats ?app/i.test(consent.text)) throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+        // Their words now, and the ones they answer when a conversation they asked for was held back just before.
+        const words = consent.talkWords();
+        if (!/whats ?app/i.test(words)) throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
         const contact = args.contact_phone ? { phone: String(args.contact_phone), name: String(args.contact_name || "") } : null;
-        if (contact && !desktop.enabled) throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on in Vormir's title bar, then ask again.");
+        if (contact && !desktop.enabled) { consent.holdTalk(words); throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on in Vormir's title bar, then ask again."); }
         if (desktop.enabled) {
-          const state = await talkHere.start({ chatId: turnChat, words: consent.text, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || "") });
+          const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || "") })
+            .catch((err) => { consent.holdTalk(words, { locked: !!err.locked }); throw err; });
+          consent.talkBegan();
           if (contact) return text(`Vormir has begun the conversation with ${state.to}: its first message, saying it is Vormir, an AI writing because the user asked, is sent. It gives you each message they write and sends your answer by itself, until they write bye vormir. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that it has begun.`);
           return text(`Vormir has begun the conversation in the user's own chat ${state.to}: its first message is sent. It gives you each message the user writes there, and sends your answer by itself. So don't open, read or send anything in WhatsApp now. Tell the user here in one sentence that they can write on their phone, and that "stop" there ends it.`);
         }
-        own.task(consent.text);
+        own.task(words);
+        consent.talkBegan();
         return text("Vormir begins that in its own Windows, with a chat of its own in the list. Tell the user so in one sentence, and to sign in there if it asks.");
       }
       case "desktop_show": {

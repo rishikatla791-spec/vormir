@@ -18,7 +18,7 @@ const THINK_MS = 15 * 60000;             // an answer that takes longer is given
 const KEPT_ENDS = 20;                    // answers whose end came before the page said it sent them
 const OFF = "Desktop was switched off.";
 const STARTED = "Chatting with you on WhatsApp. Write stop there to end it.";
-const LOCKED = "The user's lock \"only me\" is on, so Vormir chats on WhatsApp only with them, in their own chat. Tell them that, and that they can switch it off in the Desktop panel (Send messages: only to me) or by saying \"you can send messages to others\" in Vormir, then ask again.";
+const LOCKED = "The user's lock \"only me\" is on, so Vormir chats on WhatsApp only with them, in their own chat. Tell them that, and that they can switch it off in the Desktop panel (Send messages: only to me) or by saying \"you can send messages to others\" in Vormir: then Vormir begins this conversation by itself, without them asking again.";
 const UNNAMED = "The user's own words in Vormir have to give this person's number. Ask them for it.";
 const NO_NAME = "Give contact_name: the name the user called this person. Vormir checks it against the name WhatsApp shows for the number.";
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
@@ -84,7 +84,7 @@ class TalkHere {
   async _openContact(said, contact) {
     const number = withCountry(contact.phone);
     if (!numbersIn(said).includes(number)) return null;
-    if (this.consent.onlyMe()) throw new Error(LOCKED);
+    if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     const asked = nameOf(contact.name);
     if (!wordsOf(asked).length) throw new Error(NO_NAME);
     const opened = await this.wa.quick.whatsapp({ phone: number });
