@@ -9,7 +9,7 @@
    is done (vormir/turn, app.py). */
 "use strict";
 
-const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn, fullName } = require("./desk-whatsapp");
+const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn, fullName, sameFull } = require("./desk-whatsapp");
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
 const { asHelios } = require("./desk-consent");
 
@@ -68,7 +68,7 @@ class TalkHere {
     this.contact = them;
     // Their own chat isn't opened again by itself here: on their desktop another one is open because they opened it.
     // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
-    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, contact: them && { name: them.name, owner } }));
+    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, contact: them && { name: them.name, full: them.full, owner } }));
     this.desktop.say(them ? `Chatting with ${them.name} on WhatsApp. They end it by writing bye vormir.` : STARTED);
     return state;
   }
@@ -92,9 +92,9 @@ class TalkHere {
     if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     const { name, full } = number ? await this._byNumber(number, asked) : await this.wa.find(asked, said);
     // Every Send: the whole name, emoji and all, so that two chats saved alike but for an emoji are told apart.
-    this.wa.right = (c) => !c.own && bare(fullName(c.to)) === bare(full);
+    this.wa.right = (c) => !c.own && sameFull(c.to, full);
     this.wa.wrong = `the chat with ${name} isn't the one that is open.`;
-    return { name, phone: number };
+    return { name, full, phone: number };
   }
   async _byNumber(number, asked) {
     const opened = await this.wa.quick.whatsapp({ phone: number });

@@ -11,6 +11,7 @@ const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 // WhatsApp's search: what it lists for the words typed, under its own headings. people: [{ title, section }].
 const ROW = (title, i) => ({ name: "", texts: [title, "22:37", "last words"], bounds: [10, 120 + i * 70, 300, 68] });
+const searchedRows = (people, words) => searched(people, words);
 function searched(people, words) {
   const w = String(words || "").trim().toLowerCase(), rows = [];
   if (!w) return rows;
@@ -328,6 +329,10 @@ test("by name: the name exactly as saved wins; two that fit as well are asked ab
   const longer = here(t, { lock: false, people: [{ title: "Vishnu" }, { title: "Vishnu Priya" }, { title: "Vishnu Kumar" }] });
   await longer.h.start({ ...ASKS_VISHNU, words: "start a whatsapp conversation with vishnu priya" });
   assert.equal(longer.h.state().to, "Vishnu Priya");
+  // A shortened name isn't taken when another fits more of the words the user wrote next to it.
+  const short = here(t, { lock: false, people: [{ title: "Vishnu" }, { title: "Vishnu Priya Reddy" }] });
+  await assert.rejects(short.h.start({ ...ASKS_VISHNU, words: "start a whatsapp conversation with vishnu priya" }), /2 chats fit Vishnu: Vishnu \(Chats\), Vishnu Priya Reddy \(Chats\)/);
+  assert.deepEqual(short.log.clicked, []);
   const two = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }, { title: "Vishnu Priya" }] });
   const asked = await two.h.start(ASKS_VISHNU).catch((e) => e);
   assert.match(asked.message, /2 chats fit Vishnu: Vishnu Kumar \(Chats\), Vishnu Priya \(Chats\)\. Nothing was sent/);
@@ -355,6 +360,25 @@ test("by name: nothing is typed but in the search box, and nothing is picked bef
   inChat.desktop.read = async (a) => { const r = await read(a); return { elements: r.elements.map((e) => (e.id === 1 ? { ...e, name: "Search messages", bounds: [600, 60, 200, 30] } : e)) }; };
   await assert.rejects(inChat.h.start(ASKS_VISHNU), /search box wasn't found/);
   assert.deepEqual([inChat.log.searched, inChat.chat.draft], [[], ""]);
+  // Its time to show results is up after a few looks.
+  const looks = (wa) => { wa.until = async (look) => { for (let i = 0; i < 4; i += 1) { const v = await look(); if (v) return v; } return null; }; };
+  const rows = (x, before, after) => { const call = x.h.wa.helper.call; let typed = false; const type = x.desktop.type;
+    x.desktop.type = async (a) => { typed = true; return type(a); };
+    x.h.wa.helper = { call: async (op, a, ms) => (op === "chat_rows" ? (typed ? after : before) : call(op, a, ms)) }; looks(x.h.wa); };
+  const ROW = (title, last) => ({ name: "", texts: [title, "22:37", last], bounds: [10, 100, 300, 68] }), HEAD = { name: "", texts: ["Chats"], bounds: [10, 60, 300, 30] };
+  // The list as it was, heading and all, isn't what search found.
+  const still = here(t, { lock: false, people: [{ title: "Vishnu" }] });
+  rows(still, [HEAD, ROW("Vishnu Kumar", "hi")], [HEAD, ROW("Vishnu Kumar", "hi")]);
+  await assert.rejects(still.h.start(ASKS_VISHNU), /search didn't show what it found in time/);
+  // A chat whose last words are "messages" is no heading.
+  const preview = here(t, { lock: false, people: [{ title: "Vishnu" }] });
+  rows(preview, [ROW("Ravi", "hi")], [ROW("Vishnu Kumar", "messages")]);
+  await assert.rejects(preview.h.start(ASKS_VISHNU), /search didn't show what it found in time/);
+  // With a heading of its own and a new list, it is taken.
+  const shown = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  rows(shown, [ROW("Ravi", "hi")], searchedRows([{ title: "Vishnu Kumar" }], "vishnu"));
+  await shown.h.start(ASKS_VISHNU);
+  assert.deepEqual([still.log.clicked, preview.log.clicked, shown.log.clicked], [[], [], ["Vishnu Kumar"]]);
   const slow = here(t, { lock: false, slow: true, people: [{ title: "Vishnu" }] });
   slow.h.wa.until = async (look) => look();                 // its time is up at once
   await assert.rejects(slow.h.start(ASKS_VISHNU), /search didn't show what it found in time/);
@@ -373,6 +397,9 @@ test("by name: the lock switched on while searching, or another chat saved alike
   const y = here(t, { lock: false, people: [{ title: "Vishnu" }] });
   await y.h.start(ASKS_VISHNU);
   assert.equal(y.h.wa.right({ own: false, to: "Type a message to Vishnu \u{1F525}" }), false);
+  assert.equal(y.h.wa.right({ own: false, to: "Type a message to Vishnu \u{1F1EE}\u{1F1F3}" }), false, "a flag counts too");
+  // What is read in the conversation is also only from that whole name.
+  assert.equal(y.h.talk._right({ contact: { name: "Vishnu", full: "Vishnu" } }, { own: false, to: "Type a message to Vishnu \u{1F525}" }), false);
   assert.equal(y.h.wa.right({ own: false, to: "Type a message to Vishnu" }), true);
 });
 
