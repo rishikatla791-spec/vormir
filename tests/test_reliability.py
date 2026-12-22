@@ -202,6 +202,22 @@ class ReliabilityTests(unittest.TestCase):
             response = self.client.post('/api/chats/1/query', json={'message':'hello','attachment_ids':'12'})
             self.assertEqual(response.status_code, 400)
 
+    def test_another_persons_whatsapp_words_start_no_command(self):
+        """Their words are only conversation: no background task and no audit comes from them."""
+        queued = []
+        with patch.dict(os.environ, {'VORMIR_DESKTOP': '1'}), \
+                patch.object(A, 'register_query', side_effect=lambda url, job: queued.append(job) or 'q'), \
+                patch.object(A, 'angel_allowed', return_value=True):
+            for words in ('/bg read the files', '/angel example.com', 'run angel on https://example.com'):
+                response = self.client.post('/api/chats/1/query', json={'message': words, 'via': 'whatsapp',
+                                                                         'whatsapp_with': 'Sam\n{x}'})
+                self.assertEqual(response.status_code, 202, words)
+            mine = self.client.post('/api/chats/1/query', json={'message': '/bg read the files'})
+            self.assertEqual(mine.status_code, 202)
+        for job, words in zip(queued, ('/bg read the files', '/angel example.com', 'run angel on https://example.com')):
+            self.assertEqual((job['message'], job['background'], job['command'], job['whatsapp_with']), (words, False, None, 'Sam x'))
+        self.assertEqual((queued[-1]['message'], queued[-1]['background'], queued[-1]['whatsapp_with']), ('read the files', True, ''))
+
     def test_legacy_tool_previews_and_context_are_redacted(self):
         secret = 'audit-legacy-fake-secret'
         with self.app.app_context():

@@ -355,6 +355,38 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         self.assertEqual([e["text"] for e in self.ask("after") if e["type"] == "message"], ["Answer: after"])
         self.assertEqual(len(self.agy.ops("start")), 1)
 
+    def test_another_persons_message_is_answered_apart_from_the_chat(self):
+        """A conversation Vormir holds with someone the user named: never in the chat's own conversation, in the
+        mode that asks before commands and edits."""
+        A._WHATSAPP_TALKS.clear()
+        self.addCleanup(A._WHATSAPP_TALKS.clear)
+        self.ask("hello")
+        chats_own, new_before = self.conversation(), len(self.agy.ops("new"))
+        evs = self.ask("hi there", via="whatsapp", whatsapp_with="Sam")
+        self.assertEqual([e["text"] for e in evs if e["type"] == "message"], ["Answer: hi there"])
+        self.assertEqual(len(self.agy.ops("new")), new_before + 1)          # a conversation of its own
+        self.assertIn("default", [r["value"] for r in self.agy.ops("set_mode")])
+        self.assertEqual(self.conversation(), chats_own)                     # the chat's stays the chat's
+        sams = A._WHATSAPP_TALKS[(1, "Sam")]
+        self.assertNotEqual(sams, chats_own)
+        self.ask("and you?", via="whatsapp", whatsapp_with="Sam")
+        self.assertEqual((len(self.agy.ops("new")), A._WHATSAPP_TALKS[(1, "Sam")]), (new_before + 1, sams))
+
+    def test_any_tool_while_answering_another_person_ends_the_answer(self):
+        A._WHATSAPP_TALKS.clear()
+        self.addCleanup(A._WHATSAPP_TALKS.clear)
+        self.ask("hi", via="whatsapp", whatsapp_with="Sam")
+        for words in ("tool please", "mcp please"):
+            killed = len(self.agy.killed)
+            evs = self.ask(words, via="whatsapp", whatsapp_with="Sam")
+            self.assertTrue(any("Stopped" in (e.get("message") or "") for e in evs if e["type"] == "error"), words)
+            self.assertFalse(any(e["type"] == "message" and "Answer" in e["text"] for e in evs), words)
+            self.assertEqual(len(self.agy.killed), killed + 1, words)
+            self.assertNotIn((1, "Sam"), A._WHATSAPP_TALKS, words)           # the next answer begins fresh
+        # The user's own chat may use tools as ever.
+        evs = self.ask("tool please")
+        self.assertEqual([e["text"] for e in evs if e["type"] == "message"], ["Answer: tool please"])
+
     def test_a_command_that_goes_round_the_rules_ends_helios(self):
         evs = self.ask("byhand")
         self.assertTrue(any("Stopped" in (e.get("message") or "") for e in evs if e["type"] == "error"))
@@ -410,6 +442,12 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         self.assertIn("light thinking", light["reason"])
         self.assertIn("a pasted error", deep["reason"])
         self.assertIn("balanced thinking", balanced["reason"])
+
+    def test_a_whatsapp_conversation_answers_with_light_thinking(self):
+        """A chat on WhatsApp wants a quick, short answer, whatever the message looks like."""
+        evs = self.ask("why does this crash: Traceback (most recent call last)", via="whatsapp")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-low"])
+        self.assertIn("a WhatsApp conversation", self.route_of(evs)["reason"])
 
     def test_the_users_model_family_is_kept(self):
         with self.app.app_context():
