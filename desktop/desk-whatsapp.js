@@ -42,6 +42,11 @@ const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:do
 /** A name as WhatsApp shows it (or the number, when it has none), safe inside a sentence: letters, digits, spaces and a few marks. */
 const nameOf = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, "").replace(/[^\p{L}\p{M}\p{N} .'+\-]/gu, " ")).slice(0, NAME_LONGEST);
 const isYou = (m) => /^you$/i.test(tidy(m.from));
+// A name, word by word: "Vishnu" is in "Vishnu Kumar", not in "Vishnupriya". Any script: Telugu names too.
+const wordsOf = (s) => nameOf(s).split(/\s+/).map(bare).filter(Boolean);
+const sameName = (asked, shown) => { const a = wordsOf(asked), b = wordsOf(shown); return a.length > 0 && a.every((w) => b.includes(w)); };
+/** Is every word of the name among the words the user wrote? */
+const namedIn = (said, name) => { const all = new Set(String(said || "").normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).map(bare).filter(Boolean)), w = wordsOf(name); return w.length > 0 && w.every((x) => all.has(x)); };
 /** Vormir's first message. With another person it says, before anything, that it is Vormir, an AI, writing because the
     user asked: never the user themselves. Both say how to end it. */
 function opener({ contact = null, first = "" } = {}) {
@@ -251,4 +256,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn };
