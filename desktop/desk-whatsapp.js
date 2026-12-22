@@ -67,6 +67,12 @@ function opener({ contact = null, first = "" } = {}) {
   const owner = nameOf(contact.owner), whose = owner ? `${owner}'s` : "this", who = owner || "its owner";
   return `Hi ${nameOf(contact.name)}! This is Vormir, an AI assistant, writing from ${whose} WhatsApp because ${who} asked me to chat with you. ${ask || ASK_THEM} (Type "bye vormir" whenever you want me to stop.)`;
 }
+/** When Vormir waited for another person to write first: said once, before its first answer, so that they know who
+    answers. */
+function introduce(contact) {
+  const owner = nameOf(contact.owner);
+  return `Hi ${nameOf(contact.name)}! This is Vormir, an AI assistant answering for ${owner || "its owner"}, who asked me to.`;
+}
 function goodbye(contact) {
   if (!contact) return GOODBYE;
   const owner = nameOf(contact.owner);
@@ -129,18 +135,19 @@ class WhatsAppTalk {
   /** Begin, in the chat that is open, with Vormir's first message. contact: { name, owner } when it is a chat with another
       person; first: what Vormir asks in its first message. answerLast: the user's last message in their own chat is still
       waiting for an answer, which is then the first thing said. */
-  async start({ answerLast = false, contact = null, first = "" } = {}) {
+  /* waitFirst: nothing is written until they write; then the first answer says who it is. */
+  async start({ answerLast = false, contact = null, first = "", waitFirst = false } = {}) {
     this.stop();
     const chat = await this.read();
     if (!chat.open) throw new Error("No WhatsApp chat is open.");
-    const run = { to: nameOf(chat.to), contact, known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false };
+    const run = { to: nameOf(chat.to), contact, known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false, unintroduced: !!(waitFirst && contact), unloaded: !chat.messages.length };
     if (!this._right(run, chat)) throw new Error(contact ? `The chat that is open isn't the one with ${nameOf(contact.name)}.` : NOT_OWN);
     this.run = run;
     const last = chat.messages[chat.messages.length - 1];
     const waits = !contact && answerLast && last && last.text;
     if (waits) { run.waiting = [last]; run.changedAt = this.now(); }
     this.change();
-    if (!waits) {
+    if (!waits && !waitFirst) {
       await this._say(run, opener({ contact, first }));
       if (this.run !== run) throw new Error("Vormir's first message couldn't be sent, so the conversation didn't begin.");
     }
@@ -193,6 +200,8 @@ class WhatsAppTalk {
 
   // New messages, without Vormir's own.
   _take(run, messages) {
+    // The chat hadn't shown its messages when it began: what it shows first was there before, and isn't new.
+    if (run.unloaded) { if (messages.length) { run.known = messages; run.unloaded = false; } return; }
     const fresh = messages.length ? newer(run.known, messages) : null;
     // Nothing of what was known: the chat is still loading, or scrolled. What is in it isn't new.
     if (!fresh && run.lost < LOST) { run.lost += 1; return; }
@@ -237,7 +246,8 @@ class WhatsAppTalk {
     const asked = run.waiting, words = asked.map((m) => m.text).filter(Boolean).join("\n"), bye = this._wantsEnd(run);
     const pictures = asked.filter((m) => m.media).slice(-MAX_PICTURES);
     run.waiting = [];
-    if (bye) { await this._say(run, goodbye(run.contact)); if (this.run === run) this.stop(BY_PHONE); return; }
+    // Even a goodbye says who it is, when they hadn't been told yet.
+    if (bye) { await this._say(run, run.unintroduced ? `${introduce(run.contact)} ${goodbye(run.contact)}` : goodbye(run.contact)); if (this.run === run) this.stop(BY_PHONE); return; }
     if (!words && !pictures.length) return;
     run.answers = run.answers.filter((t) => this.now() - t < MANY.ms);
     if (run.answers.length >= MANY.answers) { this.stop("There were too many messages at once, so it stopped, in case something was answering itself."); return; }
@@ -249,7 +259,10 @@ class WhatsAppTalk {
     try { reply = plain(await this.think(words, { pictures })); } catch (err) { reply = run.contact ? SORRY_THEM : `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
     run.listening = false;
     if (run.byPhone) await this.send(goodbye(run.contact)).catch(() => {});
-    if (this.run === run) await this._say(run, reply || "Sorry, I have no answer to that.");
+    // Waited for them: the first answer says who is answering, and how to end it.
+    const answer = reply || "Sorry, I have no answer to that.";
+    if (this.run === run) await this._say(run, run.unintroduced ? `${introduce(run.contact)} ${answer} (Type "bye vormir" whenever you want me to stop.)` : answer);
+    if (this.run === run && run.total) run.unintroduced = false;
     run.thinking = false;
     this.change();
   }
@@ -271,4 +284,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull, aName };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, introduce, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull, aName };
