@@ -14,7 +14,7 @@
 "use strict";
 
 const { nameOf, namedIn, sameName, wordsOf, bare, newer, fullName, sameFull, aName } = require("./desk-whatsapp");
-const { digits, withCountry, numbersIn } = require("./desk-whatsapp-numbers");
+const { digits, withCountry, numbersIn, openNumber } = require("./desk-whatsapp-numbers");
 
 const READ_LAST = 120;                  // rows asked for at a time
 const SCROLLS = 10, WHEEL = 15, SETTLE_MS = 450, WHEEL_MOST = 50;
@@ -22,7 +22,7 @@ const LONGEST = 12000;                  // characters handed to Helios: the newe
 const DAYS = ["today", "yesterday", "recent"];
 const TODAY = /^today$/i, YESTERDAY = /^yesterday$/i;
 // The user's words have to ask to read or sum up, not only name WhatsApp; and not "don't read".
-const ASKS_READ = /\b(?:read|summar\w*|summary|recap|catch me up|what (?:did|does|has|have|was|were)\b[^.?]{0,40}\b(?:say|said|send|sent|write|wrote|talk|talked|ask|asked)|show (?:me )?(?:the |my |his |her |their )?(?:chat|messages)|give (?:me )?(?:the |my |his |her |their |todays?'?s? )*(?:chat|messages|summary))\b/i;
+const ASKS_READ = /\b(?:read|summar\w*|summary|recap|catch me up|tell me (?:what|whether|if|about|everything)|what (?!i\b|we\b)(?:\w+ ){1,2}(?:said|sent|wrote|asked|told|talked)|what (?:did|does|has|have|was|were)\b[^.?]{0,40}\b(?:say|said|send|sent|write|wrote|talk|talked|ask|asked)|show (?:me )?(?:the |my |his |her |their )?(?:chat|messages)|give (?:me )?(?:the |my |his |her |their |todays?'?s? )*(?:chat|messages|summary))\b/i;
 // The same in Telugu, in its own letters or in English ones: "chaduvu", "చదువు", "సారాంశం". Not "cheppu" (tell), which
 // is how a message is sent.
 const ASKS_READ_TE = /(?:\b(?:chad[ai]?v[iu]|chaduvu|chadivi|chupinch\w*|summary\s+ivv?u)\b|చదువ|చదివ|చూపించ|సారాంశ)/iu;
@@ -74,12 +74,18 @@ class WhatsAppReader {
   /** wa: WhatsApp's window (desk-whatsapp-window.js); helper: the native helper there; consent: the user's words
       (desk-consent.js); talking(): is a conversation being held in WhatsApp now. */
   constructor({ wa, helper, consent, talking = () => false, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
-    Object.assign(this, { wa, helper, consent, talking, wait, readFor: null });
+    Object.assign(this, { wa, helper, consent, talking, wait, readFor: null, busy: false });
+  }
+  /** One at a time: it scrolls the one WhatsApp window. Taken before anything waits. */
+  async read(args) {
+    if (this.busy) throw new Error("Vormir is already reading a WhatsApp chat. One at a time.");
+    this.busy = true;
+    try { return await this._read(args); } finally { this.busy = false; }
   }
 
   /** words: the user's own words; contact: { name, phone }; day: today, yesterday or recent; stopped(): the user stopped.
       -> { name, day, count, cut, text } */
-  async read({ words, contact = {}, day = "today", stopped = () => false }) {
+  async _read({ words, contact = {}, day = "today", stopped = () => false }) {
     const said = String(words || ""), when = DAYS.includes(day) ? day : "today";
     if (!WHATSAPP.test(said) || !asksRead(said)) throw new Error(NOT_ASKED);
     if (this.talking()) throw new Error(TALKING);
@@ -99,15 +105,7 @@ class WhatsAppReader {
     const { text, cut } = lines(got.messages);
     return { name: safe(name), day: when, count: got.messages.length, cut, text };
   }
-  async _byNumber(number, asked) {
-    const opened = await this.wa.quick.whatsapp({ phone: number });
-    const chat = await this.wa.chat({ reopen: false });
-    const shown = nameOf(chat.to);
-    // Not "opened": it was the chat open already, which only the name the user gave can tell.
-    if (!chat.open || chat.own || !bare(shown) || !(opened && opened.ready)) throw new Error(`The chat with +${number} didn't open: the number may not be on WhatsApp. Nothing was read.`);
-    if (!sameName(asked, shown)) throw asking(`WhatsApp shows +${number} as ${shown}, not ${asked}. Nothing was read: ask the user whether ${shown} is the one they meant.`);
-    return { name: shown, full: fullName(chat.to) };
-  }
+  _byNumber(number, asked) { return openNumber(this.wa, number, asked, "read"); }
   /** Scroll up until the start of the day is in sight, collecting on the way, the chat checked at every look; then back
       down to the newest, whatever happened. */
   async _collect(day, full, stopped) {

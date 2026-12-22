@@ -160,6 +160,15 @@ test("one chat a request; names that aren't names; and what the chat says can't 
   assert.equal(/[<>]/.test(text), false);
 });
 
+test("asked as a question about what was said", async (t) => {
+  for (const words of ["tell me what vishnu said on whatsapp today", "what has vishnu sent me on whatsapp today"]) {
+    const { r } = reader(t);
+    assert.equal((await r.read({ words, contact: { name: "Vishnu" } })).count, 4, words);
+  }
+  const { r } = reader(t);
+  await assert.rejects(r.read({ words: "tell vishnu on whatsapp what i said about the trip", contact: { name: "Vishnu" } }), /didn't ask to read/);
+});
+
 test("not when the user says not to read, nor when they ask to tell someone something", async (t) => {
   for (const words of ["don't read vishnu's whatsapp chat", "vishnu ki whatsapp lo nenu vasthunna ani cheppu", "do not open or read my whatsapp chat with vishnu"]) {
     const { r } = reader(t);
@@ -172,4 +181,12 @@ test("a turn of the wheel that skips messages: nothing is given, rather than a d
   await assert.rejects(r.read(ASK), /Another chat came up|nothing of it is given/);
   assert.equal(log.scrolled.at(-1), "down");
   assert.ok(at() > 3);
+});
+
+test("one read at a time: two at once can't share the window", async (t) => {
+  const { r } = reader(t);
+  const one = r.read(ASK);
+  await assert.rejects(r.read(ASK), /already reading/);
+  assert.equal((await one).count, 4);
+  assert.equal(r.busy, false);
 });
