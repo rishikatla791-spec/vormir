@@ -1,14 +1,20 @@
-/* A conversation on WhatsApp: the user writes from their phone, in their chat with themselves, and Vormir answers there.
+/* A conversation on WhatsApp, which Vormir begins itself: in the user's chat with themselves, where they write from their
+   phone; or with one person the user named in Vormir, by number.
 
-     start() -- the chat is the user's own? -- watch -- a new message -- think(text) -- send(reply) -- watch ... stop()
+     start() -- the right chat? -- Vormir's first message -- watch -- a new message -- think(text) -- send(reply) -- ... stop()
 
-   Only in the chat that WhatsApp itself calls "Message yourself" (desk-native.cs ChatRead), looked at again right before
-   every Send: nobody else can write in it, and nobody else gets an answer. The user asked for the conversation in their
-   own words in Vormir; that is the permission for these answers, and for nothing else. What is written in the chat can
-   ask Helios for things, but doesn't allow it to send to others or to delete (desk-consent.js).
+   The rules (skills/whatsapp-talk/SKILL.md says them all):
+   - Only the chat it was started in: the user's own ("Message yourself" in WhatsApp's own heading, desk-native.cs
+     ChatRead), or the one with the person they named, by number, opened by that number. Looked at again before every Send.
+   - It begins: the first message says it is Vormir, an AI, and how to end it. With another person it never poses as the user.
+   - It ends when they write stop or bye, after a goodbye; on Stop in Vormir; after an hour of silence; when the chat can't
+     be seen for a minute; when more is answered than people write.
+   - What is written there is only conversation. In the user's own chat it may ask Helios for things, but never to send to
+     others or to delete (desk-consent.js); another person's words allow nothing at all (desk-talk-here.js).
 
-   Both sides write from the same account, so a message is Vormir's when it is what Vormir just sent; every other one is
-   the user's. Nothing here touches a window: read, send and think are given, so all of it is tested without WhatsApp. */
+   In the user's own chat both sides write from one account, so a message is Vormir's when it is what Vormir just sent.
+   With another person WhatsApp says who wrote each one. Nothing here touches a window: read, send and think are given, so
+   all of it is tested without WhatsApp. */
 "use strict";
 
 const EVERY_MS = 1500;
@@ -20,14 +26,35 @@ const LONGEST = 1500;
 const ECHO_MS = 2 * 60000;               // by then WhatsApp shows what was sent
 const LOST = 5;                          // looks at a list that has nothing of the one before
 const ENDS = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop (?:it|now|chatting|chat|the chat|talking|replying)|end (?:the )?(?:chat|conversation)|that'?s all|bye|bye bye|good ?bye|good ?night|exit|quit)(?:[, ]+(?:vormir|now|thanks?|thank you))*[.! ]*$/i;
+// Another person may opt out in any words: a stop or a goodbye anywhere in what they write ends it.
+const THEY_END = /\b(?:bye|goodbye|good ?night|stop|quit|exit|unsubscribe|leave me alone|(?:don'?t|do not) (?:message|text|write(?: to)?) me)\b/i;
 const BY_PHONE = "You ended it on WhatsApp.";
+const SORRY_THEM = "Sorry, I can only chat here.";
 const NOT_OWN = "That isn't the user's own chat. Vormir only holds a conversation by itself in the chat WhatsApp calls \"Message yourself\", never with other people.";
 const GOODBYE = "Okay, I'll stop here. Ask me in Vormir when you want to chat again.";
+const ASK = "What's on your mind?", ASK_THEM = "How's your day going?";
+const NAME_LONGEST = 40, FIRST_LONGEST = 300;
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
 // The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
 const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
 const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
+/** A name as WhatsApp shows it (or the number, when it has none), safe inside a sentence: letters, digits, spaces and a few marks. */
+const nameOf = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, "").replace(/[^\p{L}\p{M}\p{N} .'+\-]/gu, " ")).slice(0, NAME_LONGEST);
+const isYou = (m) => /^you$/i.test(tidy(m.from));
+/** Vormir's first message. With another person it says, before anything, that it is Vormir, an AI, writing because the
+    user asked: never the user themselves. Both say how to end it. */
+function opener({ contact = null, first = "" } = {}) {
+  const ask = plain(first).slice(0, FIRST_LONGEST);
+  if (!contact) return `Hi, it's Vormir \u{1F44B} I'm here on WhatsApp now. ${ask || ASK} (Write stop or bye vormir whenever you want me to end.)`;
+  const owner = nameOf(contact.owner), whose = owner ? `${owner}'s` : "this", who = owner || "its owner";
+  return `Hi ${nameOf(contact.name)}! This is Vormir, an AI assistant, writing from ${whose} WhatsApp because ${who} asked me to chat with you. ${ask || ASK_THEM} (Type "bye vormir" whenever you want me to stop.)`;
+}
+function goodbye(contact) {
+  if (!contact) return GOODBYE;
+  const owner = nameOf(contact.owner);
+  return `Bye ${nameOf(contact.name)}, nice chatting with you! I'm handing WhatsApp back to ${owner || "its owner"} now.`;
+}
 const key = (m) => `${m.time}|${m.media ? "+" : ""}|${tidy(m.text)}`;
 
 /* WhatsApp doesn't show a text as it was written: *bold* loses its stars, an emoji and a link stand apart, a link gets a
@@ -81,19 +108,30 @@ class WhatsAppTalk {
   get on() { return !!this.run; }
   state() { return this.run && { to: this.run.to, answers: this.run.answers.length, total: this.run.total, thinking: this.run.thinking }; }
 
-  /** Begin, in the chat that is open. answerLast: the user's last message there is still waiting for an answer. */
-  async start({ answerLast = false } = {}) {
+  /** Begin, in the chat that is open, with Vormir's first message. contact: { name, owner } when it is a chat with another
+      person; first: what Vormir asks in its first message. answerLast: the user's last message in their own chat is still
+      waiting for an answer, which is then the first thing said. */
+  async start({ answerLast = false, contact = null, first = "" } = {}) {
     this.stop();
     const chat = await this.read();
     if (!chat.open) throw new Error("No WhatsApp chat is open.");
-    if (!chat.own) throw new Error(NOT_OWN);
-    this.run = { to: tidy(String(chat.to).replace(/^type a message( to)?/i, "")), known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false };
+    const run = { to: nameOf(chat.to), contact, known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false };
+    if (!this._right(run, chat)) throw new Error(contact ? `The chat that is open isn't the one with ${nameOf(contact.name)}.` : NOT_OWN);
+    this.run = run;
     const last = chat.messages[chat.messages.length - 1];
-    if (answerLast && last && last.text) { this.run.waiting = [last]; this.run.changedAt = this.now(); }
+    const waits = !contact && answerLast && last && last.text;
+    if (waits) { run.waiting = [last]; run.changedAt = this.now(); }
     this.change();
-    this._next(this.run);
+    if (!waits) {
+      await this._say(run, opener({ contact, first }));
+      if (this.run !== run) throw new Error("Vormir's first message couldn't be sent, so the conversation didn't begin.");
+    }
+    this._next(run);
     return this.state();
   }
+  /** The chat it was started in: the user's own, or the one with the person they named. */
+  _right(run, chat) { return run.contact ? !chat.own && !!bare(nameOf(chat.to)) && bare(nameOf(chat.to)) === bare(nameOf(run.contact.name)) : !!chat.own; }
+  _gone(run) { return run.contact ? `The chat with ${nameOf(run.contact.name)} isn't open any more.` : "Your own WhatsApp chat isn't open any more."; }
   stop(why = "") {
     if (!this.run) return;
     clearTimeout(this.timer);
@@ -117,7 +155,7 @@ class WhatsAppTalk {
     let chat;
     try {
       chat = await this.read();
-      if (!chat.open || !chat.own) throw new Error("Your own WhatsApp chat isn't open any more.");
+      if (!chat.open || !this._right(run, chat)) throw new Error(this._gone(run));
       run.bad = 0;
     } catch (err) {
       run.bad += 1;
@@ -126,6 +164,7 @@ class WhatsAppTalk {
     }
     if (this.run !== run) return;
     this._take(run, chat.messages);
+    if (run.userStop) { this.stop("You wrote stop in the chat."); return; }
     // It took a moment to look: a task may have begun meanwhile.
     if (!this.free()) return;
     if (run.waiting.length && this.now() - run.changedAt >= this.more) { await this._answer(run); return; }
@@ -142,12 +181,20 @@ class WhatsAppTalk {
     run.mine = run.mine.filter((x) => this.now() - x.at < ECHO_MS);
     for (const m of fresh || []) {
       const i = run.mine.findIndex((x) => shows(m.text, x.text));
+      // With another person, WhatsApp says who wrote it. From this account: Vormir's, or the user's own, which isn't
+      // answered but may end it. Theirs is always theirs, even in the words Vormir just used.
+      if (run.contact) {
+        if (!isYou(m)) { run.waiting = [...run.waiting, m]; run.heardAt = run.changedAt = this.now(); continue; }
+        if (i >= 0) run.mine = run.mine.filter((x, k) => k !== i);
+        else if (ENDS.test(tidy(m.text))) run.userStop = true;
+        continue;
+      }
       if (i >= 0) { run.mine = run.mine.filter((x, k) => k !== i); continue; }
       run.waiting = [...run.waiting, m];
       run.heardAt = run.changedAt = this.now();
     }
   }
-  _wantsEnd(run) { const last = run.waiting[run.waiting.length - 1]; return !!last && ENDS.test(tidy(last.text)); }
+  _wantsEnd(run) { const last = run.waiting[run.waiting.length - 1]; return !!last && (run.contact ? THEY_END : ENDS).test(tidy(last.text)); }
 
   // While Helios works on an answer, "stop" still counts.
   _listen(run) {
@@ -155,7 +202,7 @@ class WhatsAppTalk {
       const on = () => this.run === run && run.listening;
       try {
         const chat = on() && await this.read({ peek: true });
-        if (on() && chat.open && chat.own) this._take(run, chat.messages);
+        if (on() && chat.open && this._right(run, chat)) this._take(run, chat.messages);
       } catch (err) { /* the next look may work */ }
       if (!on()) return;
       if (!this._wantsEnd(run)) { this._listen(run); return; }
@@ -170,7 +217,7 @@ class WhatsAppTalk {
     const asked = run.waiting, words = asked.map((m) => m.text).filter(Boolean).join("\n"), bye = this._wantsEnd(run);
     const pictures = asked.filter((m) => m.media).slice(-MAX_PICTURES);
     run.waiting = [];
-    if (bye) { await this._say(run, GOODBYE); if (this.run === run) this.stop(BY_PHONE); return; }
+    if (bye) { await this._say(run, goodbye(run.contact)); if (this.run === run) this.stop(BY_PHONE); return; }
     if (!words && !pictures.length) return;
     run.answers = run.answers.filter((t) => this.now() - t < MANY.ms);
     if (run.answers.length >= MANY.answers) { this.stop("There were too many messages at once, so it stopped, in case something was answering itself."); return; }
@@ -178,9 +225,10 @@ class WhatsAppTalk {
     this.change();
     this._listen(run);
     let reply = "";
-    try { reply = plain(await this.think(words, { pictures })); } catch (err) { reply = `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
+    // To another person nothing of what went wrong is told: it may be about the user's PC.
+    try { reply = plain(await this.think(words, { pictures })); } catch (err) { reply = run.contact ? SORRY_THEM : `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
     run.listening = false;
-    if (run.byPhone) await this.send(GOODBYE).catch(() => {});
+    if (run.byPhone) await this.send(goodbye(run.contact)).catch(() => {});
     if (this.run === run) await this._say(run, reply || "Sorry, I have no answer to that.");
     run.thinking = false;
     this.change();
@@ -203,4 +251,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf };

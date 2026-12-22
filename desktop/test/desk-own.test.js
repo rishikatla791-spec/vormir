@@ -247,7 +247,7 @@ test("a page that never sends the task doesn't hold up the others", async (t) =>
 /* --- a conversation on WhatsApp ---------------------------------------------------- */
 const { Consent } = require("../desk-consent");
 async function whatsapp(t, { own: mine = true } = {}) {
-  const x = own(t), { d, log } = x, chat = { own: mine, draft: "", messages: [{ from: "You", time: "01:00", media: false, text: "Your name" }], sent: [] };
+  const x = own(t), { d, log } = x, chat = { own: mine, draft: "", messages: [{ from: "You", time: "01:00", media: false, text: "Your name" }], sent: [], first: [] };
   d.newConsent = () => new Consent({ onlyMe: () => true });
   const before = d.helper.call;
   d.helper.call = async (op, a = {}, ms) => {
@@ -259,7 +259,7 @@ async function whatsapp(t, { own: mine = true } = {}) {
     if (op === "ui_act" && a.element === 2) { if (a.action === "set_value") return { via: "value" }; chat.typing = true; return { via: "mouse" }; }
     if (op === "key" && a.keys === "ctrl+a" && chat.typing) { chat.selected = true; return {}; }
     if (op === "type" && chat.typing) { chat.draft = chat.selected ? a.text : chat.draft + a.text; chat.selected = false; if (chat.after) chat.after(); return { typed: a.text.length, via: "keys" }; }
-    if (op === "ui_act" && a.element === 3) { chat.sent.push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; return { via: "invoke" }; }
+    if (op === "ui_act" && a.element === 3) { (/^Hi, it's Vormir/.test(chat.draft) ? chat.first : chat.sent).push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; return { via: "invoke" }; }
     if (op === "scroll") { chat.scrolls = [...(chat.scrolls || []), [a.direction, a.amount]]; const by = (a.direction === "up" ? 1 : -1) * a.amount * 180; chat.messages = chat.messages.map((m) => (m.bounds ? { ...m, bounds: [m.bounds[0], m.bounds[1] + by, m.bounds[2], m.bounds[3]] } : m)); return {}; }
     if (op === "screenshot") { chat.shots = [...(chat.shots || []), a.region]; if (chat.blind) throw new Error("not on screen"); return { image: "UElDVFVSRQ==", width: 720, height: 480 }; }
     return before(op, a, ms);
