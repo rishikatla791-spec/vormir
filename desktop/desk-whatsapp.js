@@ -50,6 +50,10 @@ const namedIn = (said, name) => {
   const all = String(said || "").normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).map(bare).filter(Boolean), w = wordsOf(name);
   return w.length > 0 && all.some((_, i) => w.every((x, k) => all[i + k] === x));
 };
+// Words that are never a person's name, whatever Helios is told: "open the chat called today".
+const NOT_NAMES = new Set(["whatsapp", "chat", "chats", "group", "groups", "message", "messages", "msg", "today", "yesterday", "tomorrow", "my", "me", "mine", "his", "her", "their", "the", "a", "an", "and", "or", "to", "with", "of", "for", "from", "in", "on", "it", "this", "that", "him", "them", "you", "your", "read", "send", "summary", "anyone", "someone", "everyone", "all", "contact", "contacts", "person", "friend"]);
+/** Could it be someone's name: a word, and not only words like "my", "chat" or "today"? */
+const aName = (name) => { const w = wordsOf(name); return w.length > 0 && !w.every((x) => NOT_NAMES.has(x)); };
 /** The whole name a chat shows, emoji and all, uncut: what every Send is checked against. */
 const fullName = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, ""));
 /** Two whole names are the same one: every letter, emoji, flag and skin tone counts; only case and spacing don't. */
@@ -68,7 +72,8 @@ function goodbye(contact) {
   const owner = nameOf(contact.owner);
   return `Bye ${nameOf(contact.name)}, nice chatting with you! I'm handing WhatsApp back to ${owner || "its owner"} now.`;
 }
-const key = (m) => `${m.time}|${m.media ? "+" : ""}|${tidy(m.text)}`;
+// A line between days (desk-whatsapp-read.js) is a row of its own.
+const key = (m) => `${m.day ? `day:${tidy(m.day)}` : ""}|${m.time}|${m.media ? "+" : ""}|${tidy(m.text)}`;
 
 /* WhatsApp doesn't show a text as it was written: *bold* loses its stars, an emoji and a link stand apart, a link gets a
    preview with words of its own, and a long text is cut. So only letters, digits and emoji are compared. */
@@ -266,4 +271,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull, aName };
