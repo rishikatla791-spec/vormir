@@ -360,6 +360,13 @@ function taskOver({ title, body, chatId }) {
   note.show();
   connectors.desktop.say(title);
 }
+/* The user switched their lock "only me" off right after it held back a WhatsApp conversation they had asked for: that
+   begins now, as they asked it, without asking them again. */
+function resumed(r, wasLocked) {
+  if (!r.handled || !wasLocked || connectors.onlyMe.on) return r;
+  const again = connectors.consent.takeHeldTalk({ locked: true });
+  return again ? { ...r, reply: `${r.reply} Now doing what you asked before.`, resume: again } : r;
+}
 async function askHelios(text, { heard = false } = {}) {
   const elsewhere = ownTask(text);
   if (elsewhere) {
@@ -387,7 +394,8 @@ async function askHelios(text, { heard = false } = {}) {
   if (!connectors.desktop.enabled) return;
   // What a ready-made function does (desk-instant.js) is over before Helios would have read it.
   if (busy) connectors.recipes.begin(null);               // its words lean on what is being done
-  const quick = busy || halts !== before ? { handled: false } : await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null });
+  const locked = connectors.onlyMe.on;
+  const quick = busy || halts !== before ? { handled: false } : resumed(await connectors.instant.handle(text, { from: "bar", sure: heard ? () => stillSure(text) : null }), locked);
   if (halts !== before) { connectors.desktop.turn("idle"); return; }
   const took = { text, heard: heard ? connectors.voice.took : 0 };
   if (quick.handled) {
@@ -395,6 +403,7 @@ async function askHelios(text, { heard = false } = {}) {
     asking = null;
     turnChanged("done", quick.reply);
     send("desktop:did", { text, reply: quick.reply, ms: quick.ms });
+    if (quick.resume) await askHelios(quick.resume);
     return;
   }
   keepAwake(true);
@@ -484,7 +493,8 @@ function wireIpc() {
   on("desktop:instant", async (text) => {
     const said = String(text), free = connectors.desktop.enabled && (!connectors.desktop.thinking || connectors.instant.running);
     if (!free) connectors.recipes.begin(null);
-    const r = free ? await connectors.instant.handle(said, { from: "chat" }) : { handled: false };
+    const locked = connectors.onlyMe.on;
+    const r = free ? resumed(await connectors.instant.handle(said, { from: "chat" }), locked) : { handled: false };
     return r.handled ? r : { ...r, note: [r.note, await connectors.context(said)].filter(Boolean).join("\n") };
   });
   // Every message the user sends, as they wrote it: the only thing that can allow Helios to send or delete.

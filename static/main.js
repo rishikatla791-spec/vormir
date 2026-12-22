@@ -2457,6 +2457,8 @@ el.composer.addEventListener("submit", async (e) => {
       el.input.value = "";
       autosize();
       await keepInstant({ text, reply: quick.reply, ms: quick.ms });
+      // The lock "only me" was switched off just after it held back a WhatsApp conversation the user asked for.
+      if (quick.resume) await sendMessage(quick.resume, []);
     } else await sendMessage(text, files, { note: quick.note });
   } finally {
     submitting = false;
@@ -2494,8 +2496,11 @@ window.vormirChats = {
   warm: (chatId) => api(`/api/chats/${chatId}/warm`, { method: "POST", body: JSON.stringify({ mode: state.mode }) }).catch(() => { /* the message starts it then */ }),
   stop: stopGeneration,
 };
-/* Something the desktop app did by itself (desktop/desk-instant.js), kept in the chat like any exchange. */
-async function keepInstant({ text, reply, ms }) {
+/* Something the desktop app did by itself (desktop/desk-instant.js), kept in the chat like any exchange. What the bar
+   asks next is sent after it, so the two stay in order. */
+let keeping = Promise.resolve();
+function keepInstant(did) { const p = keeping.then(() => keepInstantNow(did)); keeping = p.catch(() => {}); return p; }
+async function keepInstantNow({ text, reply, ms }) {
   if (creating) await creating;
   if (state.chatId === null) await newChat();
   const chatId = state.chatId;
@@ -2568,6 +2573,7 @@ async function sendUnseen(chatId, message, follow = false) {
 /* A message from the desktop app's bar (vormir-desktops.js): into the running reply, or
    as a new one. What is half-written in this page's own box stays there. */
 async function askFromBar(text, note = "") {
+  await keeping;
   if (submitting) return false;
   submitting = true;
   const draft = el.input.value;
