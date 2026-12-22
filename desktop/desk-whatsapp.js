@@ -52,6 +52,9 @@ const namedIn = (said, name) => {
 };
 /** The whole name a chat shows, emoji and all, uncut: what every Send is checked against. */
 const fullName = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, ""));
+/** Two whole names are the same one: every letter, emoji, flag and skin tone counts; only case and spacing don't. */
+const nameKey = (s) => fullName(s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\p{Emoji_Component}]+/gu, "");
+const sameFull = (a, b) => !!nameKey(a) && nameKey(a) === nameKey(b);
 /** Vormir's first message. With another person it says, before anything, that it is Vormir, an AI, writing because the
     user asked: never the user themselves. Both say how to end it. */
 function opener({ contact = null, first = "" } = {}) {
@@ -140,7 +143,9 @@ class WhatsAppTalk {
     return this.state();
   }
   /** The chat it was started in: the user's own, or the one with the person they named. */
-  _right(run, chat) { return run.contact ? !chat.own && !!bare(nameOf(chat.to)) && bare(nameOf(chat.to)) === bare(nameOf(run.contact.name)) : !!chat.own; }
+  // With another person: the whole name, emoji and all, when it is known (desk-talk-here.js), so that a chat saved alike but
+  // for an emoji isn't read as theirs.
+  _right(run, chat) { return run.contact ? !chat.own && (run.contact.full ? sameFull(chat.to, run.contact.full) : !!bare(nameOf(chat.to)) && bare(nameOf(chat.to)) === bare(nameOf(run.contact.name))) : !!chat.own; }
   _gone(run) { return run.contact ? `The chat with ${nameOf(run.contact.name)} isn't open any more.` : "Your own WhatsApp chat isn't open any more."; }
   stop(why = "") {
     if (!this.run) return;
@@ -261,4 +266,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName };
+module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull };

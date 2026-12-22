@@ -1188,6 +1188,7 @@ public static class VxDesk
        part of it. Looks only. */
     const int ROWS_MOST = 60;
     static readonly System.Text.RegularExpressions.Regex SearchLine = new System.Text.RegularExpressions.Regex(@"^(?:chats?|contacts?(?: on whatsapp)?|groups?(?: in common)?|messages?|not in your contacts|other contacts|people|no (?:chats|contacts|results|messages)\b.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    const int SEARCH_LINES_MOST = 12;   // headings and "nothing found", beside the rows: never crowded out by them
     static object ChatRows(D a)
     {
         var h = new IntPtr(Long(a, "handle"));
@@ -1224,14 +1225,16 @@ public static class VxDesk
             }
             // The headings over what search finds ("Chats", "Contacts", "Messages") and its "nothing found" may be plain
             // text, outside every row: they are given as rows of their own, where they are.
+            int lines = 0;
             foreach (var e in all)
             {
-                if (rows.Count >= ROWS_MOST) break;
+                if (lines >= SEARCH_LINES_MOST) break;
                 if (e.Cached.ControlType != ControlType.Text) continue;
                 var r = e.Cached.BoundingRectangle;
                 string name = (e.Cached.Name ?? "").Trim();
                 if (r.IsEmpty || r.Right > edge + 2 || !SearchLine.IsMatch(name) || taken.Any(t => t.Contains(r))) continue;
                 taken.Add(r);
+                lines++;
                 rows.Add(new D { { "name", Clip(name, 160) }, { "texts", new List<string> { Clip(name, 160) } }, { "bounds", new[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) } } });
             }
         });

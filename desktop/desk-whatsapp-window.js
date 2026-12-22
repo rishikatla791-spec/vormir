@@ -6,7 +6,7 @@
    pressed that it is the right one: right(chat), the user's own unless the conversation is with someone they named. */
 "use strict";
 
-const { bare, nameOf, wordsOf, sameName, namedIn, fullName } = require("./desk-whatsapp");
+const { bare, nameOf, wordsOf, sameName, namedIn, fullName, sameFull } = require("./desk-whatsapp");
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
@@ -29,7 +29,8 @@ const top = (r) => (Array.isArray(r.bounds) ? Number(r.bounds[1]) || 0 : 0);
 const sorted = (rows) => (rows || []).map((r, i) => ({ r, i })).sort((a, b) => top(a.r) - top(b.r) || a.i - b.i).map((x) => x.r);
 /** Has WhatsApp shown what its search found: a heading over it, or that it found nothing? Pure. */
 const NOTHING = /^no (?:chats|contacts|results|messages)/i;
-const searched = (rows) => (rows || []).some((r) => (r.texts || [r.name]).map(tidy).some((t) => HEADINGS.test(t) || NOTHING.test(t)));
+const lone = (r) => { const t = (r.texts || []).map(tidy).filter(Boolean); return t.length <= 1 ? t[0] || tidy(r.name) : ""; };
+const searched = (rows) => (rows || []).some((r) => { const t = lone(r); return !!t && (HEADINGS.test(t) || NOTHING.test(t)); });
 /** The people and groups in what WhatsApp's search lists (desk-native.cs ChatRows), top to bottom: { title, section,
     bounds }. A row's title is its first words that aren't a time. Pure. */
 function found(rows) {
@@ -49,12 +50,22 @@ function found(rows) {
     name WhatsApp shows. Then the longest name the user wrote out whole wins ("Vishnu Priya" over "Vishnu", when they wrote
     "Vishnu Priya"); else the name exactly as asked; else the only one. Two rows left are always asked about, even with the
     same name: nothing tells two people apart that are saved alike. Pure. */
+const label = (f) => `${nameOf(f.title)}${f.section ? ` (${f.section})` : ""}`;
+/** The words the user wrote just before and after the name, wherever they wrote it. Pure. */
+function nextTo(said, asked) {
+  const all = String(said || "").normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).map(bare).filter(Boolean), w = wordsOf(asked), out = new Set();
+  all.forEach((_, i) => { if (w.length && w.every((x, k) => all[i + k] === x)) { if (i > 0) out.add(all[i - 1]); if (all[i + w.length]) out.add(all[i + w.length]); } });
+  return out;
+}
 function pick(asked, list, said = "") {
   const fits = list.filter((f) => sameName(asked, f.title)), size = (f) => wordsOf(f.title).length;
   const written = fits.filter((f) => namedIn(said, f.title)), longest = Math.max(0, ...written.map(size));
   const exact = fits.filter((f) => size(f) === wordsOf(asked).length);
   const sure = written.length ? written.filter((f) => size(f) === longest) : exact.length ? exact : fits;
-  return sure.length === 1 ? { row: sure[0] } : sure.length ? { many: sure.map((f) => `${nameOf(f.title)}${f.section ? ` (${f.section})` : ""}`) } : { none: true };
+  // "vishnu priya" written, "Vishnu" asked: "Vishnu Priya Reddy" has a word the user wrote next to it, which "Vishnu" lacks.
+  const near = nextTo(said, asked), more = (f) => wordsOf(f.title).filter((w) => near.has(w)).length;
+  if (sure.length === 1 && fits.some((f) => f !== sure[0] && more(f) > more(sure[0]))) return { many: fits.filter((f) => f === sure[0] || more(f) > more(sure[0])).map(label) };
+  return sure.length === 1 ? { row: sure[0] } : sure.length ? { many: sure.map(label) } : { none: true };
 }
 // Something only the user can answer: what Vormir asked is held for their answer (desk-consent.js holdTalk).
 const toAsk = (why) => Object.assign(new Error(why), { ask: true });
@@ -116,6 +127,8 @@ class WhatsAppWindow {
     // The name goes only into the search box: not into a chat's message box, where it could be sent.
     const focused = this.searchBox(await this.desktop.read({ window_handle: handle }));
     if (!focused || !focused.focused) throw new Error("WhatsApp's search box didn't take the typing, so nothing was typed. Nothing was sent.");
+    // What the list shows before: what search finds has to be something else, not the list as it was.
+    const listed = JSON.stringify(((await this.window().then((w) => w && this.helper.call("chat_rows", { handle: Number(w.handle) }, LOOK_MS)).catch(() => null)) || []).map((r) => r.texts));
     await this.inFront(handle);
     await this.desktop.key({ keys: "ctrl+a" });
     await this.inFront(handle);
@@ -127,7 +140,7 @@ class WhatsAppWindow {
     const settled = await this.until(async () => {
       const win = await this.window();
       rows = win ? await this.helper.call("chat_rows", { handle: Number(win.handle) }, LOOK_MS) : [];
-      const now = JSON.stringify(rows.map((r) => r.texts)), same = searched(rows) && now === before;
+      const now = JSON.stringify(rows.map((r) => r.texts)), same = searched(rows) && now === before && now !== listed;
       before = now;
       return same;
     }, FOUND_MS);
@@ -143,7 +156,7 @@ class WhatsAppWindow {
     await this.desktop.act({ element_id: part.id, action: "click" });
     // The chat that opens has to show the whole name of the row, emoji and all: else it may be someone else.
     const full = fullName(choice.row.title);
-    const chat = await this.until(async () => { const c = await this.chat({ reopen: false }).catch(() => null); return c && c.open && !c.own && bare(fullName(c.to)) === bare(full) ? c : null; }, CHAT_OPEN_MS);
+    const chat = await this.until(async () => { const c = await this.chat({ reopen: false }).catch(() => null); return c && c.open && !c.own && sameFull(c.to, full) ? c : null; }, CHAT_OPEN_MS);
     if (!chat) {
       const shown = nameOf((await this.chat({ reopen: false }).catch(() => ({ to: "" }))).to) || "no chat";
       throw await done(`WhatsApp opened ${shown}, not ${title}. Nothing was sent.`);
