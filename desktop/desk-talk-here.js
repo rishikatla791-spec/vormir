@@ -9,7 +9,7 @@
    is done (vormir/turn, app.py). */
 "use strict";
 
-const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn } = require("./desk-whatsapp");
+const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn, fullName } = require("./desk-whatsapp");
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
 const { asHelios } = require("./desk-consent");
 
@@ -18,10 +18,12 @@ const THINK_MS = 15 * 60000;             // an answer that takes longer is given
 const KEPT_ENDS = 20;                    // answers whose end came before the page said it sent them
 const OFF = "Desktop was switched off.";
 const STARTED = "Chatting with you on WhatsApp. Write stop there to end it.";
-const LOCKED = "The user's lock \"only me\" is on, so Vormir chats on WhatsApp only with them, in their own chat. Tell them that, and that they can switch it off in the Desktop panel (Send messages: only to me) or by saying \"you can send messages to others\" in Vormir: then Vormir begins this conversation by itself, without them asking again.";
+const LOCKED = "The user's lock \"only me\" is on, so Vormir chats on WhatsApp only with them, in their own chat. Tell them that, and that if they write \"you can send messages to others\" in Vormir, it switches off and this conversation begins by itself, without them asking again.";
 const UNNAMED = "The number has to be one the user wrote in Vormir. Leave contact_phone out to find the person by name.";
 const NO_NAME = "Give contact_name: the name the user called this person, as they wrote it. Vormir finds them by it in WhatsApp, or checks it against the name WhatsApp shows for the number.";
 const NOT_SAID = (name) => `The user's own words don't name ${name}. Give contact_name exactly as they wrote it.`;
+// Something only the user can answer: held for their answer (desk-consent.js holdTalk), so it isn't asked twice.
+const asking = (why) => Object.assign(new Error(why), { ask: true });
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
 const LOCAL_DIGITS = 10, INDIA = "91";
 
@@ -58,7 +60,9 @@ class TalkHere {
     if (!Number.isInteger(chatId) || chatId <= 0) throw new Error("Vormir doesn't know which of its chats asked for this. Ask the user to ask again in Vormir.");
     this.stop("A new conversation began.");
     const them = contact ? await this._openContact(said, contact) : null;
-    if (contact && !them) throw new Error(UNNAMED);
+    if (contact && !them) throw asking(UNNAMED);
+    // Finding them takes a while: the lock may have been switched on meanwhile.
+    if (them && this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     if (!them) await this._openOwn(phone);
     this.chatId = chatId;
     this.contact = them;
@@ -83,11 +87,12 @@ class TalkHere {
   async _openContact(said, contact) {
     const asked = nameOf(contact.name), number = digits(contact.phone) ? withCountry(contact.phone) : "";
     if (number && !numbersIn(said).includes(number)) return null;
-    if (!wordsOf(asked).length) throw new Error(NO_NAME);
-    if (!number && !namedIn(said, asked)) throw new Error(NOT_SAID(asked));
+    if (!wordsOf(asked).length) throw asking(NO_NAME);
+    if (!number && !namedIn(said, asked)) throw asking(NOT_SAID(asked));
     if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
-    const name = number ? await this._byNumber(number, asked) : (await this.wa.find(asked)).name;
-    this.wa.right = (c) => !c.own && bare(nameOf(c.to)) === bare(name);
+    const { name, full } = number ? await this._byNumber(number, asked) : await this.wa.find(asked, said);
+    // Every Send: the whole name, emoji and all, so that two chats saved alike but for an emoji are told apart.
+    this.wa.right = (c) => !c.own && bare(fullName(c.to)) === bare(full);
     this.wa.wrong = `the chat with ${name} isn't the one that is open.`;
     return { name, phone: number };
   }
@@ -97,8 +102,8 @@ class TalkHere {
     const name = nameOf(chat.to);
     // Not "opened": it was the chat open already, which only its name can tell.
     if (!chat.open || chat.own || !bare(name) || (!(opened && opened.ready) && !sameName(asked, name))) throw new Error(`The chat with +${number} didn't open: the number may not be on WhatsApp. Nothing was sent.`);
-    if (!sameName(asked, name)) throw new Error(`WhatsApp shows +${number} as ${name}, not ${asked}. Nothing was sent: ask the user whether ${name} is the one they meant.`);
-    return name;
+    if (!sameName(asked, name)) throw asking(`WhatsApp shows +${number} as ${name}, not ${asked}. Nothing was sent: ask the user whether ${name} is the one they meant.`);
+    return { name, full: fullName(chat.to) };
   }
   stop(why = "") { this.talk.stop(why); this._cut(why || "You stopped it."); }
 
