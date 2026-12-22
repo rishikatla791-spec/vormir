@@ -533,3 +533,16 @@ test("a held WhatsApp conversation: switching the lock off brings back only what
   c.dropTalk();
   assert.equal(c.heldTalk(), null);
 });
+
+test("a request that reads a WhatsApp chat sends and deletes nothing, however it is asked; the next request may", async () => {
+  const h = helios();
+  h.consent.said("read sam's whatsapp chat and then send hi to sam");
+  h.consent.readOnly = true;                              // desk-whatsapp-read.js, once it reads
+  for (const way of [() => h.press("Send"), () => h.key("enter"), () => h.type("hi\n")]) await assert.rejects(way(), /only to read WhatsApp/);
+  h.consent.said("send it");                              // more words in the same request change nothing
+  await assert.rejects(h.press("Send"), /only to read WhatsApp/);
+  h.consent.end(); h.consent.said("yes");                 // and it left nothing to say yes to
+  await assert.rejects(h.press("Send"), /Not sent/);
+  h.consent.end(); h.consent.said("send hi to sam");
+  await h.press("Send");
+});
