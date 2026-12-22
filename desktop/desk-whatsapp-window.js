@@ -56,6 +56,11 @@ class WhatsAppWindow {
     await this.desktop.window({ window_handle: String(win.handle), action: "focus" });
     return String(win.handle);
   }
+  /** Typing goes to the window in front: it has to be WhatsApp still, not something the user went on to. */
+  async inFront(handle) {
+    const w = await this.helper.call("foreground").catch(() => null);
+    if (!w || (String(w.handle) !== handle && !/whatsapp|webview/i.test(`${w.app} ${w.appName}`))) throw new Error("another window came in front of WhatsApp.");
+  }
   /** Something over the message box (the taskbar, where WhatsApp's window reaches under it): the window then ends where
       that begins. True when it was moved. */
   async uncover(handle, box) {
@@ -78,7 +83,9 @@ class WhatsAppWindow {
       let box = await this.part(handle, /edit/i, MESSAGE_BOX);
       if (await this.uncover(handle, box)) box = await this.part(handle, /edit/i, MESSAGE_BOX);
       await this.desktop.act({ element_id: box.id, action: "click" });
+      await this.inFront(handle);
       await this.desktop.key({ keys: "ctrl+a" });
+      await this.inFront(handle);
       await this.desktop.type({ text });
       const there = await this.until(async () => { const c = await this.chat({ reopen: false }); return c.own && bare(c.draft) === bare(text); }, FILL_MS);
       if (!there) throw new Error("the message box didn't take the words.");

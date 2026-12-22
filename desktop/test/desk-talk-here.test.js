@@ -15,6 +15,7 @@ function here(t, { own = true, open = true } = {}) {
     if (op === "windows") return chat.open ? [WIN] : [];
     if (op === "chat_read") return { open: true, own: chat.own, to: "Type a message to +91 98765 43210", draft: chat.draft, messages: [...chat.messages] };
     if (op === "at") return null;
+    if (op === "foreground") return chat.front || WIN;
     throw new Error(`no ${op}`);
   } };
   const desktop = {
@@ -132,4 +133,44 @@ test("a message sent by the page for an answer it no longer waits for is stopped
   const { h, log } = here(t);
   h.began({ id: 99, chatId: 7, queryId: "stale" });
   assert.deepEqual(log.halted, ["stale"]);
+});
+
+test("if another window comes in front of WhatsApp, nothing is typed in it, and the user is told", async (t) => {
+  const { h, chat, log, desktop, write } = here(t);
+  await h.start({ chatId: 7, words: "chat with me on whatsapp" });
+  const typed = [];
+  const type = desktop.type; desktop.type = async (a) => { typed.push(a.text); return type(a); };
+  write("hi");
+  const looking = h.talk.look();
+  await tick(5);
+  chat.front = { handle: 77, app: "WINWORD.EXE", appName: "Word", title: "My report" };
+  h.began({ id: log.said[0].id, chatId: 7, queryId: "q1" });
+  h.turn(7, "q1", "done", "Hello!");
+  await looking;
+  assert.deepEqual([typed, chat.sent, h.on], [[], [], false]);
+  assert.match(log.told.at(-1).body, /another window came in front/);
+});
+
+test("on the user's own desktop their chat isn't opened again by itself: they opened the other one", async (t) => {
+  const { h, chat, log, write } = here(t);
+  await h.start({ chatId: 7, words: "chat with me on whatsapp", phone: "9876543210" });
+  chat.own = false;
+  write("from a friend");
+  await h.talk.look();
+  assert.deepEqual([log.opened, log.said, chat.sent], [[], [], []]);
+});
+
+test("the end of an answer leaves what the user asked in Vormir meanwhile alone", async (t) => {
+  const { h, log, consent, write } = here(t);
+  await h.start({ chatId: 7, words: "chat with me on whatsapp" });
+  write("hi");
+  const looking = h.talk.look();
+  await tick(5);
+  h.began({ id: log.said[0].id, chatId: 7, queryId: "q1" });
+  consent.end();
+  consent.said("send hi to my own number on whatsapp");     // the user, in Vormir
+  const theirs = consent.wish;
+  h.turn(7, "q1", "done", "Hello!");
+  await looking;
+  assert.equal(consent.wish, theirs);
 });

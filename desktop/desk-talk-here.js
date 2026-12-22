@@ -47,7 +47,7 @@ class TalkHere {
     if (!chat.own) throw new Error(NOT_OWN);
     this.talk.stop();
     this.chatId = chatId;
-    this.wa.phone = home;
+    // Their own chat isn't opened again by itself here: on their desktop another one is open because they opened it.
     // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
     const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true }));
     this.desktop.say(STARTED);
@@ -99,7 +99,8 @@ class TalkHere {
     if (!p) return;
     this.pending = null;
     p.timers.forEach(clearTimeout);
-    this.consent.end();
+    // Only its own: what the user asked in Vormir meanwhile stays theirs.
+    if (this.consent.wish && this.consent.wish.overheard === "whatsapp") this.consent.end();
     if (ok) p.resolve(text); else p.reject(new Error(text));
   }
   _cut(why) {
