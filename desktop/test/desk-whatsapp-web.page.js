@@ -43,8 +43,8 @@ app.whenReady().then(async () => {
     out.typed = await run("type", { target: "search", text: "sainaath" });
     await wait(300);
     out.rows = await run("rows");
-    out.wrongOpen = await run("open", { index: 1, name: "Vishnu Kumar" });
-    out.open = await run("open", { index: 1, name: "Sainaath 📚" });
+    out.wrongOpen = await run("open", { index: 1, name: "Vishnu Kumar", press: true });
+    out.open = !!(await run("open", { index: 1, name: "Sainaath 📚", press: true }));
     await wait(300);
     out.chat = await run("chat", { kept: 60 });
     out.draft = await run("type", { target: "message", text: "kya scene ra" });
@@ -57,7 +57,15 @@ app.whenReady().then(async () => {
     out.picture = pic ? (await run("picture", { id: pic.id, max: 1280, quality: 0.85 }) || "").length : -1;
     out.cleared = await run("type", { target: "search", text: "" });
     await wait(300);
-    out.own = (await run("open", { index: 2, name: "Rishi (You)" })) && (await wait(300), await run("chat", { kept: 60 })).own;
+    out.shapeBefore = await run("shape");
+    // A real click, as Electron makes it, in a window that is never shown.
+    await run("type", { target: "search", text: "vishnu" }); await wait(300);
+    const at = await run("open", { index: 1, name: "Vishnu Kumar" });
+    for (const type of ["mouseMove", "mouseDown", "mouseUp"]) win.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await wait(400);
+    out.clicked = (await run("chat", { kept: 1 })).to;
+    await run("type", { target: "search", text: "" }); await wait(300);
+    out.own = (await run("open", { index: 2, name: "Rishi (You)", press: true })) && (await wait(300), await run("chat", { kept: 60 })).own;
   } catch (err) { out.error = String(err && err.stack || err); }
   process.stdout.write(`RESULT ${JSON.stringify(out)}\n`);
   app.exit(0);

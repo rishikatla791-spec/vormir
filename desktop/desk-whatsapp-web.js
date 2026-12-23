@@ -16,7 +16,7 @@ const WHERE = "in Vormir's browser";
 const SIGN_MS = 25000;                 // a page that is still loading, at most
 const QR_MS = 60000;                   // its QR code shown: the desktop's WhatsApp is used meanwhile, without waiting again
 const TYPED_MS = 2500, FOUND_MS = 6000, CHAT_OPEN_MS = 8000, FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, NUMBER_MS = 30000;
-const LOOK_MS = 150, CLEAR_MS = 2000;
+const LOOK_MS = 150, CLEAR_MS = 2000, CLICK_MS = 3000;
 const PICTURE_MAX = 1280, PICTURE_QUALITY = 0.85, MESSAGES_KEPT = 60;
 const NOT_SIGNED = "WhatsApp isn't signed in in Vormir's browser. Open web.whatsapp.com in Vormir's browser and scan its QR code with the phone once.";
 const ELSEWHERE = "WhatsApp is open in another window of Vormir's browser. Close that one, or press Use here in it, then ask again.";
@@ -39,11 +39,15 @@ function waPage(op, arg) {
   const NOTHING = /^no (?:chats|contacts|results|messages)/i;
   const TIME = /^\d{1,2}[:.]\d{2}(?:\s?[ap]\.?m\.?)?$/i;
   const main = document.querySelector("#main"), pane = document.querySelector("#pane-side");
+  // The chat's name, not the line under it (online, typing, the members of a group): the first words in its header.
   const title = () => {
     const header = main && main.querySelector("header");
-    // The chat's name, not the line under it (online, typing, the members of a group).
-    const el = header && (header.querySelector("[data-testid='conversation-info-header-chat-title']") || header.querySelector("span[dir='auto']"));
-    return tidy(el && (el.getAttribute("title") || textOf(el)));
+    if (!header) return "";
+    const named = header.querySelector("[data-testid='conversation-info-header-chat-title']");
+    if (named) return tidy(named.getAttribute("title") || textOf(named));
+    for (const el of header.querySelectorAll("span[dir='auto']")) { const t = tidy(el.getAttribute("title") || textOf(el)); if (t) return t; }
+    const t = header.querySelector("[title]");
+    return tidy(t && t.getAttribute("title"));
   };
   const box = (target) => target === "search"
     ? document.querySelector("#side [contenteditable='true'], #side input[type='text'], #side input:not([type])")
@@ -117,9 +121,21 @@ function waPage(op, arg) {
   if (op === "open") {
     const { out, items } = rows(), at = out[arg.index];
     if (!at || !at.titled || flat(at.texts[0]) !== flat(arg.name)) return false;
-    const el = items[arg.index];
-    press(el.querySelector("[role='button'], [tabindex]") || el);
-    return true;
+    const el = items[arg.index], target = el.querySelector("[role='gridcell'], [role='button'], [tabindex]") || el;
+    target.scrollIntoView({ block: "center" });
+    if (arg.press) press(target);
+    const r = target.getBoundingClientRect();
+    return { x: Math.round(r.x + Math.min(r.width / 2, 120)), y: Math.round(r.y + r.height / 2) };
+  }
+  // How the page is built, when something in it wasn't found: kinds of parts and how many, never a word of a chat.
+  if (op === "shape") {
+    const h = main && main.querySelector("header");
+    const ids = (root) => (root ? [...new Set([...root.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")))].slice(0, 30) : []);
+    const count = (root, sel) => (root ? root.querySelectorAll(sel).length : 0);
+    return { main: !!main, header: !!h, headerSpans: count(h, "span"), headerDirAuto: count(h, "span[dir='auto']"), headerTitled: count(h, "[title]"), headerIds: ids(h),
+      ids: [...document.querySelectorAll("#app [id]")].map((e) => e.id).filter((id) => /^[a-z-]+$/i.test(id)).slice(0, 20),
+      messages: count(main, "[data-id]"), pre: count(main, "[data-pre-plain-text]"), footerBox: !!(main && main.querySelector("footer [contenteditable='true']")),
+      listRoles: pane ? [...new Set([...pane.querySelectorAll("[role]")].map((e) => e.getAttribute("role")))] : [] };
   }
   // Send, only when the chat and the words in its box are still what was checked.
   if (op === "send") {
@@ -146,8 +162,10 @@ function waPage(op, arg) {
 
 class WhatsAppWeb {
   /** page(): the web page WhatsApp is in (its webContents), opened when it isn't; go(url): loads it there. */
-  constructor({ page, go, now = () => Date.now() }) {
-    Object.assign(this, { pageOf: page, go, now, where: WHERE, phone: "", reopenedAt: 0, notSignedAt: -Infinity,
+  /** click(x, y): a real click of the mouse in the page (Electron's own input), where the page's own press may be ignored;
+      note(entry): a line in Vormir's Desktop log. */
+  constructor({ page, go, click = null, note = () => {}, now = () => Date.now() }) {
+    Object.assign(this, { pageOf: page, go, click, note, now, where: WHERE, phone: "", reopenedAt: 0, notSignedAt: -Infinity,
       right: (chat) => !!chat.own, wrong: "your own chat isn't the one that is open." });
     this.quick = { whatsapp: ({ phone }) => this.openNumber(phone) };
   }
@@ -224,12 +242,22 @@ class WhatsAppWeb {
     if (choice.none) throw await done(`WhatsApp's search shows no chat or contact called ${asked}. Nothing was sent: ask the user how it is saved in WhatsApp (a name is enough: never ask for a number).`, true);
     if (choice.many) throw await done(`${choice.many.length} chats fit ${asked}: ${choice.many.join(", ")}. Nothing was sent: ask the user which one, by name.`, true);
     const title = nameOf(choice.row.title), full = fullName(choice.row.title);
-    if (!await this.page("open", { index: indexOf(choice.row), name: choice.row.title })) throw await done(`${title} was found, but its row couldn't be opened. Nothing was sent.`);
-    const chat = await this.until(async () => { const c = await this.chat({ reopen: false }).catch(() => null); return c && c.open && !c.own && sameFull(c.to, full) ? c : null; }, CHAT_OPEN_MS);
+    // Opened with a real click first; then with the page's own press, which some of WhatsApp's parts answer instead.
+    const index = indexOf(choice.row);
+    const opens = async (how) => {
+      const at = await this.page("open", { index, name: choice.row.title, press: how === "press" });
+      if (!at) return null;
+      if (how === "mouse") await this.click(at.x, at.y);
+      return this.until(async () => { const c = await this.chat({ reopen: false }).catch(() => null); return c && c.open && !c.own && sameFull(c.to, full) ? c : null; }, how === "mouse" ? CLICK_MS : CHAT_OPEN_MS);
+    };
+    const chat = (this.click && await opens("mouse")) || await opens("press");
     if (!chat) {
       const shown = nameOf((await this.chat({ reopen: false }).catch(() => ({ to: "" }))).to) || "no chat";
+      const shape = await this.page("shape").catch((err) => ({ error: err.message }));
+      this.note({ kind: "browser", app: "WhatsApp Web", text: `Open the WhatsApp chat with ${title} in Vormir's browser`, status: "failed", detail: JSON.stringify({ shown: shown === "no chat" ? "none" : "another", ...shape }).slice(0, 1500) });
       throw await done(`WhatsApp opened ${shown}, not ${title}. Nothing was sent.`);
     }
+    this.note({ kind: "browser", app: "WhatsApp Web", text: `Open the WhatsApp chat with ${title} in Vormir's browser`, status: "done" });
     await this.page("type", { target: "search", text: "" }).catch(() => null);
     return { name: title, full };
   }

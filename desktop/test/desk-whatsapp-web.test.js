@@ -25,7 +25,14 @@ function fakePage({ signed = true, people = [{ title: "Sainaath 📚" }, { title
       page.draft = arg.text;
       return page.draft;
     }
-    if (op === "open") { const r = list()[arg.index]; if (!r || !r.titled || r.texts[0] !== arg.name) return false; page.open = page.swapOnOpen || r.texts[0]; return true; }
+    if (op === "open") {
+      const r = list()[arg.index];
+      if (!r || !r.titled || r.texts[0] !== arg.name) return false;
+      page.target = r.texts[0];
+      if (arg.press && !page.pressDeaf) { page.pressed = (page.pressed || 0) + 1; page.open = page.swapOnOpen || r.texts[0]; }
+      return { x: 120, y: r.bounds[1] + 36 };
+    }
+    if (op === "shape") return { main: !!page.open, header: !!page.open, headerSpans: 0 };
     if (op === "send") {
       if (page.goneOnSend) { page.sent.push([page.open, page.draft]); throw new Error("the page was closed"); }
       if (page.swapOnSend) page.open = page.swapOnSend;
@@ -103,6 +110,26 @@ test("browser WhatsApp: the user's own chat by number, and a picture they were s
   assert.match(page.loads[0], /^https:\/\/web\.whatsapp\.com\/send\?phone=919999999999$/);
   assert.equal((await w.chat({ reopen: false })).own, true);
   assert.deepEqual(await w.shots([{ id: "false_pic", media: true }, { id: "false_gone", media: true }, { media: true }]), { images: ["BASE64"], unseen: 2 });
+});
+
+test("browser WhatsApp: a real click opens the row; when the page ignores it, its own press does; when neither, the log says how the page is built", async () => {
+  const clicks = [], notes = [];
+  let page = fakePage(), w = web(page);
+  Object.assign(w, { click: async (x, y) => { clicks.push([x, y]); if (page.mouseWorks) page.open = page.target; }, note: (e) => notes.push(e) });
+  page.mouseWorks = true;
+  assert.equal((await w.find("sainaath")).full, "Sainaath 📚");
+  assert.deepEqual([clicks.length, page.pressed || 0], [1, 0]);
+  page = fakePage(); w = web(page);
+  Object.assign(w, { click: async () => {}, note: (e) => notes.push(e) });
+  assert.equal((await w.find("sainaath")).full, "Sainaath 📚");
+  assert.equal(page.pressed, 1);
+  page = fakePage(); page.pressDeaf = true; w = web(page);
+  Object.assign(w, { click: async () => {}, note: (e) => notes.push(e) });
+  await assert.rejects(w.find("sainaath"), /opened no chat, not Sainaath/);
+  const failed = notes.at(-1);
+  assert.equal(failed.status, "failed");
+  assert.deepEqual(JSON.parse(failed.detail), { shown: "none", main: false, header: false, headerSpans: 0 });
+  assert.deepEqual(page.sent, []);
 });
 
 test("which WhatsApp: only words about the desktop's WhatsApp keep it there, not the word desktop in a message", () => {

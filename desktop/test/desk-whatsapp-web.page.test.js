@@ -38,4 +38,9 @@ test("WhatsApp Web's page: read, search, open, type and Send, each only where it
   assert.ok(did.picture > 100, `a picture is taken as JPEG (${did.picture})`);
   assert.equal(did.cleared, "");
   assert.equal(did.own, true);
+  assert.equal(did.clicked, "Vishnu Kumar");                           // a real click reaches a window that is never shown
+  // How the page is built: kinds and counts only, no words of it.
+  assert.equal(did.shapeBefore.main, true);
+  assert.ok(did.shapeBefore.headerDirAuto >= 1 && did.shapeBefore.messages >= 4 && did.shapeBefore.footerBox, JSON.stringify(did.shapeBefore));
+  assert.doesNotMatch(JSON.stringify(did.shapeBefore), /Sainaath|hi ra|kya/);
 });
