@@ -17,7 +17,7 @@ const WHATSAPP = /^whatsapp/i, MESSAGE_BOX = /^type a message/i, SEND_BUTTON = /
 const SHOT_MAX = 1280, SHOT_QUALITY = 85;
 // The part of WhatsApp's window where messages are seen (under its heading, over the box), and how a wheel turn moves them.
 const VIEW_TOP = 130, VIEW_BOTTOM = 110, WHEEL_PX = 100, VIEW_TRIES = 4, SETTLE_MS = 350;
-const TYPED_MS = 2500;                   // how long WhatsApp may take to show the name typed in its search
+const TYPED_MS = 2500, UNTOLD_MS = 400;                   // how long WhatsApp may take to show the name typed in its search
 const LOOK_MS = 15000, FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300;
 // WhatsApp's search: its box, the headings over what it finds, and how long it may take.
 const SEARCH_BOX = /^search/i, OPEN_MS = 20000, FOUND_MS = 6000, CHAT_OPEN_MS = 5000;
@@ -157,6 +157,7 @@ class WhatsAppWindow {
     }, TYPED_MS);
     if (!typed) throw await done("The name didn't go into WhatsApp's search box as it was typed. Nothing was sent. Tell the user WhatsApp's search didn't take the name; never ask them for a number.");
     if (typed === "untold") {
+      await new Promise((r) => setTimeout(r, UNTOLD_MS));
       const c = await this.chat({ reopen: false }).catch(() => null);
       if (c && bare(asked) && bare(c.draft || "").includes(bare(asked))) throw new Error(`The name went into the message box of ${nameOf(c.to) || "the open chat"} instead of the search, and is still there, not sent. Nothing was sent.`);
     }
