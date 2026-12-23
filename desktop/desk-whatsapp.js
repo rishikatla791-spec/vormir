@@ -23,6 +23,7 @@
 const EVERY_MS = 1500;
 const MORE_MS = 1200;                    // another line may follow: people write in pieces
 const SILENT_MS = 60 * 60000;            // nobody wrote for an hour: it ends by itself
+const PATIENT_MS = 10 * 60 * 1000;       // how long an answer waits while the user is busy at the PC
 const TROUBLE = 40;                      // looks that failed in a row: at least a minute
 const MANY = { answers: 15, ms: 3 * 60000 };      // more than a person writes: something answers itself
 const LONGEST = 1500;
@@ -176,8 +177,8 @@ class WhatsAppTalk {
   /** read({ peek }) -> { open, own, to, draft, messages } of the chat that is open (peek: only look, open nothing);
       send(text): writes it there and presses Send; think(text) -> the answer; cut(): give up the answer it is thinking of;
       free(): may it look and write now; ended(why): it is over; change(): something to show. */
-  constructor({ read, send, think, cut = () => {}, free = () => true, ended = () => {}, change = () => {}, now = () => Date.now(), every = EVERY_MS, more = MORE_MS }) {
-    Object.assign(this, { read, send, think, cut, free, ended, change, now, every, more, run: null });
+  constructor({ read, send, think, cut = () => {}, free = () => true, ended = () => {}, change = () => {}, now = () => Date.now(), pause = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); }), every = EVERY_MS, more = MORE_MS }) {
+    Object.assign(this, { read, send, think, cut, free, ended, change, now, pause, every, more, run: null });
   }
   get on() { return !!this.run; }
   state() { return this.run && { to: this.run.to, answers: this.run.answers.length, total: this.run.total, thinking: this.run.thinking }; }
@@ -198,7 +199,7 @@ class WhatsAppTalk {
     if (waits) { run.waiting = [last]; run.changedAt = this.now(); }
     this.change();
     if (!waits && !waitFirst) {
-      await this._say(run, opener({ contact, first }));
+      await this._say(run, opener({ contact, first }), { patient: false });
       if (this.run !== run) throw new Error("Vormir's first message couldn't be sent, so the conversation didn't begin.");
     }
     this._next(run);
@@ -281,6 +282,27 @@ class WhatsAppTalk {
   _drafting(run, chat) { const d = tidy(chat.draft); return !!d && !run.mine.some((x) => shows(d, x.text) || shows(x.text, d)); }
   _wantsEnd(run) { const last = run.waiting[run.waiting.length - 1]; return !!last && (run.contact ? THEY_END : ENDS).test(tidy(last.text)); }
 
+  /** The user is busy at the PC and an answer waits. A while later: "send" (try again), "sent" (the user pressed Enter on
+      it themselves), "drop" (stop was written: the next look says goodbye) or "over". It is never tried again before the
+      chat could be read, since it may have gone meanwhile. */
+  async _theirTurn(run, until, mine) {
+    for (;;) {
+      await this.pause(this.every);
+      if (this.run !== run || this.now() > until) return "over";
+      const chat = this.free() ? await this.read({ peek: true }).catch(() => null) : null;
+      if (this.run !== run) return "over";
+      if (!chat || !chat.open || !this._right(run, chat)) continue;
+      mine.at = this.now();                            // it is still Vormir's, however long it waits
+      this._take(run, chat.messages);
+      if (run.asMe && this._drafting(run, chat)) run.userTook = true;
+      if (run.userStop) this.stop("You wrote stop in the chat."); else if (run.userTook) this.stop(TOOK(run));
+      if (this.run !== run) return "over";
+      if (!run.mine.includes(mine)) return "sent";
+      if (run.lost) continue;                          // scrolled or loading: nobody can say what is new
+      return !run.asMe && this._wantsEnd(run) ? "drop" : "send";
+    }
+  }
+
   // While Helios works on an answer, "stop" still counts.
   _listen(run) {
     const t = setTimeout(async () => {
@@ -339,19 +361,29 @@ class WhatsAppTalk {
     await this._say(run, `Honestly, ${name}, this is an AI assistant replying for ${owner} for now. ${owner} will reply to you soon.`);
     if (this.run === run) this.stop(`${name} asked whether this was an AI, so Vormir told them it is one and stopped.`);
   }
-  async _say(run, text) {
+  /** patient: while the user uses the PC (or writes in that box), the answer waits for them instead of ending the chat. */
+  async _say(run, text, { patient = true } = {}) {
     // What came while it thought isn't lost: it is answered next.
     const mine = { text, at: this.now() };
     run.mine = [...run.mine, mine];
     try {
       // Once more when it surely didn't go (it failed before Send was pressed): WhatsApp may only have been slow.
-      await this.send(text).catch(async (err) => { if (!err.unsent || this.run !== run) throw err; await this.send(text); });
+      const go = () => this.send(text).catch(async (err) => { if (!err.unsent || err.notDone || this.run !== run) throw err; await this.send(text); });
+      for (const until = this.now() + PATIENT_MS; ;) {
+        try { await go(); break; } catch (err) {
+          if (!err.notDone || !patient || this.run !== run) throw err;
+          const next = await this._theirTurn(run, until, mine);
+          if (this.run !== run || next === "drop") return;
+          if (next === "over") throw err;
+          if (next === "sent") break;
+        }
+      }
       mine.at = this.now();
       run.answers = [...run.answers, this.now()];
       run.total += 1;
     } catch (err) {
       run.mine = run.mine.filter((x) => x !== mine);
-      if (this.run === run) this.stop(`The answer couldn't be sent: ${err.message}`);
+      if (this.run === run) this.stop(`The answer couldn't be sent: ${err.why || err.message}`);
     }
   }
 }

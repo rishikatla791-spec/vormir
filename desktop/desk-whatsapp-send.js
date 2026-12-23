@@ -110,9 +110,9 @@ class WhatsAppSender {
     if (live) this.sentFor = request;
     // Sent because the user asked, not because Helios did: once more only when Send surely wasn't pressed.
     try {
-      await asHelios.run(false, () => this.wa.write(body).catch((err) => { if (!err.unsent) throw err; return this.wa.write(body); }));
+      await asHelios.run(false, () => this.wa.write(body).catch((err) => { if (!err.unsent || err.notDone) throw err; return this.wa.write(body); }));
     } catch (err) {
-      if (err.unsent) { if (live && this.sentFor === request) this.sentFor = null; throw Object.assign(new Error(`Not sent: ${err.message}`), { unsent: true }); }
+      if (err.unsent) { if (live && this.sentFor === request) this.sentFor = null; throw Object.assign(new Error(`Not sent: ${err.why || err.message}`), { unsent: true }); }
       throw Object.assign(new Error(`Send was pressed, but WhatsApp didn't show it as sent (${err.message}): it may have gone. Don't send it again; tell the user to look at the chat with ${name}.`), { maybeSent: true });
     }
     return { name, text: body, own };

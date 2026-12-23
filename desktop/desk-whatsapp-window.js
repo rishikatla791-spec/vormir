@@ -72,6 +72,9 @@ function pick(asked, list, said = "") {
 const toAsk = (why) => Object.assign(new Error(why), { ask: true });
 const inside = (b, [x, y, w, h]) => b[0] + b[2] / 2 >= x && b[0] + b[2] / 2 <= x + w && b[1] + b[3] / 2 >= y && b[1] + b[3] / 2 <= y + h;
 
+// What Vormir typed into a chat's box and didn't see go, by chat: that much it may write over.
+const leftBy = new Map();
+
 class WhatsAppWindow {
   /** helper: calls the native helper there (windows, chat_read, at, scroll, screenshot). desktop: its Desktop connector
       (read, window, act, key, type). quick: opens a chat by number. where: "in Vormir's Windows", for what is said. */
@@ -219,7 +222,10 @@ class WhatsAppWindow {
   async write(text) {
     let pressed = false;
     try {
-      if (!this.right(await this.chat())) throw new Error(this.wrong);
+      const now = await this.chat();
+      if (!this.right(now)) throw new Error(this.wrong);
+      // Words in the box that Vormir didn't leave there itself (a try before) are the user's: never written over.
+      if (bare(now.draft) && !(leftBy.get(now.to) || "").startsWith(bare(now.draft))) throw Object.assign(new Error("the user has started writing something in that chat themself. It is left as it is."), { notDone: true, why: "there is something you started writing in that chat, so it was left as it is." });
       // WhatsApp's box takes only what is typed into it: a value given to it from outside is ignored.
       const handle = await this.front();
       let box = await this.part(handle, /edit/i, MESSAGE_BOX);
@@ -228,6 +234,7 @@ class WhatsAppWindow {
       await this.inFront(handle);
       await this.desktop.key({ keys: "ctrl+a" });
       await this.inFront(handle);
+      leftBy.set(now.to, bare(text));
       await this.desktop.type({ text });
       const there = await this.until(async () => { const c = await this.chat({ reopen: false }); return this.right(c) && bare(c.draft) === bare(text); }, FILL_MS);
       if (!there) throw new Error("the message box didn't take the words.");
@@ -237,9 +244,10 @@ class WhatsAppWindow {
       pressed = true;
       await this.desktop.act({ element_id: send.id, action: "click" });
       if (!await this.until(async () => bare((await this.chat({ reopen: false })).draft) !== bare(text), SENT_MS)) throw new Error("Send was pressed, but the words are still in the box.");
+      leftBy.delete(now.to);
     } catch (err) {
-      // Before the press nothing went, so it may be tried again; after it, it may have gone.
-      throw Object.assign(err, { unsent: !pressed });
+      // Before the press nothing went, so it may be tried again (not with notDone: the user was there); after it, it may have gone.
+      throw Object.assign(err, { unsent: !pressed || err.notDone === true });
     }
   }
   /** Close-ups of the pictures the user sent, for Helios to look at, as JPEG in base64; and how many couldn't be taken. */

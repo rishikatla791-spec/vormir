@@ -6,12 +6,12 @@ const { WhatsAppTalk, newer, shows, plain, ENDS, opener, goodbye, asksAi, risky 
 
 const OPENER = /^Hi, it's Vormir|This is Vormir, an AI/;   // Vormir's first message: its own tests check it
 const m = (text, time = "01:00", more = {}) => ({ from: "You", text, time, media: false, ...more });
-function talk({ own = true, think = async (t) => `You said: ${t}`, sendFails = false, size = 16, show = (x) => x } = {}) {
+function talk({ own = true, think = async (t) => `You said: ${t}`, sendFails = false, busy = () => false, size = 16, show = (x) => x } = {}) {
   let clock = 1000;
   const chat = { open: true, own, to: "Type a message to +91 98765 43210", draft: "", messages: [m("old one", "00:57"), m("Hi", "00:58")] }, log = { asked: [], sent: [], ended: [], first: [], more: [] };
   const add = (text, time, more) => { chat.messages = [...chat.messages, m(text, time, more)].slice(-size); };
-  const w = new WhatsAppTalk({ every: 1e6, now: () => clock, read: async () => { if (chat.fails) throw new Error("gone"); if (chat.slow) await chat.slow; return { ...chat }; },
-    send: async (t) => { if (sendFails) throw new Error("no Send button"); (OPENER.test(t) ? log.first : log.sent).push(t); add(show(t), "01:01"); }, think: async (t, more = {}) => { log.asked.push(t); log.more.push(more); return think(t, { add, w, more }); }, ended: (why) => log.ended.push(why) });
+  const w = new WhatsAppTalk({ every: 1e6, pause: async () => { clock += 5000; }, now: () => clock, read: async () => { if (chat.fails) throw new Error("gone"); if (chat.slow) await chat.slow; return { ...chat }; },
+    send: async (t) => { if (busy({ chat, log, add })) throw Object.assign(new Error("NOT done"), { unsent: true, notDone: true, why: "you were busy." }); if (sendFails) throw new Error("no Send button"); (OPENER.test(t) ? log.first : log.sent).push(t); add(show(t), "01:01"); }, think: async (t, more = {}) => { log.asked.push(t); log.more.push(more); return think(t, { add, w, more }); }, ended: (why) => log.ended.push(why) });
   // Looks as often as it would, until there is nothing more to do.
   const run = async (times = 3) => { for (let i = 0; i < times; i += 1) { clock += 1500; await w.look(); } };
   return { w, chat, log, add, run, wait: (ms) => { clock += ms; } };
@@ -439,4 +439,70 @@ test("as the user: Vormir's own lines from an earlier chat aren't the user's way
   t.add("hey", "01:02", { from: "Sam" }); await t.run(4);
   assert.deepEqual(t.log.more[0].style, ["ok ra"]);
   t.w.stop();
+});
+
+test("the user is busy at the PC: the answer waits for them, and the conversation goes on", async () => {
+  let left = 0;
+  const t = talk({ busy: () => left-- > 0 });
+  await t.w.start();
+  t.add("Your name?", "01:02");
+  left = 4;
+  await t.run(6);
+  assert.deepEqual([t.log.asked, t.log.sent, t.w.on, t.log.ended], [["Your name?"], ["You said: Your name?"], true, []]);
+  // Not for ever: then it says why.
+  t.add("and now?", "01:05");
+  left = 1e9;
+  await t.run(6);
+  assert.equal(t.w.on, false);
+  assert.match(t.log.ended[0], /couldn't be sent: you were busy/);
+  assert.equal(t.log.sent.length, 1);
+});
+
+test("the first message doesn't wait: the user is told at once that it didn't begin", async () => {
+  const t = talk({ busy: () => true });
+  await assert.rejects(t.w.start(), /didn't begin/);
+  assert.equal(t.w.on, false);
+});
+
+test("an answer that waited for minutes is still Vormir's own, and isn't answered", async () => {
+  let left = 0;
+  const t = talk({ busy: () => left-- > 0 });
+  await t.w.start();
+  t.add("Your name?", "01:02");
+  left = 40;                                           // more than three minutes
+  await t.run(8);
+  assert.deepEqual([t.log.asked, t.log.sent, t.w.on], [["Your name?"], ["You said: Your name?"], true]);
+});
+
+test("the user pressed Enter on the words that were waiting: they don't go twice", async () => {
+  for (const unreadable of [0, 2]) {
+    let turn = 0, blind = 0;
+    const t = talk({ busy: ({ add, log }) => {
+      if (!log.first.length) return false;             // the first message
+      turn += 1;
+      if (turn === 3) { add("You said: Your name?", "01:03"); blind = unreadable; }
+      return turn <= 3;
+    } });
+    Object.defineProperty(t.chat, "fails", { get: () => blind-- > 0 });
+    await t.w.start();
+    t.add("Your name?", "01:02");
+    await t.run(8);
+    assert.deepEqual([t.log.asked, t.log.sent, t.w.on], [["Your name?"], [], true], `${unreadable} looks failed`);
+  }
+});
+
+test("stop, written while an answer waits: that answer never goes", async () => {
+  let turn = 0;
+  const t = talk({ busy: ({ add, log }) => {
+    if (!log.first.length) return false;
+    turn += 1;
+    if (turn === 2) add("stop", "01:03");
+    return turn <= 4;
+  } });
+  await t.w.start();
+  t.add("Your name?", "01:02");
+  await t.run(8);
+  assert.equal(t.log.sent.includes("You said: Your name?"), false);
+  assert.equal(t.w.on, false);
+  assert.match(t.log.ended[0], /You ended it on WhatsApp/);
 });
