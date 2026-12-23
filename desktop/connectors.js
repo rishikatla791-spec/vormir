@@ -568,8 +568,11 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     return waHidden.webContents;
   };
   const waGo = async (url) => { const wc = await waPage(); await wc.loadURL(url).catch(() => {}); };
+  // A real click, as a mouse would make it, in WhatsApp's own page: never on the user's screen.
+  const waClick = async (x, y) => { const wc = await waPage(); for (const type of ["mouseMove", "mouseDown", "mouseUp"]) wc.sendInputEvent({ type, x, y, button: "left", clickCount: 1 }); };
+  const waNote = (entry) => desktop._record(entry);
   const talkHere = new TalkHere({ desktop, helper, quick, consent, say: (m) => send("talk:say", m), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify,
-    web: new WhatsAppWeb({ page: waPage, go: waGo }) });
+    web: new WhatsAppWeb({ page: waPage, go: waGo, click: waClick, note: waNote }) });
   let turnChat = null;                   // the chat in Vormir whose reply is under way: it holds such a conversation
   // Reading a chat for the user, read-only (desk-whatsapp-read.js): in the same WhatsApp, never during a conversation there.
   // WhatsApp is one window: a conversation (here or in Vormir's own Windows, which then holds it), a read and a message
@@ -577,7 +580,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   const talking = () => talkHere.on || own.talk.on;
   const reader = new WhatsAppReader({ wa: talkHere.wa, helper, consent, talking: () => talking() || sender.busy });
   // One message has a WhatsApp window of its own, so that what it checks before Send never mixes with a conversation's.
-  const sendWa = new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop" }), sendWeb = new WhatsAppWeb({ page: waPage, go: waGo });
+  const sendWa = new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop" }), sendWeb = new WhatsAppWeb({ page: waPage, go: waGo, click: waClick, note: waNote });
   const sender = new WhatsAppSender({ wa: sendWa, consent, talking: () => talking() || reader.busy,
     alsoUsed: () => later.setFor, choose: (words) => chooseWhatsApp(words, sendWeb, sendWa) });
   const WA_BUSY = "WhatsApp is busy: Vormir is reading a chat or sending a message there. Ask again in a moment.";
