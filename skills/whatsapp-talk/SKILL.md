@@ -1,6 +1,6 @@
 ---
 name: whatsapp-talk
-description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself or waits for the other person to write first; sends one message; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, send a message, or read or sum up a chat on WhatsApp, and before every whatsapp_talk, whatsapp_send or whatsapp_read call.
+description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself or waits for the other person to write first; sends one message, now or at a time the user gives; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, send a message now or later (schedule one), or read or sum up a chat on WhatsApp, and before every whatsapp_talk, whatsapp_send, whatsapp_later or whatsapp_read call.
 ---
 
 # Chatting on WhatsApp
@@ -28,6 +28,17 @@ it goes as it is. Anything you reworded ("Tell him politely I'm late") goes sign
 one line, at most 1000 characters. If Vormir says Send was pressed but it may have gone, never send it again: tell the
 user to look at the chat.
 Never from a request that asks to read or sum up a chat ("tell me what Vishnu said" reads), never when they said not to.
+
+**A message for later.** "Send Vishnu a WhatsApp message at 9:30 pm: happy birthday", "repu udayam 9 ki Amma ki
+whatsapp lo good morning ani pampu": call `whatsapp_later` with `action: "add"`, the same `contact_name`, `text` and
+`owner_name` as above, and `at`, the user's local time as `YYYY-MM-DDTHH:MM` (no zone), worked out from their words and
+today's date. Vormir takes it only when their words give a clear time outside the message (a clock time, or "in 20
+minutes"), and `at` has to be that time; "tell him I'll come at 5" is a message to send now. If they gave no time, ask
+when. With a time, `whatsapp_send` refuses: it is for later. One message a request, sent or set; at most 20 waiting,
+within 30 days. Vormir tells the user itself what was set, sends it at its time with every check done again, waits a
+few minutes if the desktop is busy, never sends late or twice, and tells the user what happened: you send nothing
+yourself. "What messages are waiting?" is `action: "list"`; "cancel the message to Vishnu" is `action: "list"` first, then `action: "cancel"` with its `number` from that list;
+only the user's own words can cancel.
 
 - `first_message`: a few friendly words Vormir asks after saying who it is. If the user named a topic, ask about it.
 - Vormir sends the first message itself (or, with `wait_first`, the introduction). You don't write a greeting yourself.
