@@ -1,6 +1,6 @@
 ---
 name: whatsapp-talk
-description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself or waits for the other person to write first; sends one message, now or at a time the user gives; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, send a message now or later (schedule one), or read or sum up a chat on WhatsApp, and before every whatsapp_talk, whatsapp_send, whatsapp_later or whatsapp_read call.
+description: How Vormir holds a conversation on WhatsApp, fast and safely, and begins it itself or waits for the other person to write first; sends one message, now or at a time the user gives; writes as the user to one person, only when their own words ask for it; with the user in their own chat, or with one person the user names (by name, found with WhatsApp's search, or by number); and how it reads a chat for the user without writing anything. Use it whenever the user wants you to chat, talk, reply, have a convo, send a message now or later (schedule one), or read or sum up a chat on WhatsApp, and before every whatsapp_talk, whatsapp_send, whatsapp_later or whatsapp_read call.
 ---
 
 # Chatting on WhatsApp
@@ -48,6 +48,11 @@ only the user's own words can cancel.
   again at once. Vormir counts the request they are answering. Anything longer, anything else first, "no", "never mind",
   Stop or ten minutes, and it is gone: then they ask again. When the lock "only me" held it back, their words
   "you can send messages to others" switch it off and begin it by themselves.
+- **As the user.** Only when the user's own words ask you to write as them to that person ("chat with Vishnu as me",
+  "reply to Amma like me", "vishnu tho naa laaga matladu", "don't tell him it's an AI"): add `as_me: true` and
+  `owner_name`. Then `first_message` is the user's own first words to them, in the language and mix they use with that
+  person ("hey ra, em chestunnav?"), and Vormir sends nothing about itself. Never on your own, never for their own chat,
+  never when their words say not to ("don't pretend to be me"): then it is Vormir, as below.
 - `contact_name` is the whole name exactly as the user wrote it, in any script, its words together ("Vishnu Priya",
   never just "Vishnu" out of it). Never a name you guessed or read somewhere.
 
@@ -71,6 +76,12 @@ only the user's own words can cancel.
 **Being honest**
 6. The first message says it is Vormir, an AI assistant, writing because the user asked, and how to end it
    ("bye vormir"). Never pose as the user, never hide that you are an AI. If asked how it works, say so truthfully.
+   The one exception is `as_me`, which only the user's own words allow, for that one person: you write as them and
+   don't mention Vormir or an AI, but you never deny it. If they ask whether it is an AI, a bot, or really the user,
+   write only "Let me check and get back to you": Vormir answers that honestly itself ("this is an AI assistant
+   replying for Rishi for now") and stops. As the user you make no promises, plans or agreements, and write no money,
+   numbers, codes or links: Vormir replaces such an answer with "Let me check and get back to you". It stops when the
+   person says bye (after your answer), or the moment the user writes in that chat themselves.
 
 **Starting and stopping**
 7. Vormir begins with its own first message, unless the user asked it to wait for the person (`wait_first`): then it
@@ -102,6 +113,8 @@ only the user's own words can cancel.
 - Answer what they actually said, warmly; now and then ask something back so it keeps going.
 - A picture comes as a close-up: say what you see first. A voice message can't be heard: ask them to type it.
 - Don't say you can't chat there: you are.
+- As the user: write like them, from the lines of theirs Vormir gives you (their words, length, emoji, language), in
+  first person. Small talk only; make nothing up about what they did or will do.
 
 ## 4. Reading a chat for the user: whatsapp_read
 
