@@ -43,7 +43,7 @@ const { checkup } = require("./desk-checkup");
 const { Consent, asHelios, SENDS_BY_LINK } = require("./desk-consent");
 const { TalkHere } = require("./desk-talk-here");
 const { wantsTalk } = require("./desk-whatsapp");
-const { WhatsAppWeb, chooseWhatsApp, asksDesktop, HOME: WA_HOME } = require("./desk-whatsapp-web");
+const { WhatsAppWeb, chooseWhatsApp, asksDesktop, byHand, BY_HAND, HOME: WA_HOME } = require("./desk-whatsapp-web");
 const { WhatsAppReader } = require("./desk-whatsapp-read");
 const { WhatsAppSender } = require("./desk-whatsapp-send");
 const { WhatsAppLater } = require("./desk-whatsapp-later");
@@ -313,11 +313,11 @@ class BrowserConnector {
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 const TOOLS = [
-  { name: "browser_run", connector: "browser", description: "Do a whole task on the web in one call: up to 30 steps, in order, then read the page. Far faster than one call per step, so plan the task and send it at once. Steps use the names on the page, need no browser_read first, wait for their part to appear and check that it worked. Each is an object with \"do\": open {url, or words to search}; click {name, role}; fill {name, text, submit} (a box by its label or placeholder; submit presses Enter); check {name, on}; choose {name, option} (a drop-down list); expect {text, url, gone} (wait until it is there: put one after anything that matters); read {find} (the page's text, around some words); scroll {direction}; back. They refuse when two parts fit a name; then give its full name or role (button, link, tab). Stops at the first step that fails, says which, and shows the page.",
+  { name: "browser_run", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Do a whole task on the web in one call: up to 30 steps, in order, then read the page. Far faster than one call per step, so plan the task and send it at once. Steps use the names on the page, need no browser_read first, wait for their part to appear and check that it worked. Each is an object with \"do\": open {url, or words to search}; click {name, role}; fill {name, text, submit} (a box by its label or placeholder; submit presses Enter); check {name, on}; choose {name, option} (a drop-down list); expect {text, url, gone} (wait until it is there: put one after anything that matters); read {find} (the page's text, around some words); scroll {direction}; back. They refuse when two parts fit a name; then give its full name or role (button, link, tab). Stops at the first step that fails, says which, and shows the page.",
     inputSchema: obj({ steps: { type: "array", items: { type: "object" }, description: "e.g. [{\"do\":\"open\",\"url\":\"github.com/search\"},{\"do\":\"fill\",\"name\":\"Search\",\"text\":\"flask\",\"submit\":true},{\"do\":\"expect\",\"text\":\"results\"},{\"do\":\"click\",\"name\":\"pallets/flask\",\"role\":\"link\"},{\"do\":\"read\"}]" }, read_after: { type: "boolean", description: "Read the page at the end; default true" } }, ["steps"]) },
-  { name: "browser_navigate", connector: "browser", description: "Open a web page (or search for words) in the Browser panel the user watches inside Vormir. Returns the page's url and title.",
+  { name: "browser_navigate", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Open a web page (or search for words) in the Browser panel the user watches inside Vormir. Returns the page's url and title.",
     inputSchema: obj({ url: { type: "string", description: "An address, or words to search for" } }, ["url"]) },
-  { name: "browser_read", connector: "browser", description: "Read the page open in Browser: its text and its clickable or typable elements, each with an id for browser_click and browser_type.",
+  { name: "browser_read", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Read the page open in Browser: its text and its clickable or typable elements, each with an id for browser_click and browser_type.",
     inputSchema: obj({}) },
   { name: "browser_click", connector: "browser", description: "Click an element of the page by the id browser_read gave it.",
     inputSchema: obj({ element_id: { type: "string" } }, ["element_id"]) },
@@ -639,6 +639,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new Error(`Unknown tool ${name}.`);
     if (!there && !enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. Ask the user to switch it on in Vormir's title bar.`);
+    if (tool.connector === "browser" && byHand({ name, args, url: (browser.state() || {}).url, words: consent.talkWords(turnChat) })) throw new Error(BY_HAND);
     switch (name) {
       case "browser_run": {
         const r = await browser.steps.run(args, signal);

@@ -4,7 +4,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { WhatsAppWeb, chooseWhatsApp, asksDesktop } = require("../desk-whatsapp-web");
+const { WhatsAppWeb, chooseWhatsApp, asksDesktop, byHand } = require("../desk-whatsapp-web");
 
 /* WhatsApp Web as waPage() sees it: its list (rows), the open chat, its two boxes and Send. */
 function fakePage({ signed = true, people = [{ title: "Sainaath 📚" }, { title: "Vishnu Kumar" }], qr = false } = {}) {
@@ -166,4 +166,19 @@ test("which WhatsApp: the browser's when signed in there, the desktop's when the
   once.page = async (op, arg) => { if (op === "state") asked += 1; return run(op, arg); };
   await chooseWhatsApp("chat", once, home); await chooseWhatsApp("chat", once, home);
   assert.equal(asked, 1);
+});
+
+test("the browser tools never use WhatsApp by hand: a chat or message with someone goes to whatsapp_talk or whatsapp_send", () => {
+  const no = (name, args, url, words) => assert.equal(byHand({ name, args, url, words }), true, `${name} ${JSON.stringify(args)} ${words}`);
+  const yes = (name, args, url, words) => assert.equal(byHand({ name, args, url, words }), false, `${name} ${JSON.stringify(args)} ${words}`);
+  no("browser_read", {}, "https://example.com/", "go chat with sainaath in vormir's browser");
+  no("browser_navigate", { url: "web.whatsapp.com" }, "", "open it");
+  no("browser_run", { steps: [{ do: "open", url: "https://web.whatsapp.com/" }] }, "", "do it");
+  no("browser_read", {}, "https://web.whatsapp.com/", "what is on the page");
+  no("browser_click", { element_id: 3 }, "https://web.whatsapp.com/", "click it");
+  no("browser_read", {}, "", "message vishnu on whatsapp");
+  yes("browser_navigate", { url: "github.com" }, "https://web.whatsapp.com/", "open github");   // leaves WhatsApp's page
+  yes("browser_read", {}, "https://news.example/", "read me this page");
+  yes("browser_run", { steps: [] }, "", "search the web for whatsapp-free chat apps");
+  yes("browser_navigate", { url: "chatgpt.com" }, "", "open chatgpt in vormir's browser");
 });

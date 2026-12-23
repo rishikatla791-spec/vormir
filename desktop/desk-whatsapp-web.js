@@ -307,4 +307,18 @@ async function chooseWhatsApp(words, web, home) {
   return await web.signedIn().catch(() => false) ? web : home;
 }
 
-module.exports = { WhatsAppWeb, waPage, chooseWhatsApp, asksDesktop, HOME, NOT_SIGNED };
+/** Would a browser tool use WhatsApp by hand? That would skip every check before Send, and read chats that weren't
+    asked for: WhatsApp is used only by whatsapp_talk and whatsapp_send. name: the browser tool; args: what it was given;
+    url: the page open in Browser now; words: what the user asked in this request. Pure. */
+const BY_HAND = "Not done: WhatsApp is never used with the browser tools, which would skip its checks before Send. A conversation or a message with someone, in Vormir's browser or on the desktop, is whatsapp_talk (or whatsapp_send for one message): call it now, with the name the user gave. It opens WhatsApp in Vormir's browser by itself.";
+const LEAVES = new Set(["browser_navigate", "browser_run"]);
+function byHand({ name, args, url = "", words = "" }) {
+  if (/web\.whatsapp\.com|\bwhats ?app\b/i.test(JSON.stringify(args || {}))) return true;
+  if (String(url).startsWith(HOME) && !LEAVES.has(name)) return true;
+  const said = String(words || "");
+  // A person to chat with or write to, on WhatsApp or in Vormir's browser: "go chat with sainaath in vormir's browser".
+  const someone = /\b(?:chat|chatting|talk|talking|msg|message|messaging|text|texting|reply|convo|ping|dm)(?:\s+(?:with|to))?\s+(?!(?:apps?|about|on|in|the|a|an|for|is|are|and|or)\b)[\p{L}]/iu.test(said);
+  return someone && (/\bwhats ?app\b/i.test(said) || /\b(?:vormir'?s?|own|its)\s+browser\b/i.test(said));
+}
+
+module.exports = { WhatsAppWeb, waPage, chooseWhatsApp, asksDesktop, byHand, BY_HAND, HOME, NOT_SIGNED };
