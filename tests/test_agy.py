@@ -354,6 +354,8 @@ class AgyConnectors(unittest.TestCase):
         _, prompt = self.turn_prompt({"VORMIR_MCP_URL": "http://127.0.0.1:9/mcp"})
         self.assertIn("- paint-draw: ", prompt)
         self.assertIn(str(A.SKILLS_DIR / "paint-draw" / "SKILL.md"), prompt)
+        self.assertIn("- web-work: ", prompt)
+        self.assertIn("read the web-work skill first", prompt)
         _, prompt = self.turn_prompt({"VORMIR_MCP_URL": ""})
         self.assertNotIn("paint-draw", prompt)
 
