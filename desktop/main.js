@@ -692,6 +692,7 @@ async function start() {
   wireIpc();
   createWindow();
   connectors.reminders.start();
+  connectors.later.start();
 
   const mcp = { ...(await connectors.startServer()), own: await connectors.startServer({ inOwnWindows: true }) };
   writeConnection(mcp);
