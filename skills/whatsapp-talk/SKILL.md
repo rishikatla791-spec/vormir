@@ -117,7 +117,7 @@ only the user's own words can cancel.
 **On the user's screen**
 11. Before typing, WhatsApp has to be in front still, with the right chat. Otherwise nothing is typed.
 12. If the user opens another chat on the PC, Vormir doesn't pull theirs back; it waits.
-13. On the desktop, a mouse move by the user pauses it: the user is always in charge of their own screen. In Vormir's
+13. On the desktop, Vormir waits while the user uses the mouse or keyboard and then carries on: the user is always in charge of their own screen. In Vormir's
    browser nothing pauses it, since their screen isn't used.
 
 ## 3. Writing the answers
