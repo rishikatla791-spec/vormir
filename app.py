@@ -19273,6 +19273,12 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     if final_usage and final_usage.get("total_tokens"):
         yield {"type": "usage", "tokens": final_usage["total_tokens"]}
 
+    # Another person is sent only a whole answer: never the words before a stop, nor why it stopped (desk-talk-here.js
+    # then sends them a short line of its own, and nothing about this PC).
+    if other and (by_hand_stop or (result_status and result_status != "SUCCESS")):
+        yield {"type": "error", "message": result_error or f"{AGY_LABEL} ended with status {result_status}."}
+        return
+
     if not reply:
         detail = (result_error or " ".join(stderr_tail[-5:])).strip()
         if result_status and result_status != "SUCCESS":

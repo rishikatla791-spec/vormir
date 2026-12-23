@@ -376,11 +376,12 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         A._WHATSAPP_TALKS.clear()
         self.addCleanup(A._WHATSAPP_TALKS.clear)
         self.ask("hi", via="whatsapp", whatsapp_with="Sam")
-        for words in ("tool please", "mcp please"):
+        for words in ("tool please", "mcp please", "says first, then a tool"):
             killed = len(self.agy.killed)
             evs = self.ask(words, via="whatsapp", whatsapp_with="Sam")
             self.assertTrue(any("Stopped" in (e.get("message") or "") for e in evs if e["type"] == "error"), words)
-            self.assertFalse(any(e["type"] == "message" and "Answer" in e["text"] for e in evs), words)
+            # Nothing of it is an answer to them: not the words before the tool, and not why it stopped.
+            self.assertFalse(any(e["type"] == "message" for e in evs), words)
             self.assertEqual(len(self.agy.killed), killed + 1, words)
             self.assertNotIn((1, "Sam"), A._WHATSAPP_TALKS, words)           # the next answer begins fresh
         # The user's own chat may use tools as ever.

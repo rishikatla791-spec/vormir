@@ -5,6 +5,7 @@ What it does in a turn is read from the user's words (the last line of the promp
   stuck   starts a command and ignores being cancelled
   orphan  exits, while something it started keeps its output open
   tool    runs a command (echo hi), then answers
+  says first  writes a few words before anything else (with tool: words, then the command)
   mcp     calls Vormir's desktop_read tool through call_mcp_tool, then answers
   byhand  starts a command that presses keys by itself, then waits (it should be killed)
   die     says why on stderr and exits
@@ -91,6 +92,8 @@ def turn(rid, sid, words):
         log(op="cancelled" if stop.is_set() else "slept", sid=sid)
         done(rid, "cancelled" if stop.is_set() else "end_turn")
         return
+    if "says first" in words:
+        say(sid, "one sec, checking ")
     if "tool" in words:
         tool(sid, "c1", "run_command", {"CommandLine": "echo hi"}, "in_progress")
         tool(sid, "c1", "run_command", {"CommandLine": "echo hi"}, "completed", "hi")
