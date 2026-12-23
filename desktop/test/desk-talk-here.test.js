@@ -38,7 +38,8 @@ function here(t, { own = true, open = true, them = "", lock = true, people = [],
     enabled: true, paused: null, halted: false, thinking: false,
     say: (line) => log.lines.push(line),
     // The search's rows are parts too: each title is a text in its row (ids from 100).
-    read: async () => ({ elements: [{ id: 1, role: "edit", name: "Search or start a new chat", value: chat.search, ...(chat.searching && !chat.deaf ? { focused: true } : {}), bounds: [10, 60, 300, 30] }, { id: 2, role: "edit", name: "Type a message to +91 98765 43210", bounds: [400, 750, 400, 24] }, { id: 3, role: "button", name: "Send", bounds: [820, 750, 24, 24] },
+    // lag: WhatsApp shows what was typed only some looks later.
+    read: async () => ({ elements: [{ id: 1, role: "edit", name: "Search or start a new chat", value: chat.late > 0 && chat.late-- ? "" : chat.search, ...(chat.searching && !chat.deaf ? { focused: true } : {}), bounds: [10, 60, 300, 30] }, { id: 2, role: "edit", name: "Type a message to +91 98765 43210", bounds: [400, 750, 400, 24] }, { id: 3, role: "button", name: "Send", bounds: [820, 750, 24, 24] },
       ...searched(people, chat.search).map((r, i) => ({ id: 100 + i, role: "text", name: r.texts[0], bounds: [r.bounds[0] + 60, r.bounds[1] + 8, 200, 20] }))] }),
     window: async ({ action }) => { if (action === "restore") { log.restored += 1; chat.minimized = false; } return {}; },
     act: async ({ element_id: id }) => {
@@ -51,7 +52,7 @@ function here(t, { own = true, open = true, them = "", lock = true, people = [],
     },
     key: async ({ keys }) => { if (keys === "ctrl+a" && chat.steal) { chat.searching = false; chat.typing = true; } if (keys === "ctrl+a" && (chat.typing || chat.searching)) chat.selected = true; if (keys === "escape" && chat.searching) chat.search = ""; if (keys === "backspace" && chat.searching) { chat.search = chat.selected ? "" : chat.search.slice(0, -1); chat.selected = false; } return {}; },
     type: async ({ text }) => {
-      if (chat.searching) { chat.search = `${chat.selected ? "" : chat.search}${chat.mangle ? text.slice(1) : text}`; log.searched.push(chat.search); } else chat.draft = chat.selected ? text : chat.draft + text;
+      if (chat.searching) { chat.search = `${chat.selected ? "" : chat.search}${chat.mangle ? text.slice(1) : text}`; log.searched.push(chat.search); chat.late = chat.lag || 0; } else chat.draft = chat.selected ? text : chat.draft + text;
       chat.selected = false; return {};
     },
   };
@@ -340,6 +341,38 @@ test("by name: a name WhatsApp's search still holds from before is cleared first
   assert.deepEqual([log.searched.at(-1), log.clicked], ["Vishnu", ["Vishnu Kumar"]]);
 });
 
+test("by name: the user's own everyday words begin it, WhatsApp named or not, and words that refuse never do", async (t) => {
+  for (const words of ["msg vishnu in whatsapp", "ok goo now to msg vishnu in whatsapp", "go chat with vishnu", "come on what happened to you go chat with vishnu",
+    "text vishnu", "talk to vishnu", "ping vishnu on whatsapp", "vishnu tho matladu", "start a convo with Vishnu"]) {
+    const { h, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+    assert.equal((await h.start({ ...ASKS_VISHNU, words })).to, "Vishnu Kumar", words);
+    assert.deepEqual(log.clicked, ["Vishnu Kumar"], words);
+    h.stop();
+  }
+  // Without WhatsApp in it, only the person named is a conversation: never another one, and never a refusal.
+  for (const words of ["go chat with sam", "chat with me", "don't msg vishnu", "never text vishnu on whatsapp", "vishnu", "open vishnu's photo"]) {
+    const { h, log, chat } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+    await assert.rejects(h.start({ ...ASKS_VISHNU, words }), (err) => err.ask === true && /didn't ask for a conversation/.test(err.message), words);
+    assert.deepEqual([log.clicked, chat.sent, chat.first], [[], [], []], words);
+  }
+  // A yes to "do you want one?" is enough, after words that only named them.
+  const { h } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  assert.equal((await h.start({ ...ASKS_VISHNU, words: "vishnu\nyes", confirmed: true })).to, "Vishnu Kumar");
+});
+
+test("by name: WhatsApp may show the typed name a moment later: it waits for it, and still sends nothing if it never shows", async (t) => {
+  const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  chat.lag = 3;
+  const state = await h.start(ASKS_VISHNU);
+  assert.deepEqual([state.to, log.clicked], ["Vishnu Kumar", ["Vishnu Kumar"]]);
+  h.stop();
+  const never = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  never.chat.mangle = true;
+  never.h.wa.now = (() => { let c = 0; return () => (c += 5000); })();
+  await assert.rejects(never.h.start(ASKS_VISHNU), /didn't go into WhatsApp's search box/);
+  assert.deepEqual([never.log.clicked, never.chat.sent, never.chat.first], [[], [], []]);
+});
+
 test("by name: if the typing moves out of the search box before it is emptied, nothing is deleted or sent", async (t) => {
   const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
   chat.search = "Vishnu"; chat.draft = "my own draft"; chat.steal = true;
@@ -365,7 +398,7 @@ test("by name: the name exactly as saved wins; two that fit as well are asked ab
   assert.equal(asked.ask, true, "held for the user's answer");
   assert.deepEqual([two.log.clicked, two.chat.first, two.h.on], [[], [], false]);
   const twins = here(t, { lock: false, people: [{ title: "Vishnu" }, { title: "Vishnu" }] });
-  await assert.rejects(twins.h.start(ASKS_VISHNU), /2 chats fit Vishnu: Vishnu \(Chats\), Vishnu \(Chats\)\. Nothing was sent: ask the user which one, or for the number/);
+  await assert.rejects(twins.h.start(ASKS_VISHNU), /2 chats fit Vishnu: Vishnu \(Chats\), Vishnu \(Chats\)\. Nothing was sent: ask the user which one, by name/);
   // Under two headings too: nothing shows they are one person.
   const both = here(t, { lock: false, people: [{ title: "Vishnu" }, { title: "Vishnu", section: "Contacts" }, { title: "Vishnu", section: "Contacts" }] });
   await assert.rejects(both.h.start(ASKS_VISHNU), /3 chats fit Vishnu/);

@@ -26,6 +26,7 @@ const NO_NAME = "Give contact_name: the name the user called this person, as the
 const NOT_SAID = (name) => `The user's own words don't name ${name}. Give contact_name exactly as they wrote it.`;
 // Something only the user can answer: held for their answer (desk-consent.js holdTalk), so it isn't asked twice.
 const asking = (why) => Object.assign(new Error(why), { ask: true });
+const NOT_ASKED = "The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them in one short question whether they want one; a yes is enough.";
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
 // Writing as the user, to one person: only when their own words in Vormir ask for it, about that person, and never against
 // them. An ask is a verb of chatting near "as me", "like me", "naa laaga"... in one clause that names the person (or
@@ -76,14 +77,14 @@ class TalkHere {
       phone: their own number, to open their chat when another one is open. contact: { phone, name } of the person they
       named, for a conversation with them instead; owner: the user's name, said in Vormir's first message to them.
       first: what Vormir asks in its first message. asMe: it writes as the user, which only their own words allow. */
-  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "", waitFirst = false, asMe = false }) {
+  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "", waitFirst = false, asMe = false, confirmed = false }) {
     const said = String(words || "");
     if (asMe === true) {
       if (!contact) throw asking(AS_ME_ALONE);
       if (overheard || !asksAsMe(said, contact.name)) throw asking(NOT_ASKED_AS_ME);
       if (!nameOf(owner)) throw asking(AS_ME_OWNER);
     }
-    if (overheard || !wantsTalk(said)) throw new Error("The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+    if (overheard || !wantsTalk(said, contact ? contact.name : "", { confirmed: confirmed === true })) throw asking(NOT_ASKED);
     // Reading is the safe one: a request that reads a chat ("summarise today's chat") never starts a conversation.
     if (this.consent.readOnly || asksRead(said)) throw new Error("This request asked to read WhatsApp, so no conversation is started from it. Give the user what was read; they can ask for a conversation in a new message.");
     if (!this.desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar.");

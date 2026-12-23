@@ -43,9 +43,13 @@ const STYLE_LINES = 8, STYLE_LONGEST = 200, SAID_KEPT = 50;
 const NAME_LONGEST = 40, FIRST_LONGEST = 300;
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
-// The user's own words have to ask for it: Vormir then answers there by itself, without asking again.
-const WANTS_TALK = [/whats ?app/i, /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|text me|message me)\b/i];
-const wantsTalk = (words) => WANTS_TALK.every((r) => r.test(words)) && !/\b(?:don'?t|do not|stop|never)\b[^.]{0,30}\b(?:chat|talk|reply|answer)/i.test(words);
+// The user's own words have to ask for it: Vormir then answers there by itself, without asking again. Any of their usual
+// words for it ("msg sainath", "talk to him", "vishnu tho matladu"), and WhatsApp named, or else the person it is with:
+// there is nowhere else Vormir could chat with Sainath. confirmed: they answered yes when Vormir asked if they want one.
+const TALK = /\b(?:chat|chatting|talk|talking|convo|conversation|converse|reply|replying|respond|answer|answering|msg|message|messaging|text|texting|ping|dm|speak|matladu|matlaadu|matladandi|baat)\b/i;
+const NOT_TALK = /\b(?:don'?t|do not|dont|stop|never|no need to)\b[^.]{0,30}\b(?:chat|talk|reply|answer|msg|message|text|ping|dm|speak)/i;
+const wantsTalk = (words, name = "", { confirmed = false } = {}) => (TALK.test(words) || confirmed) && !NOT_TALK.test(words)
+  && (/whats ?app/i.test(words) || (aName(name) && namedIn(words, name)));
 /** A name as WhatsApp shows it (or the number, when it has none), safe inside a sentence: letters, digits, spaces and a few marks. */
 const nameOf = (s) => tidy(String(s || "").replace(/^type a message( to)?/i, "").replace(/[^\p{L}\p{M}\p{N} .'+\-]/gu, " ")).slice(0, NAME_LONGEST);
 const isYou = (m) => /^you$/i.test(tidy(m.from));

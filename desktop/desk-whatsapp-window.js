@@ -17,6 +17,7 @@ const WHATSAPP = /^whatsapp/i, MESSAGE_BOX = /^type a message/i, SEND_BUTTON = /
 const SHOT_MAX = 1280, SHOT_QUALITY = 85;
 // The part of WhatsApp's window where messages are seen (under its heading, over the box), and how a wheel turn moves them.
 const VIEW_TOP = 130, VIEW_BOTTOM = 110, WHEEL_PX = 100, VIEW_TRIES = 4, SETTLE_MS = 350;
+const TYPED_MS = 2500;                   // how long WhatsApp may take to show the name typed in its search
 const LOOK_MS = 15000, FILL_MS = 4000, SENT_MS = 8000, REOPEN_MS = 10000, FIT_MIN = 300;
 // WhatsApp's search: its box, the headings over what it finds, and how long it may take.
 const SEARCH_BOX = /^search/i, OPEN_MS = 20000, FOUND_MS = 6000, CHAT_OPEN_MS = 5000;
@@ -146,8 +147,9 @@ class WhatsAppWindow {
     await this.desktop.key({ keys: "ctrl+a" });
     await this.inFront(handle);
     await this.desktop.type({ text: asked });
-    const typed = this.searchBox(await this.desktop.read({ window_handle: handle }));
-    if (!typed || bare(typed.value || "") !== bare(asked)) throw await done("The name didn't go into WhatsApp's search box as it was typed. Nothing was sent.");
+    // WhatsApp may show what was typed a moment later: it is waited for, and has to be the name exactly.
+    const typed = await this.until(async () => { const b = this.searchBox(await this.desktop.read({ window_handle: handle })); return b && bare(b.value || "") === bare(asked) ? b : null; }, TYPED_MS);
+    if (!typed) throw await done("The name didn't go into WhatsApp's search box as it was typed. Nothing was sent.");
     // What it finds comes while it is typed: its headings shown, and the same twice in a row, is all of it.
     let before = "", rows = [];
     const settled = await this.until(async () => {
@@ -159,8 +161,8 @@ class WhatsAppWindow {
     }, FOUND_MS);
     if (!settled) throw await done("WhatsApp's search didn't show what it found in time. Nothing was sent: try again in a moment.");
     const choice = pick(asked, found(rows), said);
-    if (choice.none) throw await done(`WhatsApp's search shows no chat or contact called ${asked}. Nothing was sent: ask the user how it is saved in WhatsApp, or for the number.`, true);
-    if (choice.many) throw await done(`${choice.many.length} chats fit ${asked}: ${choice.many.join(", ")}. Nothing was sent: ask the user which one, or for the number.`, true);
+    if (choice.none) throw await done(`WhatsApp's search shows no chat or contact called ${asked}. Nothing was sent: ask the user how it is saved in WhatsApp (a name is enough: never ask for a number).`, true);
+    if (choice.many) throw await done(`${choice.many.length} chats fit ${asked}: ${choice.many.join(", ")}. Nothing was sent: ask the user which one, by name.`, true);
     const title = nameOf(choice.row.title), read = await this.desktop.read({ window_handle: handle });
     const part = read.elements.find((e) => inside(e.bounds || [0, 0, 0, 0], choice.row.bounds) && bare(nameOf(e.name)) === bare(title))
       || read.elements.find((e) => inside(e.bounds || [0, 0, 0, 0], choice.row.bounds) && (e.actions || []).includes("click"));

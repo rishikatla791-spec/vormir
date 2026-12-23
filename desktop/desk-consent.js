@@ -206,6 +206,8 @@ class Consent {
     this.talkJoined = { joined, held: h };
     return joined;
   }
+  /** Is this request a yes to a conversation held just before ("Do you want one?" "yes")? */
+  confirmsTalk(chatId = null) { const h = this._fresh(this.talkFor); return !!h && h.chatId === chatId && !!this.wish && !this.wish.overheard && YES.test(this.text.trim()); }
   /** A number's chat carries a name in the app. */
   knows(phone, name) { if (digits(phone) && plain(name)) this.names.set(digits(phone).slice(-10), plain(name)); }
 

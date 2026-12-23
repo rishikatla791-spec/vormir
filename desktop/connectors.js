@@ -42,6 +42,7 @@ const { shows } = require("./desk-match");
 const { checkup } = require("./desk-checkup");
 const { Consent, asHelios, SENDS_BY_LINK } = require("./desk-consent");
 const { TalkHere } = require("./desk-talk-here");
+const { wantsTalk } = require("./desk-whatsapp");
 const { WhatsAppReader } = require("./desk-whatsapp-read");
 const { WhatsAppSender } = require("./desk-whatsapp-send");
 const { WhatsAppLater } = require("./desk-whatsapp-later");
@@ -362,7 +363,7 @@ const TOOLS = [
       from: { type: "number", description: "First group to draw, 0 first" }, to: { type: "number", description: "Stop before this group" }, pace: { type: "number", description: "Seconds between mouse moves, default 0.001" },
       verify: { type: "boolean", description: "false: don't check colours on the canvas" } }, ["action"]) },
   ...QUICK_TOOLS,
-  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search, or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. Use it whenever the user wants you to chat, talk or have a convo on WhatsApp, with them or with someone they name; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
+  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search (a name is enough: never ask the user for a number), or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. Use it whenever the user wants you to chat, talk, msg, text or have a convo on WhatsApp, with them or with someone they name ("go chat with sainath" is enough), at once, without asking them first; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
     inputSchema: obj({ action: { type: "string", enum: ["start", "stop"] }, phone: { type: "string", description: "The user's own number, with its country code, when they gave it" },
       contact_name: { type: "string", description: "For a conversation with another person: their name exactly as the user wrote it in Vormir. Left out, it is with the user" },
       contact_phone: { type: "string", description: "Only when the user wrote that person's number: it, exactly as they wrote it" },
@@ -663,13 +664,14 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       case "whatsapp_talk": {
         if (args.action === "stop") { const was = talkHere.on || own.talk.on; talkHere.stop(); own.endTalk(); return text(was ? "The conversation on WhatsApp has ended." : "There was none."); }
         // Their words now, and the ones they answer when a conversation they asked for in this chat was held back just before.
-        const words = consent.talkWords(turnChat);
-        if (!/whats ?app/i.test(words)) throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
+        const words = consent.talkWords(turnChat), confirmed = consent.confirmsTalk(turnChat);
         const contact = args.contact_name || args.contact_phone ? { phone: String(args.contact_phone || ""), name: String(args.contact_name || "") } : null;
+        // Held, so that their yes to "do you want one?" begins it, without their having to say it all again.
+        if (!wantsTalk(words, contact ? contact.name : "", { confirmed })) { consent.holdTalk(words, { chatId: turnChat }); throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them in one short question whether they want one; a yes is enough."); }
         if (contact && !desktop.enabled) { consent.holdTalk(words, { chatId: turnChat }); throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on in Vormir's title bar, then ask again."); }
         if (desktop.enabled) {
           if (reader.busy || sender.busy) throw new Error(WA_BUSY);
-          const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || ""), waitFirst: args.wait_first === true, asMe: args.as_me === true })
+          const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || ""), waitFirst: args.wait_first === true, asMe: args.as_me === true, confirmed })
             // Held only when nothing was sent and only the user can answer it: the lock, a name, which of two people.
             .catch((err) => { if (err.locked || err.ask) consent.holdTalk(words, { locked: !!err.locked, chatId: turnChat }); throw err; });
           consent.dropTalk();

@@ -501,6 +501,12 @@ test("a held WhatsApp conversation: only the very next short answer, in the same
   // "No", "wait", "never mind", "forget it" drop it, also said in the same request.
   for (const no of ["no", "wait", "cancel it", "stop", "never mind", "forget it"]) { hold(); next(no); assert.equal(c.heldTalk(), null, no); }
   hold(); c.end(); c.said("vishnu"); c.said("never mind"); assert.equal(c.talkWords(7), "never mind");
+  // A yes to it, and only a yes, in that chat, confirms it.
+  hold(); c.end(); c.said("yes"); assert.equal(c.confirmsTalk(7), true);
+  hold(); c.end(); c.said("yes"); assert.equal(c.confirmsTalk(8), false);
+  for (const not of ["vishnu", "no", "yes but not now"]) { hold(); c.end(); c.said(not); assert.equal(c.confirmsTalk(7), false, not); }
+  hold(); c.end(); c.said("yes", { overheard: true }); assert.equal(c.confirmsTalk(7), false);
+  c.end(); c.said("yes"); assert.equal(c.confirmsTalk(7), false);
   // Once the next request is over, the held one is gone: switching the lock off later brings nothing back.
   hold(); next("what is the weather"); c.end(); assert.equal(c.heldTalk(), null);
   // An answer that still leaves a question holds what was asked first again, no longer than at first.
