@@ -48,14 +48,14 @@ test("a no means nothing happens", async () => {
   assert.equal(log.sys.length, 0);
 });
 
-test("switched off or paused, nothing runs; Stop kills the system helper too", async () => {
+test("paused or stopped, nothing runs; Stop kills the system helper too", async () => {
   const { desktop, quick, log } = setup({ sys: { volume: { volume: 1 } } });
   desktop.paused = "you moved the mouse";
   await assert.rejects(quick.systemTool({ action: "volume", value: "1" }), /paused/);
   desktop.paused = null;
   desktop.stop("test");
   assert.ok(log.killed);
-  await assert.rejects(quick.systemTool({ action: "volume", value: "1" }), /off/);
+  await assert.rejects(quick.systemTool({ action: "volume", value: "1" }), /pressed Stop/);
   assert.equal(log.sys.length, 0);
 });
 

@@ -497,7 +497,9 @@ function wireIpc() {
   });
   on("desktop:state", () => connectors.desktop.snapshot());
   on("desktop:instant", async (text) => {
-    const said = String(text), free = connectors.desktop.enabled && (!connectors.desktop.thinking || connectors.instant.running);
+    // With Desktop off too: what touches no window (the volume, a timer) is done at once all the same (desk-instant.js FREE).
+    connectors.desktop.stopped = false;                       // they ask for something new
+    const said = String(text), free = !connectors.desktop.thinking || connectors.instant.running;
     if (!free) connectors.recipes.begin(null);
     const offs = connectors.onlyMe.offs || 0;
     const r = free ? resumed(await connectors.instant.handle(said, { from: "chat" }), offs) : { handled: false };
@@ -505,7 +507,7 @@ function wireIpc() {
   });
   // Every message the user sends, as they wrote it: the only thing that can allow Helios to send or delete.
   // The chat page hands on what came from the bar, too: what was overheard stays overheard.
-  on("desktop:said", (text) => connectors.consent.said(String(text), { overheard: !!overheard && String(text) === overheard }));
+  on("desktop:said", (text) => { connectors.desktop.stopped = false; connectors.consent.said(String(text), { overheard: !!overheard && String(text) === overheard }); });
   on("desktop:about", () => aboutDesktop());
   on("desktop:way", (way) => { connectors.desktop.setWay(String(way)); return aboutDesktop(); });
   on("desktop:only-me", (onlyMe) => { connectors.onlyMe.set(onlyMe === true); return aboutDesktop(); });

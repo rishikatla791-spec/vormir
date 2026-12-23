@@ -27,6 +27,7 @@ const { asHelios } = require("./desk-consent");
 const { UserHands } = require("./desk-hands");
 
 const IDLE_AFTER_MS = 3500;
+const REST_MS = 5 * 60000;            // how long the system helper waits for more with Desktop off
 const GLIDE_MS = 110;                // how long the pointer glides to a click: quick, but still visible
 const FOCUS_SETTLE_MS = 60;
 const OPEN_WAIT_MS = 8000;           // how long an opening app may take to show its window
@@ -87,6 +88,9 @@ class DesktopConnector {
     this.lastShot = null;              // how the last screenshot maps to the screen
     this.epoch = 0;                    // bumped by stop, pause and switching: a step started before is dead
     this.stepEpoch = null;             // the epoch the running step started in
+    this.stepFree = false;             // the running step needs no switch (step(), free)
+    this.stopped = false;              // the user stopped everything: not even such a step, until they ask again
+    this.restTimer = null;
     this.dragging = false;
     this.lastPointer = null;           // where Helios left the pointer, and when
     this.hands = new UserHands(this);  // the user's own mouse and keyboard
@@ -151,6 +155,8 @@ class DesktopConnector {
     if (next === this.enabled) { this.emitState(); return this.snapshot(); }
     this.epoch += 1;
     this.enabled = next;
+    this.stopped = false;
+    clearTimeout(this.restTimer);
     this.paused = null;
     this.lastPointer = null;
     this.hands.reset();
@@ -190,6 +196,7 @@ class DesktopConnector {
   /** The user asked for something new: whatever was stopped or paused is over. From the bar
       a reply is sure to follow; from Vormir's own box the chat says when one begins. */
   asked({ thinking = true } = {}) {
+    this.stopped = false;
     if (!this.enabled) return;
     this._clearHalt();
     this.paused = null;
@@ -287,7 +294,9 @@ class DesktopConnector {
   stop(why) {
     if (!this.enabled) return this.snapshot();
     this._record({ kind: "session", text: `Stopped: ${why || "you pressed Stop"}`, status: "stopped" });
-    return this.setEnabled(false);
+    this.setEnabled(false);
+    this.stopped = true;
+    return this.snapshot();
   }
 
   pause(why) {
@@ -332,6 +341,17 @@ class DesktopConnector {
 
   note(text) { this._record({ kind: "session", text, status: "info" }); }
 
+  /** With Desktop off, the system helper one step needed doesn't stay behind: it goes once it is unused for a while. */
+  _rest() {
+    clearTimeout(this.restTimer);
+    if (this.enabled || this.alone || !this.system) return;
+    this.restTimer = setTimeout(() => {
+      if (this.enabled) return;
+      if (this.acting || (this.system.pending && this.system.pending.size)) this._rest(); else this.system.kill();
+    }, REST_MS);
+    if (this.restTimer.unref) this.restTimer.unref();
+  }
+
   /* --- one step ----------------------------------------------------------------- */
   // Every helper call Helios's steps make. Once Desktop is stopped, paused or switched,
   // a step that was under way can't do anything more (nor start the helper again).
@@ -344,10 +364,12 @@ class DesktopConnector {
   }
   _alive(epoch) {
     if (epoch !== this.epoch) throw new Error(STOPPED);
-    this._guard();
+    this._guard(this.stepFree);
   }
-  _guard() {
+  _guard(free = false) {
     if (!this.enabled && this.alone) throw new Error("Vormir's own Windows isn't open. Tell the user.");
+    if (!this.enabled && this.stopped) throw new Error("The user pressed Stop, so the task is stopped. Do nothing more on this PC until they ask.");
+    if (!this.enabled && free) return;
     if (!this.enabled) throw new Error("The Desktop connector is off. Ask the user to switch it on in Vormir's title bar.");
     if (this.halted) throw new Error("The user pressed Stop, so the task is stopped. Do nothing more on this PC until they ask.");
     if (this.paused) throw new Error(`Desktop is paused (${this.paused}). Tell the user, and wait for them to press Resume on the bar.`);
@@ -364,15 +386,18 @@ class DesktopConnector {
   /**
    * Run one step. spec: { kind, input, approve (changes something without input), target: async () => ({ win, label, near }),
    *   details: {...for describe/approval}, show: (t) => void, perform: async (t) => result, after: (t, r) => void,
+   *   free: it sees no window and uses no mouse or keyboard (the volume, the battery), so it works with Desktop off too,
    *   about: () => the window a step with input is about, looks: (t) => what a step without it looked at (desk-hands.js) }
    */
   step(spec) {
     const helios = asHelios.getStore() === true;
     const run = async () => {
-      this._guard();
+      const free = spec.free === true && !spec.input;
+      this._guard(free);
       const epoch = this.epoch;
       this.stepEpoch = epoch;
-      try { return await runStep(epoch); } finally { this.stepEpoch = null; }
+      this.stepFree = free;
+      try { return await runStep(epoch); } finally { this.stepEpoch = null; this.stepFree = false; this._rest(); }
     };
     const runStep = async (epoch) => {
       if (spec.input && this.painter.busy) {
@@ -405,7 +430,8 @@ class DesktopConnector {
         throw no;
       }
       // "Never ask" is the user's own choice: then nothing asks, not even the clipboard.
-      const reason = this.rules.mode === "never" ? null
+      // With Desktop off there is no bar to ask on, and what works then is harmless.
+      const reason = this.rules.mode === "never" || !this.enabled ? null
         : spec.input || spec.approve || spec.ask ? (spec.ask || policy.approvalReason(this.rules, desc)) : null;
       if (reason) {
         this.waiting = text;

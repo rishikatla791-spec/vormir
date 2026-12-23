@@ -37,6 +37,24 @@ const USERS_OWN = (s) => USERS_ONLY.has(s.do) || (s.do === "way" && !!s.way) || 
 // What can't be taken back, if it was misheard. Enter and closing a tab are said on purpose, and a tab comes back.
 const EASY_KEYS = new Set(["enter", "ctrl+w", "ctrl+f4"]);
 const GRAVE = (s) => (s.do === "only_me" && !s.on) || (USERS_ONLY.has(s.do) && s.action !== "cancel") || (s.do === "whatsapp" && !!s.text) || (s.do === "press" && SENDS.test(s.name)) || (s.do === "window" && s.action === "close") || (s.do === "key" && RISKY_KEYS.has(s.keys) && !EASY_KEYS.has(s.keys));
+// What works with Desktop off: it sees no window and uses no mouse or keyboard. Not here, on purpose: links (then the
+// Browser panel is where Helios opens sites), and the theme ("dark mode" may be about the site being built).
+const FREE = new Set(["volume", "brightness", "mute", "wifi", "bluetooth", "media", "info", "processes", "clock", "weather", "forecast", "currency", "time_in", "answer",
+  "uptime", "ip", "remind", "reminders", "lock", "sleep", "screen_off", "settings", "open_folder"]);
+// Of those, only by the user's own words: something Helios read must not cut the internet or lock the PC. (desktop_system
+// switches Wi-Fi and Bluetooth for it, when the user's request names them.)
+const NOT_FOR_HELIOS = (s) => ["wifi", "bluetooth", "lock", "sleep", "screen_off", "open_folder", "settings"].includes(s.do) || (s.do === "reminders" && !!s.clear);
+// With Desktop off a chat is mostly about something else: a site, a game, a picture. "Lock the screen", "make it softer",
+// "show the pictures" and "increase the brightness" are about this PC only when they say so.
+const THIS_PC = /\b(?:my|this) (?:screen|display|monitor)\b|\b(?:pc|laptop|computer)\b/;
+const SAYS_SO = {
+  volume: (t) => /\b(?:volume|sound)\b/.test(t),
+  brightness: (t, s) => /^\d/.test(s.value) || THIS_PC.test(t) || /\bscreen\b/.test(t),
+  lock: (t) => THIS_PC.test(t), sleep: (t) => THIS_PC.test(t), screen_off: (t) => THIS_PC.test(t),
+  open_folder: (t) => /\bfolder\b/.test(t),
+  reminders: (t, s) => !s.clear || /\bmy\b/.test(t),
+};
+const saysSo = (s, text) => !SAYS_SO[s.do] || SAYS_SO[s.do](low(text), s);
 const SKY = { 0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
   61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "light showers", 81: "showers", 82: "heavy showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail" };
 
@@ -78,6 +96,12 @@ class Instant {
     return parse(text, { ...base, apps: [].concat(apps || []), windows: open });
   }
 
+  /** With Desktop off: the steps, when every one of them works without it. Nothing on the screen is looked up for it. */
+  _planFree(text, from) {
+    const steps = parse(text, { region: this.region, front: from !== "chat", now: this.now() });
+    return steps && steps.every((s) => FREE.has(s.do) && !s.front && saysSo(s, text) && !(from === "helios" && NOT_FOR_HELIOS(s))) ? steps : null;
+  }
+
   /** from: "bar" or "chat", where the user wrote it, or "helios", using it as one of its tools.
       sure(): for what was said aloud and may have been misheard: asked before a step that can't be undone. */
   async handle(text, { from = "bar", sure = null } = {}) {
@@ -89,19 +113,22 @@ class Instant {
     try {
       const r = await turn;
       // Helios may keep how it does this one, when it gets it whole.
-      if (from !== "helios") this.recipes.begin(r.handled || r.note ? null : bare(text));
+      if (from !== "helios") this.recipes.begin(r.handled || r.note || !this.desktop.enabled ? null : bare(text));
       return r;
     } finally { this.running -= 1; }
   }
 
   async _handle(text, from, started, sure) {
-    const ms = () => Math.round(performance.now() - started), said = bare(text);
-    const mine = from === "helios" || !said ? null : this._own(said, from);
+    const ms = () => Math.round(performance.now() - started), said = bare(text), off = !this.desktop.enabled;
+    if (off && this.desktop.stopped) return { handled: false, note: "The user pressed Stop, so the task is stopped. Do nothing more on this PC until they ask." };
+    const mine = from === "helios" || !said || off ? null : this._own(said, from);
     if (mine) return { handled: true, reply: mine, ms: ms() };
     const routine = from === "helios" || !said ? null : this.recipes.routine(said);
     let steps = null;
     // If Windows is slow to say what is open, Helios takes it: better than making the user wait twice.
-    try { steps = await Promise.race([this.plan(routine ? routine.say : text, from), wait(PLAN_MS)]); } catch (err) { return { handled: false }; }
+    if (off) steps = this._planFree(routine ? routine.say : text, from);
+    else try { steps = await Promise.race([this.plan(routine ? routine.say : text, from), wait(PLAN_MS)]); } catch (err) { return { handled: false }; }
+    if (!steps && off) return { handled: false };
     if (!steps && routine) return { handled: false, note: `"${routine.request}" is the user's own routine. It means: ${routine.say}` };
     if (!steps) {
       if (!said || from === "helios") return { handled: false };
@@ -158,8 +185,8 @@ class Instant {
   }
 
   /* --- helpers --- */
-  _open(line, url) {
-    return this.quick._step("launch", line, async () => { await this.quick.openLink(url); }, { change: true });
+  _open(line, url, { free = false } = {}) {
+    return this.quick._step("launch", line, async () => { await this.quick.openLink(url); }, { change: true, free });
   }
   async _json(url) {
     const res = await this.get(url, { signal: AbortSignal.timeout(FETCH_MS) });
@@ -210,7 +237,7 @@ const system = (action) => function (s) { return this.quick.systemTool({ action,
 Instant.prototype.DO = {
   volume: system("volume"), brightness: system("brightness"), mute: system("mute"), wifi: system("wifi"), bluetooth: system("bluetooth"), theme: system("theme"),
 
-  lock() { return this.quick._step("system", "Lock this PC", async () => { await this.run("rundll32.exe", ["user32.dll,LockWorkStation"]); return "Locked."; }, { change: true }); },
+  lock() { return this.quick._step("system", "Lock this PC", async () => { await this.run("rundll32.exe", ["user32.dll,LockWorkStation"]); return "Locked."; }, { change: true, free: true }); },
 
   async screenshot() {
     const { lastShot } = this.desktop;
@@ -230,7 +257,7 @@ Instant.prototype.DO = {
       if (!about) return ["battery", "memory", "disks", "internet", "volume", "brightness"].filter((k) => all[k]).map((k) => `${title(k)}: ${[].concat(all[k]).join("; ")}`).join("\n");
       if (!all[about]) throw new Error(about === "brightness" ? "This display doesn't say its brightness." : `Windows doesn't say the ${about}.`);
       return `${title(about === "disks" ? "disk space" : about)}: ${[].concat(all[about]).join("; ")}.`;
-    });
+    }, { free: true });
   },
   async processes({ by }) { return top(await this.quick.systemTool({ action: "processes", value: by })); },
 
@@ -256,7 +283,7 @@ Instant.prototype.DO = {
     return `Searched ${title(site)} for "${query}".`;
   },
   async open_url({ url, name }) { await this._open(`Open ${name}`, url); return `Opened ${name}.`; },
-  async settings({ page, name }) { await this._open(`Open ${name}`, `ms-settings:${page}`); return `Opened ${name}.`; },
+  async settings({ page, name }) { await this._open(`Open ${name}`, `ms-settings:${page}`, { free: true }); return `Opened ${name}.`; },
 
   async open_app({ name }, { last }) {
     const r = await this.desktop.launchApp(last ? { name, waitMs: OPEN_SHOWN_MS } : { name });
@@ -294,7 +321,7 @@ Instant.prototype.DO = {
     return all.length ? all.map((r) => title(`${onDay(r.at, this.now())}${clock(r.at)}: ${r.text}`)).join("\n") : "There are no reminders.";
   },
 
-  open_folder({ path }) { return this.quick.openFile({ path }); },
+  open_folder({ path }) { return this.quick.openFile({ path }, { free: true }); },
   async open_latest({ place }) {
     const file = (await this.quick.files.list(place)).items.filter((f) => !f.folder && !/\.(?:crdownload|part|tmp|ini)$/i.test(f.name)).sort((a, b) => b.modified - a.modified)[0];
     if (!file) throw new Error(`There are no files in ${place}.`);

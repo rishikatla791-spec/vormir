@@ -28,6 +28,28 @@ const POLL_MS = 150;
 const MAX_LINK = 2000;                // Windows refuses much longer links
 const CONTAINER = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 
+// Sees no window and uses no mouse or keyboard, so it works with Desktop off (DesktopConnector.step, free).
+const LEVELS = new Set(["info", "processes", "volume", "mute", "brightness", "theme"]);
+const NEEDS_DESKTOP = "Desktop is needed only to see, click or type in the windows of this PC, and to open its apps and files. Volume, brightness, Wi-Fi, Bluetooth, the theme, battery, what is playing, timers and weather work without it (desktop_system, desktop_media, desktop_instant), and so does every website (browser_run): never ask for Desktop for those.";
+/** Is the user's whole message the command to switch this on or off? "My bluetooth mouse keeps turning off" and "a wifi off
+    screen" only talk about it, and a page Helios reads must not cut the internet or a Bluetooth mouse. */
+const RADIO = { wifi: "wi-?\\s?fi", bluetooth: "blue ?tooth" };
+const POLITE = "(?:(?:hey|hi|ok|okay|please|pls|plz|just|now|vormir|helios|can you|could you|will you)[, ]+)*";
+const CLOSING = "(?:[, ]+(?:please|pls|plz|now|right now|for me|na|ra|bro|chey|cheyi|karo|kar do|thanks))*[.! ]*";
+const asksToSwitch = (action, value, said) => {
+  let on;
+  try { on = onOff(value); } catch (err) { return false; }
+  const name = `(?:(?:the|my) )?(?:(?:laptop|pc|computer)(?:'?s)? )?${RADIO[action]}`, way = on ? "on" : "off";
+  return new RegExp(`^${POLITE}(?:(?:turn|switch|put) ${way} ${name}|(?:(?:turn|switch|put) )?${name} ${way}|${on ? "enable" : "disable"} ${name})${CLOSING}$`, "i").test(String(said).trim().replace(/\s+/g, " "));
+};
+/** Does this call work with Desktop off? said: the user's own words. */
+function worksWithoutDesktop(name, args = {}, said = "") {
+  if (name === "desktop_media" || name === "desktop_instant") return true;      // the second takes only what works then
+  if (name !== "desktop_system") return false;
+  const action = args.action || "info";
+  return LEVELS.has(action) || (Object.hasOwn(RADIO, action) && asksToSwitch(action, args.value, said));
+}
+
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 const str = (description) => ({ type: "string", description });
 const pick = (...options) => ({ type: "string", enum: options });
@@ -101,9 +123,9 @@ class QuickTools {
   }
 
   // One logged step. change: it alters something, so "approve every step" asks first;
-  // risk: why "approve risky steps" asks too.
-  _step(kind, line, perform, { change = false, risk = null, target, deed } = {}) {
-    return this.desktop.step({ kind, input: false, approve: change, details: { line, risk, deed }, target: target || (async () => ({})), perform });
+  // risk: why "approve risky steps" asks too; free: it works with Desktop off (DesktopConnector.step).
+  _step(kind, line, perform, { change = false, risk = null, target, deed, free = false } = {}) {
+    return this.desktop.step({ kind, input: false, free, approve: change, details: { line, risk, deed }, target: target || (async () => ({})), perform });
   }
 
   // A step stopped while it waited must not go on to do anything.
@@ -134,12 +156,12 @@ class QuickTools {
   }
 
   async systemTool({ action = "info", value } = {}) {
-    if (action === "info") return this._step("system", "Check this PC", async () => lines(await this._sys("info")));
+    if (action === "info") return this._step("system", "Check this PC", async () => lines(await this._sys("info")), { free: true });
     if (action === "processes") {
       return this._step("system", "Check what is using this PC", async () => {
         const r = await this._sys("processes", { by: value === "memory" ? "memory" : "cpu", limit: 12 });
         return [].concat(r.processes).map((p) => `${p.name}${p.count > 1 ? ` (${p.count})` : ""}: ${p.cpu}% CPU, ${p.memory_mb} MB`).join("\n");
-      });
+      }, { free: true });
     }
     if (action === "volume" || action === "brightness") {
       levelFrom(value, 0);
@@ -149,20 +171,20 @@ class QuickTools {
         if (relative && !Number.isFinite(now)) throw new Error("This display doesn't say its brightness.");
         const r = await this._sys(action, { level: levelFrom(value, now) });
         return `The ${action} is now ${r[action]}%.`;
-      }, { change: true });
+      }, { change: true, free: true });
     }
     if (action === "mute") {
       const on = onOff(value == null ? "on" : value);
-      return this._step("system", on ? "Mute the sound" : "Unmute the sound", async () => ((await this._sys("mute", { on })).muted ? "Muted." : "Sound is on."), { change: true });
+      return this._step("system", on ? "Mute the sound" : "Unmute the sound", async () => ((await this._sys("mute", { on })).muted ? "Muted." : "Sound is on."), { change: true, free: true });
     }
     if (action === "wifi" || action === "bluetooth") {
       const on = onOff(value), label = action === "wifi" ? "Wi-Fi" : "Bluetooth";
       const risk = on ? null : action === "wifi" ? "Turning Wi-Fi off can cut Helios off from the internet." : "Turning Bluetooth off can disconnect a mouse, keyboard or headphones.";
-      return this._step("system", `Turn ${label} ${on ? "on" : "off"}`, async () => `${label} is ${(await this._sys(action, { on })).state}.`, { change: true, risk });
+      return this._step("system", `Turn ${label} ${on ? "on" : "off"}`, async () => `${label} is ${(await this._sys(action, { on })).state}.`, { change: true, risk, free: true });
     }
     if (action === "theme") {
       if (value !== "dark" && value !== "light") throw new Error('Give value: "dark" or "light".');
-      return this._step("system", `Switch Windows to the ${value} theme`, async () => `Windows is in the ${(await this._sys("theme", { theme: value })).theme} theme.`, { change: true });
+      return this._step("system", `Switch Windows to the ${value} theme`, async () => `Windows is in the ${(await this._sys("theme", { theme: value })).theme} theme.`, { change: true, free: true });
     }
     throw new Error("action is info, processes, volume, mute, brightness, wifi, bluetooth or theme.");
   }
@@ -176,7 +198,7 @@ class QuickTools {
       if (action !== "status") return `Done. ${say(r.now)}`;
       const players = [].concat(r.players || []);
       return players.length ? players.map(say).join("\n") : "Nothing is playing.";
-    }, { change: action !== "status" });
+    }, { change: action !== "status", free: true });
   }
 
   async find(args = {}) {
@@ -218,13 +240,13 @@ class QuickTools {
     }
   }
 
-  async openFile({ path: p } = {}) {
+  async openFile({ path: p } = {}, { free = false } = {}) {
     const full = this.files.openable(p);
     return this._step("launch", `Open ${last(full)}`, async () => {
       const problem = await this.open(full);
       if (problem) throw new Error(`Windows couldn't open it: ${problem}`);
       return `Opened ${full}.`;
-    }, { change: true });
+    }, { change: true, free });
   }
 
   /** Office programs crash now and then, and one that did answers nothing: start over, once. */
@@ -354,4 +376,4 @@ function chatOpened(message) {
   };
 }
 
-module.exports = { chatOpened, QuickTools, QUICK_TOOLS, levelFrom, onOff };
+module.exports = { chatOpened, QuickTools, QUICK_TOOLS, levelFrom, onOff, NEEDS_DESKTOP, worksWithoutDesktop };

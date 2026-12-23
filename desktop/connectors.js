@@ -23,7 +23,7 @@ const { DeskHelper } = require("./desk-helper");
 const { Hud } = require("./desk-overlay");
 const { DesktopConnector } = require("./desk-connector");
 const { Files } = require("./desk-files");
-const { QuickTools, QUICK_TOOLS } = require("./desk-quick");
+const { QuickTools, QUICK_TOOLS, NEEDS_DESKTOP, worksWithoutDesktop } = require("./desk-quick");
 const { Instant } = require("./desk-instant");
 const { Reminders } = require("./desk-reminders");
 const { Recipes } = require("./desk-recipes");
@@ -679,7 +679,8 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     if (!there) recipes.begin(null);
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new Error(`Unknown tool ${name}.`);
-    if (!there && !enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. ${WITHOUT_DESKTOP.has(name) ? "A website task doesn't need it: list a folder and look at its pictures with your own file tools, and give a page a file with browser_run's upload step. For anything else, ask" : "Ask"} the user to switch it on in Vormir's title bar.`);
+    if (!there && !desktop.enabled && name === "desktop_system" && ["wifi", "bluetooth"].includes(args.action) && !worksWithoutDesktop(name, args, consent.text)) throw new Error(`${args.action === "wifi" ? "Wi-Fi" : "Bluetooth"} is switched only when the user's own message plainly asks for it, and this one doesn't. Nothing was changed. If they want it, ask them to write "turn ${/^(?:on|true)$/i.test(String(args.value)) ? "on" : "off"} ${args.action}".`);
+    if (!there && !enabled()[tool.connector] && !worksWithoutDesktop(name, args, consent.text)) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. ${WITHOUT_DESKTOP.has(name) ? "A website task doesn't need it: list a folder and look at its pictures with your own file tools, and give a page a file with browser_run's upload step. For anything else, ask" : "Ask"} the user to switch it on in Vormir's title bar.${tool.connector === "desktop" ? ` ${NEEDS_DESKTOP}` : ""}`);
     if (tool.connector === "browser" && byHand({ name, args, url: (browser.state() || {}).url, words: consent.talkWords(turnChat) })) throw new Error(BY_HAND);
     switch (name) {
       case "browser_run": {
@@ -811,6 +812,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       }
       case "desktop_instant": {
         const r = await instant.handle(String(args.request || ""), { from: "helios" });
+        if (!r.handled && !desktop.enabled) throw new Error(r.note || `Not done: with Desktop off that isn't one of the instant ones. Use another way, or ask the user to switch it on in Vormir's title bar if it needs their windows. ${NEEDS_DESKTOP}`);
         if (!r.handled) throw new Error(r.note || "That isn't one of the instant ones. Use the other tools.");
         return text(r.reply);
       }

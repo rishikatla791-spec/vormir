@@ -160,8 +160,8 @@ const DO = {
       return `This PC will ${action} ${at ? `at ${clock(when)}` : "in 30 seconds"}${before ? `, instead of the ${before.action} planned for ${clock(before.when)}` : ""}.${at ? " Keep Vormir open." : ""} Say "cancel ${action === "restart" ? "restart" : "shutdown"}" to stop it. Apps with unsaved work will ask first.`;
     }, { change: true });
   },
-  sleep() { return this.quick._step("system", "Put this PC to sleep", async () => { setTimeout(() => this.quick.system.call("sleep").catch(() => {}), SOON_MS); return "Going to sleep."; }, { change: true }); },
-  screen_off() { return this.quick._step("system", "Turn the screen off", async () => { setTimeout(() => this.quick.system.call("screen_off").catch(() => {}), SOON_MS); return "Turning the screen off. Move the mouse to bring it back."; }, { change: true }); },
+  sleep() { return this.quick._step("system", "Put this PC to sleep", async () => { setTimeout(() => this.quick.system.call("sleep").catch(() => {}), SOON_MS); return "Going to sleep."; }, { change: true, free: true }); },
+  screen_off() { return this.quick._step("system", "Turn the screen off", async () => { setTimeout(() => this.quick.system.call("screen_off").catch(() => {}), SOON_MS); return "Turning the screen off. Move the mouse to bring it back."; }, { change: true, free: true }); },
   project({ to }) {
     const said = { extend: "Extending the desktop to the other screen.", clone: "Showing the same on every screen.", internal: "Using only this PC's screen.", external: "Using only the other screen." };
     return this.quick._step("system", said[to].replace(/\.$/, ""), async () => { await this.run(path.join(SYSTEM, "DisplaySwitch.exe"), [`/${to}`]); return said[to]; }, { change: true });
