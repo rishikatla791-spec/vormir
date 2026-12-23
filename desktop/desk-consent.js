@@ -60,6 +60,7 @@ const DELETE_KEYS = new Set(["delete", "shift+delete", "ctrl+delete", "ctrl+shif
 const HELD = new Set(["ctrl", "alt", "shift", "win"]);
 const CARD = /\b(?:card|cvv|cvc|expir\w*|billing|payment|upi|iban|account number|security code)\b/i;
 const PAYING = /\b(?:card number|cvv|cvc|card details|billing (?:address|details)|net banking|upi id|payment (?:method|details)|order total|amount (?:due|payable)|total payable|checkout)\b/i;
+const GONE = /\b(?:delete|remove|discard|bin)\b/i;          // a place on a web page that something is dropped on
 const BIN = /\b(?:recycle bin|trash|deleted items|rubbish)\b/i;
 
 // WhatsApp's and others' Send button, where Windows isn't in English.
@@ -291,13 +292,17 @@ class Consent {
         return null;
       }
     }
-    if (kind === "drag") return BIN.test(step.drop || "") ? "remove" : null;
+    if (kind === "drag") return BIN.test(step.drop || "") || (step.place && GONE.test(step.drop || "")) ? "remove" : null;
     // Where an app can only be typed into, a new line in the text is Enter.
     if (kind === "act" && action === "set_value") return talking && /[\r\n]/.test(text) && TALK.test(label) && !BODY.test(label) ? "send" : null;
     if (kind === "key" || kind === "type") return this._typed(step, talking, kind === "type" && /[\r\n]/.test(text) ? "enter" : keys);
     if (!["click", "act", "press"].includes(kind) || button === "right" || ["focus", "scroll_into_view", "expand", "collapse", "right_click"].includes(action)) return null;
     // Something without a name, where people talk to each other: it may well be Send.
-    if (!label.trim()) return talking && (kind === "click" || role === "button") ? "send" : null;
+    if (!label.trim()) {
+      if (talking && (kind === "click" || role === "button")) return "send";
+      // A place on a web page that can't say what it is, where something is paid for.
+      return step.place && (PAYING.test(title) || ((await step.words().catch(() => null)) || []).some((p) => PAYING.test(p.name || ""))) ? "pay" : null;
+    }
     return this._pressed(label, role, step);
   }
 

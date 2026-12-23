@@ -13,10 +13,28 @@ const KINDS = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "i
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" };
 const kindOf = (name) => { const ext = String(name).split(".").pop().toLowerCase(); return Object.hasOwn(KINDS, ext) ? KINDS[ext] : "application/octet-stream"; };
 
-/** clicks(root, taken): elements with a hand cursor of their own. One without words is called by what its class says. */
-const CLICKS = `const clicks = (root, taken) => {
+/** What a part of a page is called, by what names it for everyone: its label first, then its own words. */
+const NAMED = `const tidy = (s) => String(s || "").trim().replace(/\\s+/g, " ").slice(0, 100);
+  const named = (el) => {
+    const by = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean).map((id) => { const n = el.getRootNode().getElementById ? el.getRootNode().getElementById(id) : null; return n ? n.textContent : ""; }).join(" ");
+    const own = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? (el.type === "submit" || el.type === "button" ? el.value : "") : el.isContentEditable ? "" : el.innerText;
+    const img = el.querySelector && el.querySelector("img[alt],svg title");
+    return tidy(el.getAttribute("aria-label")) || tidy(by) || tidy(el.labels && el.labels[0] && el.labels[0].innerText) || tidy(own) || tidy(el.getAttribute("placeholder")) || tidy(el.getAttribute("title")) || tidy(img && (img.getAttribute("alt") || img.textContent)) || tidy(el.getAttribute("name"));
+  };`;
+
+/** classWord(els): what a drawing without words is for, by what its class says. */
+const CLASS_WORD = `const classWord = (els) => {
   // What can't be taken back comes first: "save-and-send" is a Send, and is asked about as one.
-  const words = ["send", "submit", "pay", "buy", "delete", "remove", "trash", "publish", "post", "share", "save", "upload", "download", "close", "edit", "copy", "search", "settings", "refresh", "menu", "play", "run", "add", "new", "back", "next"], found = [];
+  const words = ["send", "submit", "pay", "buy", "delete", "remove", "trash", "publish", "post", "share", "save", "upload", "download", "close", "edit", "copy", "search", "settings", "refresh", "menu", "play", "run", "add", "new", "back", "next"];
+  const marks = els.map((e) => (e.getAttribute("class") || "") + " " + (e.id || "") + " " + (e.getAttribute("data-icon") || "")).join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/);
+  const word = words.find((w) => marks.some((m) => m === w)) || words.find((w) => w.length > 3 && marks.some((m) => m.startsWith(w)));
+  return !word ? "" : word === "trash" ? "Delete" : word[0].toUpperCase() + word.slice(1);
+};`;
+
+/** clicks(root, taken): elements with a hand cursor of their own. One without words is called by what its class says. */
+const CLICKS = `${CLASS_WORD}
+const clicks = (root, taken) => {
+  const found = [];
   for (const el of root.querySelectorAll("*")) {
     if (found.length >= ${MAX_CLICKS}) break;
     if (el.matches(taken) || el.closest(taken) || getComputedStyle(el).cursor !== "pointer") continue;
@@ -27,9 +45,8 @@ const CLICKS = `const clicks = (root, taken) => {
     if (r.width < 1 || r.height < 1 || !el.checkVisibility({ visibilityProperty: true })) continue;
     const said = String(el.getAttribute("aria-label") || el.innerText || el.getAttribute("title") || "").trim().replace(/\\s+/g, " ");
     if (said.length > ${CLICK_TEXT}) continue;
-    const marks = [el, ...el.querySelectorAll("*")].slice(0, 6).map((e) => (e.getAttribute("class") || "") + " " + (e.id || "") + " " + (e.getAttribute("data-icon") || "")).join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/);
-    const word = said ? "" : words.find((w) => marks.some((m) => m === w)) || words.find((w) => w.length > 3 && marks.some((m) => m.startsWith(w)));
-    if (said || word) found.push([el, said || (word === "trash" ? "Delete" : word[0].toUpperCase() + word.slice(1))]);
+    const word = said ? "" : classWord([el, ...el.querySelectorAll("*")].slice(0, 6));
+    if (said || word) found.push([el, said || word]);
   }
   return found;
 };`;
@@ -64,4 +81,4 @@ const giveFile = (i, host, file) => `(() => { const el = (globalThis.vxFiles || 
   const bytes = Uint8Array.from(atob(${JSON.stringify(file.data)}), (c) => c.charCodeAt(0)), all = new DataTransfer(); all.items.add(new File([bytes], ${JSON.stringify(file.name)}, { type: ${JSON.stringify(file.type)} }));
   el.files = all.files; el.dispatchEvent(new Event("input", { bubbles: true, composed: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`;
 
-module.exports = { CLICKS, LIST_EDITORS, writeEditor, LIST_FILES, giveFile, kindOf };
+module.exports = { CLASS_WORD, NAMED, CLICKS, LIST_EDITORS, writeEditor, LIST_FILES, giveFile, kindOf };

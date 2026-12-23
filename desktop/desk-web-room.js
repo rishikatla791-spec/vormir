@@ -67,6 +67,19 @@ function picture(wc) {
   return next;
 }
 
+/** Ask the engine itself about a page: ask(send) with send(command, what). In turn with the pictures of that page. */
+function engine(wc, ask) {
+  const next = (busy.get(wc) || Promise.resolve()).catch(() => {}).then(async () => {
+    const dbg = wc.debugger, ours = !dbg.isAttached();
+    if (ours) dbg.attach("1.3");
+    const late = pause(FRAME_MS).then(() => { throw new Error("the page didn't answer"); });
+    try { return await Promise.race([ask((command, what) => dbg.sendCommand(command, what)), late]); }
+    finally { late.catch(() => {}); if (ours && !wc.isDestroyed() && dbg.isAttached()) dbg.detach(); }
+  });
+  busy.set(wc, next);
+  return next;
+}
+
 async function take(wc) {
   let why = "";
   for (let i = 0; i < TRIES; i++) {
@@ -75,4 +88,4 @@ async function take(wc) {
   throw new Error(`No picture could be taken of the page (${why}). Read it with browser_read, and say that you couldn't look at it.`);
 }
 
-module.exports = { WebRoom, picture };
+module.exports = { WebRoom, engine, picture };
