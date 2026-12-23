@@ -2,16 +2,16 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { WhatsAppTalk, newer, shows, plain, ENDS, opener, goodbye } = require("../desk-whatsapp");
+const { WhatsAppTalk, newer, shows, plain, ENDS, opener, goodbye, asksAi, risky } = require("../desk-whatsapp");
 
 const OPENER = /^Hi, it's Vormir|This is Vormir, an AI/;   // Vormir's first message: its own tests check it
 const m = (text, time = "01:00", more = {}) => ({ from: "You", text, time, media: false, ...more });
 function talk({ own = true, think = async (t) => `You said: ${t}`, sendFails = false, size = 16, show = (x) => x } = {}) {
   let clock = 1000;
-  const chat = { open: true, own, to: "Type a message to +91 98765 43210", draft: "", messages: [m("old one", "00:57"), m("Hi", "00:58")] }, log = { asked: [], sent: [], ended: [], first: [] };
+  const chat = { open: true, own, to: "Type a message to +91 98765 43210", draft: "", messages: [m("old one", "00:57"), m("Hi", "00:58")] }, log = { asked: [], sent: [], ended: [], first: [], more: [] };
   const add = (text, time, more) => { chat.messages = [...chat.messages, m(text, time, more)].slice(-size); };
   const w = new WhatsAppTalk({ every: 1e6, now: () => clock, read: async () => { if (chat.fails) throw new Error("gone"); if (chat.slow) await chat.slow; return { ...chat }; },
-    send: async (t) => { if (sendFails) throw new Error("no Send button"); (OPENER.test(t) ? log.first : log.sent).push(t); add(show(t), "01:01"); }, think: async (t) => { log.asked.push(t); return think(t, { add, w }); }, ended: (why) => log.ended.push(why) });
+    send: async (t) => { if (sendFails) throw new Error("no Send button"); (OPENER.test(t) ? log.first : log.sent).push(t); add(show(t), "01:01"); }, think: async (t, more = {}) => { log.asked.push(t); log.more.push(more); return think(t, { add, w, more }); }, ended: (why) => log.ended.push(why) });
   // Looks as often as it would, until there is nothing more to do.
   const run = async (times = 3) => { for (let i = 0; i < times; i += 1) { clock += 1500; await w.look(); } };
   return { w, chat, log, add, run, wait: (ms) => { clock += ms; } };
@@ -307,5 +307,136 @@ test("with another person: their words count even while Vormir's own line hasn't
   t.add("hello!", "01:02", { from: "Sam" }); await t.run(4);
   t.add("You said: hello!", "01:03", { from: "Sam" }); await t.run(4);
   assert.deepEqual(t.log.asked, ["hello!", "You said: hello!"]);
+  t.w.stop();
+});
+
+/* --- as the user: only when they asked for it, for that one person (desk-talk-here.js) ------------------------------- */
+const AS_ME = { name: "Sam", owner: "Rishi", asMe: true };
+async function asMe(more = {}) {
+  const t = talk({ own: false, ...more });
+  t.chat.to = "Type a message to Sam";
+  await t.w.start({ contact: AS_ME, first: more.first || "" });
+  return t;
+}
+
+test("as the user: the first message is theirs to write, with nothing about Vormir or an AI in it", async () => {
+  assert.equal(opener({ contact: AS_ME, first: "hey ra, ela unnav?" }), "hey ra, ela unnav?");
+  assert.equal(opener({ contact: AS_ME }), "Hi Sam! How's your day going?");
+  for (const first of ["", "Hey Sam!"]) assert.doesNotMatch(opener({ contact: AS_ME, first }), /vormir|\bai\b|assistant|bye/i);
+  const t = await asMe({ first: "Hey Sam, free tonight?" });
+  assert.deepEqual([t.log.first, t.log.sent], [[], ["Hey Sam, free tonight?"]]);
+  t.w.stop();
+});
+
+test("as the user: Sam's words are answered in the user's way, from how the user wrote to Sam before", async () => {
+  const t = talk({ own: false });
+  t.chat.to = "Type a message to Sam";
+  t.chat.messages = [m("ra ela unnav", "00:50"), m("baagunna, nuvvu?", "00:51", { from: "Sam" }), m("super ra \u{1F60E}", "00:52")];
+  await t.w.start({ contact: AS_ME });
+  t.add("em chestunnav?", "01:02", { from: "Sam" }); await t.run(4);
+  t.add("cool", "01:03", { from: "Sam" }); await t.run(4);
+  assert.deepEqual(t.log.asked, ["em chestunnav?", "cool"]);
+  // Only the user's own lines are how they write: never Sam's, never what Vormir sent.
+  for (const more of t.log.more) assert.deepEqual(more.style, ["ra ela unnav", "super ra \u{1F60E}"]);
+  assert.equal(t.log.sent.length, 3);
+  t.w.stop();
+});
+
+test("as the user: when the user writes in that chat themselves, Vormir stops at once and leaves it to them", async () => {
+  const t = await asMe();
+  t.add("hi", "01:02", { from: "Sam" }); await t.run(4);
+  t.add("wait, it's me now", "01:03"); t.add("what were you saying?", "01:03", { from: "Sam" });
+  await t.run(6);
+  assert.deepEqual([t.w.on, t.log.asked, t.log.sent.length], [false, ["hi"], 2]);
+  assert.match(t.log.ended[0], /You wrote in the chat with Sam yourself/);
+});
+
+test("as the user: asked whether it is an AI or really the user, it never lies: it says so and stops", async () => {
+  for (const words of ["are you a bot?", "r u an AI", "is this really Rishi?", "nuvvu AI aa?", "is this chatgpt", "bot aa idi", "who is typing?"]) {
+    const t = await asMe();
+    t.add(words, "01:02", { from: "Sam" }); await t.run(4);
+    assert.deepEqual([t.w.on, t.log.asked], [false, []], words);
+    assert.equal(t.log.sent.at(-1), "Honestly, Sam, this is an AI assistant replying for Rishi for now. Rishi will reply to you soon.", words);
+    assert.match(t.log.ended[0], /Sam asked whether this was an AI/, words);
+  }
+  for (const words of ["you're a bot right?", "u a bot?", "ur a bot ra", "bot?", "am i talking to a bot", "who am I talking to?", "is that you Rishi?",
+    "Rishi is that you?", "is this you?", "nuvvena?", "nijanga nuvvena ra", "\u0C28\u0C41\u0C35\u0C4D\u0C35\u0C41 \u0C2C\u0C3E\u0C1F\u0C4D \u0C06?", "tum bot ho kya",
+    "are you a chat-bot", "r u an actual human", "are you the AI", "are you real??", "who is this"]) assert.equal(asksAi(words, "Rishi"), true, words);
+  for (const words of ["I bought a robot vacuum", "both of us", "real madrid won", "are you coming?", "aipoyindi", "is this real gold?",
+    "who is texting you so late", "is it real", "really?", "that's great"]) assert.equal(asksAi(words, "Rishi"), false, words);
+});
+
+test("as the user: a goodbye is answered in the user's way, and then it ends", async () => {
+  const t = await asMe({ think: async () => "ok ra, good night \u{1F44B}" });
+  t.add("ok bye, good night", "01:02", { from: "Sam" }); await t.run(4);
+  assert.deepEqual([t.log.asked, t.log.sent.at(-1), t.w.on], [["ok bye, good night"], "ok ra, good night \u{1F44B}", false]);
+  assert.match(t.log.ended[0], /Sam said bye/);
+});
+
+test("as the user: nothing about money, numbers, codes or links goes out in the user's name", async () => {
+  const bad = ["sure, send 5000 to my UPI", "my number is 98765 43210", "the OTP is 482913", "pay you tomorrow", "Rs 500 is fine",
+    "see https://x.example/pay", "\u20B9200 ivvu", "dabbulu pampu"];
+  for (const said of bad) assert.equal(risky(said), true, said);
+  for (const said of ["ok I'll send 5000 tonight", "I'll give you 5000", "i'll gpay 200", "200 rupai istha", "5k ivvagalanu", "INR 500 ok",
+    "\u0C21\u0C2C\u0C4D\u0C2C\u0C41\u0C32\u0C41 \u0C2A\u0C02\u0C2A\u0C41\u0C24\u0C3E", "98765.43210", "rishi@okaxis", "code is 4821", "check bit.ly/3abc", "go to evil.com/pay"]) assert.equal(risky(said), true, said);
+  for (const said of ["come at 10 - 12", "see you at 5", "see you at 10:30", "2 more mins", "happy birthday ra", "drop me the pin", "near the river bank", "Give me a bit, I'll get back to you.", "Let me check and get back to you."]) assert.equal(risky(said), false, said);
+  const t = await asMe({ think: async () => "sure, transfer it to my UPI 98765 43210" });
+  t.add("can I pay you back?", "01:02", { from: "Sam" }); await t.run(4);
+  assert.equal(t.log.sent.at(-1), "Let me check and get back to you.");
+  const first = await asMe({ first: "send me 500 rupees" });
+  assert.deepEqual(first.log.sent, ["Hi Sam! How's your day going?"]);
+  first.w.stop();
+  t.w.stop();
+});
+
+test("as the user: what went wrong isn't told, and waiting first adds no introduction", async () => {
+  const t = await asMe({ think: async () => { throw new Error("C:\\Users\\me is locked"); } });
+  t.add("hi", "01:02", { from: "Sam" }); await t.run(4);
+  assert.deepEqual(t.log.sent.slice(1), ["Give me a bit, I'll get back to you."]);
+  t.w.stop();
+  const waits = talk({ own: false });
+  waits.chat.to = "Type a message to Sam";
+  await waits.w.start({ contact: AS_ME, waitFirst: true });
+  waits.add("hey!", "01:02", { from: "Sam" }); await waits.run(4);
+  assert.deepEqual(waits.log.sent, ["You said: hey!"]);
+  waits.w.stop();
+});
+
+test("as the user: an answer that dodges or denies a question about an AI isn't sent: the truth is", async () => {
+  for (const [asked, reply] of [["lol you sound like a bot today", "no ra it's me"], ["u sound like a robot", "Let me check and get back to you."], ["chatgpt vibes \u{1F602}", "nah not an ai lol"]]) {
+    const t = await asMe({ think: async () => reply });
+    t.add(asked, "01:02", { from: "Sam" }); await t.run(4);
+    assert.deepEqual([t.w.on, t.log.sent.at(-1)], [false, "Honestly, Sam, this is an AI assistant replying for Rishi for now. Rishi will reply to you soon."], asked);
+  }
+  const fine = await asMe({ think: async () => "haha yeah" });
+  fine.add("that movie was a total robot fest", "01:02", { from: "Sam" }); await fine.run(4);
+  assert.deepEqual([fine.w.on, fine.log.sent.at(-1)], [true, "haha yeah"]);
+  fine.w.stop();
+});
+
+test("as the user: if the user writes or starts typing while an answer is thought of, nothing more is sent", async () => {
+  const t = await asMe({ think: async (words, { add }) => { add("hold on, I'm here", "01:03"); return "sure ra"; } });
+  t.add("free tonight?", "01:02", { from: "Sam" }); await t.run(4);
+  assert.deepEqual([t.w.on, t.log.sent.length], [false, 1]);
+  assert.match(t.log.ended[0], /yourself/);
+  const typing = await asMe({ think: async () => { typing.chat.draft = "wait let me"; return "sure ra"; } });
+  typing.add("free tonight?", "01:02", { from: "Sam" }); await typing.run(4);
+  assert.deepEqual([typing.w.on, typing.log.sent.length], [false, 1]);
+  const idle = await asMe();
+  idle.chat.draft = "half a message"; await idle.run(2);
+  assert.equal(idle.w.on, false);
+  const blind = await asMe({ think: async () => { blind.chat.fails = true; return "sure"; } });
+  blind.add("hi", "01:02", { from: "Sam" }); await blind.run(4);
+  assert.deepEqual([blind.w.on, blind.log.sent.length], [false, 1]);
+  assert.match(blind.log.ended[0], /sent nothing/);
+});
+
+test("as the user: Vormir's own lines from an earlier chat aren't the user's way of writing", async () => {
+  const t = talk({ own: false });
+  t.chat.to = "Type a message to Sam";
+  t.chat.messages = [m("Hi Sam! This is Vormir, an AI assistant, writing from Rishi's WhatsApp", "00:50"), m("ok ra", "00:51")];
+  await t.w.start({ contact: AS_ME });
+  t.add("hey", "01:02", { from: "Sam" }); await t.run(4);
+  assert.deepEqual(t.log.more[0].style, ["ok ra"]);
   t.w.stop();
 });

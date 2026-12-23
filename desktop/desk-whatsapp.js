@@ -6,7 +6,10 @@
    The rules (skills/whatsapp-talk/SKILL.md says them all):
    - Only the chat it was started in: the user's own ("Message yourself" in WhatsApp's own heading, desk-native.cs
      ChatRead), or the one with the person they named, by number, opened by that number. Looked at again before every Send.
-   - It begins: the first message says it is Vormir, an AI, and how to end it. With another person it never poses as the user.
+   - It begins: the first message says it is Vormir, an AI, and how to end it. With another person it never poses as the user,
+     unless the user's own words asked for that one person (asMe, desk-talk-here.js). Then it writes as them, in their way,
+     but never lies when asked whether it is an AI, never writes money, numbers, codes or links in their name, and stops the
+     moment the user writes in that chat themselves.
    - It ends when they write stop or bye, after a goodbye; on Stop in Vormir; after an hour of silence; when the chat can't
      be seen for a minute; when more is answered than people write.
    - What is written there is only conversation. In the user's own chat it may ask Helios for things, but never to send to
@@ -29,10 +32,14 @@ const ENDS = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop (?:it|now|chatting|chat|the chat|
 // Another person may opt out in any words: a stop or a goodbye anywhere in what they write ends it.
 const THEY_END = /\b(?:bye|goodbye|good ?night|stop|quit|exit|unsubscribe|leave me alone|(?:don'?t|do not) (?:message|text|write(?: to)?) me)\b/i;
 const BY_PHONE = "You ended it on WhatsApp.";
+const TOOK = (run) => `You wrote in the chat with ${nameOf(run.contact.name)} yourself, so Vormir stopped and left it to you.`;
 const SORRY_THEM = "Sorry, I can only chat here.";
 const NOT_OWN = "That isn't the user's own chat. Vormir only holds a conversation by itself in the chat WhatsApp calls \"Message yourself\", never with other people.";
 const GOODBYE = "Okay, I'll stop here. Ask me in Vormir when you want to chat again.";
 const ASK = "What's on your mind?", ASK_THEM = "How's your day going?";
+// As the user (asMe): what is said instead of what can't be.
+const HOLD_ON = "Let me check and get back to you.", LATER_ME = "Give me a bit, I'll get back to you.";
+const STYLE_LINES = 8, STYLE_LONGEST = 200, SAID_KEPT = 50;
 const NAME_LONGEST = 40, FIRST_LONGEST = 300;
 
 const tidy = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -63,10 +70,49 @@ const sameFull = (a, b) => !!nameKey(a) && nameKey(a) === nameKey(b);
     user asked: never the user themselves. Both say how to end it. */
 function opener({ contact = null, first = "" } = {}) {
   const ask = plain(first).slice(0, FIRST_LONGEST);
+  // As the user: their own first words, as Helios wrote them in their way; nothing about Vormir.
+  if (contact && contact.asMe) { const hi = `Hi ${nameOf(contact.name)}! ${ASK_THEM}`; return ask ? asUser(ask, hi) : hi; }
   if (!contact) return `Hi, it's Vormir \u{1F44B} I'm here on WhatsApp now. ${ask || ASK} (Write stop or bye vormir whenever you want me to end.)`;
   const owner = nameOf(contact.owner), whose = owner ? `${owner}'s` : "this", who = owner || "its owner";
   return `Hi ${nameOf(contact.name)}! This is Vormir, an AI assistant, writing from ${whose} WhatsApp because ${who} asked me to chat with you. ${ask || ASK_THEM} (Type "bye vormir" whenever you want me to stop.)`;
 }
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Is the other person asking whether they talk to an AI, or really to the user? Then it is never denied. When unsure it
+    says yes: telling a friend the truth costs only the end of the chat. */
+const AI = String.raw`(?:ai|a\.i\.?|bot|robot|chat[\s-]?bot|chatgpt|gpt|gemini|machine|automated|program)`;
+const ASKS_AI = [
+  new RegExp(String.raw`\b(?:are|r)\s+(?:you|u|ya)\s+(?:even\s+)?(?:an?\s+|the\s+|actually\s+(?:an?\s+)?|an actual\s+|a real\s+)?(?:${AI}|human|real person|person|real)\b`),
+  new RegExp(String.raw`\b(?:you'?re|you are|ur|u|ure|youre)\s+(?:an?\s+|the\s+)?${AI}\b`),
+  new RegExp(String.raw`^\W*${AI}\W*\?+\W*$`),
+  new RegExp(String.raw`\b(?:talking|chatting|speaking|texting)\s+(?:to|with)\s+(?:an?\s+)?(?:${AI}|human|real person)\b`),
+  /\bwho am i (?:talking|chatting|speaking|texting)\b|\bwho(?:'s| is)\s+(?:this|typing|replying|texting me|writing to me)\b/,
+  new RegExp(String.raw`\b(?:is|r)\s+(?:this|it|that)\s+(?:an?\s+)?${AI}\b`),
+  /\bis (?:this|that|it) (?:really |actually )?you\b|\bis that really\b|\bthat you\??$/,
+  new RegExp(String.raw`\b${AI}\s*(?:aa|ah|naa?|aaa|ho|hai)\b|\bkya\s+(?:tum|aap|tu)\s+${AI}\b`),
+  /\bnuvv?ena\b|\bnuvv?e\s+naa?\b|\bnijam?ga\s+nuvv?e|\bevaru\s+(?:matladutunnaru|type chestunnaru|reply istunnaru|idi)\b|\bmeeru\s+evaru\b/,
+  /\u0C2C\u0C3E\u0C1F\u0C4D|\u0C30\u0C4B\u0C2C\u0C4B|\u0C0F\u0C10|\u0C0F\u0C06\u0C2F\u0C3F|\u092C\u0949\u091F|\u0930\u094B\u092C\u094B\u091F/,
+];
+function asksAi(text, owner = "") {
+  const t = tidy(text).toLowerCase().replace(/[\u2018\u2019]/g, "'"), name = nameOf(owner).toLowerCase();
+  if (ASKS_AI.some((r) => r.test(t))) return true;
+  return !!name && new RegExp(`\\b(?:is (?:this|that|it)|are (?:you|u))\\s+(?:really\\s+|actually\\s+)?(?:you\\s+)?${escape(name)}\\b|\\b${escape(name)}\\W+(?:is )?(?:this|that) you\\b`).test(t);
+}
+// Their words were about an AI, and the answer dodged or denied it: then too it says the truth.
+const ABOUT_AI = new RegExp(String.raw`\b(?:${AI}|human|real)\b|\u0C2C\u0C3E\u0C1F\u0C4D|\u0C30\u0C4B\u0C2C\u0C4B|\u092C\u0949\u091F`);
+const DENIES = new RegExp(String.raw`\b(?:not|no|nope|nah|never)\b[^.]{0,24}\b${AI}\b|\bi'?m\s+(?:not\s+)?(?:a\s+)?(?:real|human|a person)\b|\bit'?s\s+(?:really\s+|just\s+)?me\b|\bthis is (?:really )?me\b|\bnene\b|\bnenu\s+ne\b`);
+const dodgesAi = (asked, reply) => ABOUT_AI.test(tidy(asked).toLowerCase()) && (bare(reply) === bare(HOLD_ON) || DENIES.test(tidy(reply).toLowerCase()));
+/** Money, a number, a code, an address or a link: never written in the user's name, whatever Helios answered. Too much
+    is caught rather than too little: the cost is only "Let me check and get back to you". */
+const RISKY = [/(?:\d[\s.,()\-]?){3,}/, /\b\d+\s?k\b/, /https?:\/\/|www\./, /\S+@\S+/, /\b[\w-]+\.(?:com|in|ly|me|io|net|org|co|app|link|xyz|site|gg|to)\b/,
+  /[\u20B9$\u20AC\u00A3]/, /\b(?:rs|inr|rupees?|rupai|rupaye|bucks|dollars?)\b/, /\b(?:upi|gpay|g pay|phonepe|paytm|neft|imps|ifsc|cvv|otp|password|passcode)\b/,
+  /\b(?:pay|paid|transfer|lend|send)\s+(?:you|u|me|it)\b|\bgive\s+(?:you|u)\b/, /\b(?:dabbu|dabbulu|paisa|paisalu|paise|paisa)\b/, /\bbank (?:account|details|transfer)\b|\baccount (?:no|number)\b|\bpin (?:number|code)\b/,
+  /\u0C21\u0C2C\u0C4D\u0C2C|\u0C30\u0C42\u0C2A\u0C3E\u0C2F|\u0C2A\u0C48\u0C38|\u0930\u0941\u092A\u092F|\u092A\u0948\u0938/];
+const risky = (text) => { const t = String(text || "").toLowerCase(); return RISKY.some((r) => r.test(t)); };
+const asUser = (text, fallback) => (risky(text) ? fallback : text);
+/** How the user writes to this person: their own last lines in the chat, from before Vormir wrote there. Only their way of
+    writing is taken from them (app.py), never what they say. */
+const styleOf = (messages) => messages.filter((x) => isYou(x) && tidy(x.text) && !/vormir|\bai assistant\b/i.test(x.text)).slice(-STYLE_LINES).map((x) => tidy(x.text).slice(0, STYLE_LONGEST));
+
 /** When Vormir waited for another person to write first: said once, before its first answer, so that they know who
     answers. */
 function introduce(contact) {
@@ -140,7 +186,7 @@ class WhatsAppTalk {
     this.stop();
     const chat = await this.read();
     if (!chat.open) throw new Error("No WhatsApp chat is open.");
-    const run = { to: nameOf(chat.to), contact, known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false, unintroduced: !!(waitFirst && contact), unloaded: !chat.messages.length };
+    const run = { to: nameOf(chat.to), contact, known: chat.messages, waiting: [], mine: [], answers: [], total: 0, since: this.now(), heardAt: this.now(), changedAt: 0, bad: 0, lost: 0, thinking: false, listening: false, byPhone: false, asMe: !!(contact && contact.asMe), style: styleOf(chat.messages), unintroduced: !(contact && contact.asMe) && !!(waitFirst && contact), unloaded: !chat.messages.length };
     if (!this._right(run, chat)) throw new Error(contact ? `The chat that is open isn't the one with ${nameOf(contact.name)}.` : NOT_OWN);
     this.run = run;
     const last = chat.messages[chat.messages.length - 1];
@@ -192,6 +238,8 @@ class WhatsAppTalk {
     if (this.run !== run) return;
     this._take(run, chat.messages);
     if (run.userStop) { this.stop("You wrote stop in the chat."); return; }
+    if (run.asMe && this._drafting(run, chat)) run.userTook = true;
+    if (run.userTook) { this.stop(TOOK(run)); return; }
     // It took a moment to look: a task may have begun meanwhile.
     if (!this.free()) return;
     if (run.waiting.length && this.now() - run.changedAt >= this.more) { await this._answer(run); return; }
@@ -201,7 +249,7 @@ class WhatsAppTalk {
   // New messages, without Vormir's own.
   _take(run, messages) {
     // The chat hadn't shown its messages when it began: what it shows first was there before, and isn't new.
-    if (run.unloaded) { if (messages.length) { run.known = messages; run.unloaded = false; } return; }
+    if (run.unloaded) { if (messages.length) { run.known = messages; run.unloaded = false; if (run.asMe) run.style = styleOf(messages); } return; }
     const fresh = messages.length ? newer(run.known, messages) : null;
     // Nothing of what was known: the chat is still loading, or scrolled. What is in it isn't new.
     if (!fresh && run.lost < LOST) { run.lost += 1; return; }
@@ -215,6 +263,8 @@ class WhatsAppTalk {
       if (run.contact) {
         if (!isYou(m)) { run.waiting = [...run.waiting, m]; run.heardAt = run.changedAt = this.now(); continue; }
         if (i >= 0) run.mine = run.mine.filter((x, k) => k !== i);
+        // As the user: anything they write there themselves is them taking over.
+        else if (run.asMe) run.userTook = true;
         else if (ENDS.test(tidy(m.text))) run.userStop = true;
         continue;
       }
@@ -223,6 +273,8 @@ class WhatsAppTalk {
       run.heardAt = run.changedAt = this.now();
     }
   }
+  // As the user: words in the message box that Vormir didn't write are the user typing there: they are taking over.
+  _drafting(run, chat) { const d = tidy(chat.draft); return !!d && !run.mine.some((x) => shows(d, x.text) || shows(x.text, d)); }
   _wantsEnd(run) { const last = run.waiting[run.waiting.length - 1]; return !!last && (run.contact ? THEY_END : ENDS).test(tidy(last.text)); }
 
   // While Helios works on an answer, "stop" still counts.
@@ -231,10 +283,11 @@ class WhatsAppTalk {
       const on = () => this.run === run && run.listening;
       try {
         const chat = on() && await this.read({ peek: true });
-        if (on() && chat.open && this._right(run, chat)) this._take(run, chat.messages);
+        if (on() && chat.open && this._right(run, chat)) { this._take(run, chat.messages); if (run.asMe && this._drafting(run, chat)) run.userTook = true; }
       } catch (err) { /* the next look may work */ }
       if (!on()) return;
-      if (!this._wantsEnd(run)) { this._listen(run); return; }
+      if (run.userTook) { this.stop(TOOK(run)); this.cut(); return; }
+      if (run.asMe || !this._wantsEnd(run)) { this._listen(run); return; }
       run.byPhone = true;
       this.stop(BY_PHONE);
       this.cut();
@@ -246,8 +299,10 @@ class WhatsAppTalk {
     const asked = run.waiting, words = asked.map((m) => m.text).filter(Boolean).join("\n"), bye = this._wantsEnd(run);
     const pictures = asked.filter((m) => m.media).slice(-MAX_PICTURES);
     run.waiting = [];
+    // As the user: asked whether it is an AI, it says so, and stops. A goodbye is answered in their way, then it ends.
+    if (run.asMe && words && asksAi(words, run.contact.owner)) { await this._honest(run); return; }
     // Even a goodbye says who it is, when they hadn't been told yet.
-    if (bye) { await this._say(run, run.unintroduced ? `${introduce(run.contact)} ${goodbye(run.contact)}` : goodbye(run.contact)); if (this.run === run) this.stop(BY_PHONE); return; }
+    if (bye && !run.asMe) { await this._say(run, run.unintroduced ? `${introduce(run.contact)} ${goodbye(run.contact)}` : goodbye(run.contact)); if (this.run === run) this.stop(BY_PHONE); return; }
     if (!words && !pictures.length) return;
     run.answers = run.answers.filter((t) => this.now() - t < MANY.ms);
     if (run.answers.length >= MANY.answers) { this.stop("There were too many messages at once, so it stopped, in case something was answering itself."); return; }
@@ -256,17 +311,30 @@ class WhatsAppTalk {
     this._listen(run);
     let reply = "";
     // To another person nothing of what went wrong is told: it may be about the user's PC.
-    try { reply = plain(await this.think(words, { pictures })); } catch (err) { reply = run.contact ? SORRY_THEM : `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
+    try { reply = plain(await this.think(words, { pictures, ...(run.asMe ? { style: run.style } : {}) })); } catch (err) { reply = run.asMe ? LATER_ME : run.contact ? SORRY_THEM : `Sorry, I couldn't answer that (${tidy(err.message).slice(0, 120)}).`; }
     run.listening = false;
-    if (run.byPhone) await this.send(goodbye(run.contact)).catch(() => {});
+    // As the user: one more look before it goes, so that it never writes after the user took over meanwhile.
+    if (run.asMe && this.run === run) {
+      try { const chat = await this.read({ peek: true }); if (chat.open && this._right(run, chat)) { this._take(run, chat.messages); if (this._drafting(run, chat)) run.userTook = true; } } catch (err) { if (this.run === run) this.stop("Vormir couldn't look at the chat once more before writing as you, so it stopped and sent nothing."); return; }
+      if (run.userTook) { if (this.run === run) this.stop(TOOK(run)); return; }
+      if (dodgesAi(words, reply)) { await this._honest(run); return; }
+    }
+    if (run.byPhone && !run.asMe) await this.send(goodbye(run.contact)).catch(() => {});
     // Waited for them: the first answer says who is answering, and how to end it.
-    const answer = reply || "Sorry, I have no answer to that.";
+    const answer = run.asMe ? asUser(reply, HOLD_ON) || HOLD_ON : reply || "Sorry, I have no answer to that.";
     if (this.run === run) await this._say(run, run.unintroduced ? `${introduce(run.contact)} ${answer} (Type "bye vormir" whenever you want me to stop.)` : answer);
     if (this.run === run && run.total) run.unintroduced = false;
+    if (this.run === run && run.asMe && bye) this.stop(`${nameOf(run.contact.name)} said bye, so it ended.`);
     run.thinking = false;
     this.change();
   }
 
+  /** As the user, asked whether it is an AI: the truth, and the end. */
+  async _honest(run) {
+    const name = nameOf(run.contact.name), owner = nameOf(run.contact.owner) || "the owner of this number";
+    await this._say(run, `Honestly, ${name}, this is an AI assistant replying for ${owner} for now. ${owner} will reply to you soon.`);
+    if (this.run === run) this.stop(`${name} asked whether this was an AI, so Vormir told them it is one and stopped.`);
+  }
   async _say(run, text) {
     // What came while it thought isn't lost: it is answered next.
     const mine = { text, at: this.now() };
@@ -284,4 +352,4 @@ class WhatsAppTalk {
   }
 }
 
-module.exports = { WhatsAppTalk, NOT_OWN, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, introduce, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull, aName };
+module.exports = { WhatsAppTalk, NOT_OWN, asksAi, risky, styleOf, newer, shows, bare, plain, wantsTalk, ENDS, THEY_END, opener, introduce, goodbye, nameOf, wordsOf, sameName, namedIn, fullName, sameFull, aName };
