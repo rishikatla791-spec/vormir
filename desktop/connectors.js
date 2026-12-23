@@ -18,7 +18,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
-const { WebContentsView, Notification, app, shell, net } = require("electron");
+const { WebContentsView, BrowserWindow, Notification, app, shell, net } = require("electron");
 const { DeskHelper } = require("./desk-helper");
 const { Hud } = require("./desk-overlay");
 const { DesktopConnector } = require("./desk-connector");
@@ -43,6 +43,7 @@ const { checkup } = require("./desk-checkup");
 const { Consent, asHelios, SENDS_BY_LINK } = require("./desk-consent");
 const { TalkHere } = require("./desk-talk-here");
 const { wantsTalk } = require("./desk-whatsapp");
+const { WhatsAppWeb, chooseWhatsApp, asksDesktop, HOME: WA_HOME } = require("./desk-whatsapp-web");
 const { WhatsAppReader } = require("./desk-whatsapp-read");
 const { WhatsAppSender } = require("./desk-whatsapp-send");
 const { WhatsAppLater } = require("./desk-whatsapp-later");
@@ -363,7 +364,7 @@ const TOOLS = [
       from: { type: "number", description: "First group to draw, 0 first" }, to: { type: "number", description: "Stop before this group" }, pace: { type: "number", description: "Seconds between mouse moves, default 0.001" },
       verify: { type: "boolean", description: "false: don't check colours on the canvas" } }, ["action"]) },
   ...QUICK_TOOLS,
-  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search (a name is enough: never ask the user for a number), or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. Use it whenever the user wants you to chat, talk, msg, text or have a convo on WhatsApp, with them or with someone they name ('go chat with sainath' is enough), at once, without asking them first; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
+  { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search (a name is enough: never ask the user for a number), or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. It runs in Vormir's own browser when WhatsApp is signed in there (Desktop may be off), else in the WhatsApp app on the user's desktop; 'desktop' in their words keeps it there. Use it whenever the user wants you to chat, talk, msg, text or have a convo on WhatsApp, with them or with someone they name ('go chat with sainath' is enough), at once, without asking them first; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
     inputSchema: obj({ action: { type: "string", enum: ["start", "stop"] }, phone: { type: "string", description: "The user's own number, with its country code, when they gave it" },
       contact_name: { type: "string", description: "For a conversation with another person: their name exactly as the user wrote it in Vormir. Left out, it is with the user" },
       contact_phone: { type: "string", description: "Only when the user wrote that person's number: it, exactly as they wrote it" },
@@ -540,7 +541,35 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     mine: (t) => send("own:mine", t) });
   own.on("state", (s) => send("own:state", s));
   // A conversation on WhatsApp where WhatsApp is open: on the user's own desktop (desk-talk-here.js).
-  const talkHere = new TalkHere({ desktop, helper, quick, consent, say: (m) => send("talk:say", m), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify });
+  // WhatsApp in Vormir's own browser, where the user scanned its QR code once: the browser's own tab when WhatsApp is open
+  // there, else a window of the same browser that is never shown (closed with Vormir's). Two of them never run at once:
+  // WhatsApp lets one page of a browser use it.
+  let waHidden = null, waIdle = null;
+  const WA_IDLE_MS = 10 * 60000;
+  // Closed when unused for a while, unless a conversation goes on in it: it is opened again when needed.
+  const waUsed = () => {
+    clearTimeout(waIdle);
+    waIdle = setTimeout(() => { if (talkHere.on || sender.busy) return waUsed(); if (waHidden && !waHidden.isDestroyed()) waHidden.destroy(); waHidden = null; }, WA_IDLE_MS);
+    if (waIdle.unref) waIdle.unref();
+  };
+  const waPage = async () => {
+    waUsed();
+    const tab = browser.tabs.find((v) => !v.webContents.isDestroyed() && v.webContents.getURL().startsWith(WA_HOME));
+    if (tab) { if (waHidden && !waHidden.isDestroyed()) waHidden.destroy(); waHidden = null; return tab.webContents; }
+    if (!waHidden || waHidden.isDestroyed()) {
+      waHidden = new BrowserWindow({ show: false, skipTaskbar: true, width: 1280, height: 900, paintWhenInitiallyHidden: true, parent: getWindow() || undefined,
+        webPreferences: { partition: "persist:vormir-browser", sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+      const wc = waHidden.webContents;
+      wc.setUserAgent(CHROME_UA);
+      wc.setWindowOpenHandler(() => ({ action: "deny" }));
+      wc.on("will-navigate", (e, url) => { if (!url.startsWith(WA_HOME)) e.preventDefault(); });
+      await waHidden.loadURL(WA_HOME).catch(() => {});
+    }
+    return waHidden.webContents;
+  };
+  const waGo = async (url) => { const wc = await waPage(); await wc.loadURL(url).catch(() => {}); };
+  const talkHere = new TalkHere({ desktop, helper, quick, consent, say: (m) => send("talk:say", m), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify,
+    web: new WhatsAppWeb({ page: waPage, go: waGo }) });
   let turnChat = null;                   // the chat in Vormir whose reply is under way: it holds such a conversation
   // Reading a chat for the user, read-only (desk-whatsapp-read.js): in the same WhatsApp, never during a conversation there.
   // WhatsApp is one window: a conversation (here or in Vormir's own Windows, which then holds it), a read and a message
@@ -548,8 +577,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   const talking = () => talkHere.on || own.talk.on;
   const reader = new WhatsAppReader({ wa: talkHere.wa, helper, consent, talking: () => talking() || sender.busy });
   // One message has a WhatsApp window of its own, so that what it checks before Send never mixes with a conversation's.
-  const sender = new WhatsAppSender({ wa: new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop" }), consent, talking: () => talking() || reader.busy,
-    alsoUsed: () => later.setFor });
+  const sendWa = new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop" }), sendWeb = new WhatsAppWeb({ page: waPage, go: waGo });
+  const sender = new WhatsAppSender({ wa: sendWa, consent, talking: () => talking() || reader.busy,
+    alsoUsed: () => later.setFor, choose: (words) => chooseWhatsApp(words, sendWeb, sendWa) });
   const WA_BUSY = "WhatsApp is busy: Vormir is reading a chat or sending a message there. Ask again in a moment.";
   // Messages for later go through the same sender, one at a time, each checked again at its time for its own request.
   // It waits while the desktop is doing something (a task, a pause): WhatsApp would take the front from it.
@@ -587,7 +617,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
     await own.free();
     if (!own.mayUse(chatId)) throw new Error("This task was stopped.");
-    if (name === "whatsapp_talk" && (args.contact_phone || args.contact_name)) throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is, never in Vormir's own Windows. Ask the user to ask for it in a chat of their own, with Desktop on.");
+    if (name === "whatsapp_talk" && (args.contact_phone || args.contact_name)) throw new Error("A conversation with another person isn't held in Vormir's own Windows: it runs on WhatsApp in Vormir's browser, or on the user's desktop. Ask the user to ask for it in a chat of their own in Vormir; it begins at once there.");
     if (name === "whatsapp_talk" && args.wait_first === true) throw new Error("Waiting for someone to write first runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on and ask again in a chat of their own.");
     if (name === "whatsapp_talk") return text(await own.talkTool(args));
     if (name === "whatsapp_later") throw new Error("A WhatsApp message for later is set only from the user's own desktop, where their WhatsApp is. Ask them to ask for it in a chat of their own, with Desktop on.");
@@ -668,8 +698,10 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         const contact = args.contact_name || args.contact_phone ? { phone: String(args.contact_phone || ""), name: String(args.contact_name || "") } : null;
         // Held, so that their yes to "do you want one?" begins it, without their having to say it all again.
         if (!wantsTalk(words, contact ? contact.name : "", { confirmed })) { consent.holdTalk(words, { chatId: turnChat }); throw new Error("The user's own words didn't ask for a conversation on WhatsApp. Ask them in one short question whether they want one; a yes is enough."); }
-        if (contact && !desktop.enabled) { consent.holdTalk(words, { chatId: turnChat }); throw new Error("A conversation with another person runs only on the user's own desktop, where their WhatsApp is. Ask them to switch Desktop on in Vormir's title bar, then ask again."); }
-        if (desktop.enabled) {
+        // WhatsApp in Vormir's own browser needs nothing of the user's desktop: it runs there with Desktop off too.
+        const inBrowser = !desktop.enabled && !asksDesktop(words) && await talkHere.web.signedIn().catch(() => false);
+        if (contact && !desktop.enabled && !inBrowser) { consent.holdTalk(words, { chatId: turnChat }); throw new Error("A conversation with another person runs on WhatsApp in Vormir's browser (sign in there once: open web.whatsapp.com in Vormir's browser and scan its QR code) or on the user's desktop with Desktop on in Vormir's title bar. Tell them so in one sentence; then ask again."); }
+        if (desktop.enabled || inBrowser) {
           if (reader.busy || sender.busy) throw new Error(WA_BUSY);
           const state = await talkHere.start({ chatId: turnChat, words, phone: args.phone, answerLast: args.answer_last === true, contact, owner: String(args.owner_name || ""), first: String(args.first_message || ""), waitFirst: args.wait_first === true, asMe: args.as_me === true, confirmed })
             // Held only when nothing was sent and only the user can answer it: the lock, a name, which of two people.
@@ -686,8 +718,8 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       }
       // Read-only: from here on this request sends and deletes nothing (desk-consent.js readOnly).
       case "whatsapp_send": {
-        if (!desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar, then ask again.");
         const words = consent.talkWords(turnChat);
+        if (!desktop.enabled && (asksDesktop(words) || !await sendWeb.signedIn().catch(() => false))) throw new Error("Desktop is switched off and WhatsApp isn't signed in in Vormir's browser. Ask the user to switch Desktop on in Vormir's title bar, or to sign in to WhatsApp in Vormir's browser, then ask again.");
         // Held only when nothing was sent and only the user can answer it; whatever else happens, what was held is over,
         // so that a "yes" later can't send it again.
         const r = await sender.send({ words, contact: { name: String(args.contact_name || ""), phone: String(args.contact_phone || "") }, text: String(args.text || ""), owner: String(args.owner_name || "") })
