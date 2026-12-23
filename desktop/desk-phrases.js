@@ -121,10 +121,14 @@ function query(t) {
 
 /* --- one command: each rule gets (b, s, c) and answers a step or null ---
    b: the request in lower case, without a closing "please" or full stop; s: as written; c: the context. */
+// "my laptop's volume", "the screen brightness", "volume upto 50", "volume 50% on my laptop"
+const LEVEL = "(?:the |my |this )?(?:(?:pc|laptop|computer|system|speakers?|screen|display)(?:'?s)? )?(volume|sound|brightness)(?: level)?";
+const TO = "(?:(?:up|down) ?)?(?:to|till)", AMOUNT = "(\\d{1,3})(?: ?%| percent)?(?: (?:on|in|of) (?:the |my |this )(?:pc|laptop|computer|system))?";
+const SET_LEVEL = new RegExp(`^(?:(?:set|change|put|turn|make|keep|bring|take) )?${LEVEL}(?: (?:${TO}|at|as))? ${AMOUNT}$`);
+const MOVE_LEVEL = new RegExp(`^(?:increase|decrease|raise|lower|reduce|turn up|turn down) ${LEVEL} ${TO} ${AMOUNT}$`);
 const SOUND = [
   (b) => {
-    const m = /^(?:(?:set|change|put|turn|make|keep|bring|take) )?(?:the |my )?(volume|sound|brightness)(?: level)?(?: (?:up |down )?to| at)? (\d{1,3})(?: ?%| percent)?$/.exec(b)
-      || /^(?:increase|decrease|raise|lower|reduce|turn up|turn down) (?:the |my )?(volume|sound|brightness) to (\d{1,3})(?: ?%| percent)?$/.exec(b);
+    const m = SET_LEVEL.exec(b) || MOVE_LEVEL.exec(b);
     return m && Number(m[2]) <= 100 ? { do: m[1] === "brightness" ? "brightness" : "volume", value: m[2] } : null;
   },
   (b) => {
