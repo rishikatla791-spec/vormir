@@ -11,6 +11,7 @@
 
 const { WhatsAppTalk, NOT_OWN, wantsTalk, nameOf, bare, wordsOf, sameName, namedIn, fullName, sameFull } = require("./desk-whatsapp");
 const { WhatsAppWindow } = require("./desk-whatsapp-window");
+const { chooseWhatsApp } = require("./desk-whatsapp-web");
 const { asHelios } = require("./desk-consent");
 const { asksRead } = require("./desk-whatsapp-read");
 const { digits, withCountry, numbersIn, openNumber } = require("./desk-whatsapp-numbers");
@@ -61,9 +62,11 @@ class TalkHere {
   /** desktop: the user's Desktop connector; helper: its native helper; quick: opens a chat by number; consent: what the
       user's words allow (desk-consent.js). say(message): has the page send it; halt(queryId): has it stopped;
       notify({ title, body, chatId }). */
-  constructor({ desktop, helper, quick, consent, say, halt, notify, now = () => Date.now(), beginMs = BEGIN_MS, thinkMs = THINK_MS }) {
+  constructor({ desktop, helper, quick, consent, say, halt, notify, web = null, now = () => Date.now(), beginMs = BEGIN_MS, thinkMs = THINK_MS }) {
     Object.assign(this, { desktop, consent, say, halt, notify, now, beginMs, thinkMs, chatId: null, contact: null, next: 1, pending: null, early: new Map() });
-    this.wa = new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop", now: () => this.now() });
+    // web: WhatsApp in Vormir's own browser (desk-whatsapp-web.js), used when it is signed in there; else the desktop's.
+    this.wa = this.home = new WhatsAppWindow({ helper, desktop, quick, where: "on your desktop", now: () => this.now() });
+    this.web = web;
     this.talk = new WhatsAppTalk({ read: ({ peek = false } = {}) => this.wa.chat({ reopen: !peek }), send: (text) => this.wa.write(text),
       think: (text, more) => this._think(text, more), cut: () => this._cut("You ended it on WhatsApp."), free: () => this._free(),
       ended: (why) => this._ended(why), now: () => this.now() });
@@ -87,9 +90,13 @@ class TalkHere {
     if (overheard || !wantsTalk(said, contact ? contact.name : "", { confirmed: confirmed === true })) throw asking(NOT_ASKED);
     // Reading is the safe one: a request that reads a chat ("summarise today's chat") never starts a conversation.
     if (this.consent.readOnly || asksRead(said)) throw new Error("This request asked to read WhatsApp, so no conversation is started from it. Give the user what was read; they can ask for a conversation in a new message.");
-    if (!this.desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar.");
     if (!Number.isInteger(chatId) || chatId <= 0) throw new Error("Vormir doesn't know which of its chats asked for this. Ask the user to ask again in Vormir.");
+    // In Vormir's own browser it needs nothing of the user's desktop, so Desktop may be off; on the desktop it may not.
+    const wa = await chooseWhatsApp(said, this.web, this.home);
+    if (wa === this.home && !this.desktop.enabled) throw new Error("Desktop is switched off. Ask the user to switch it on in Vormir's title bar, or to sign in to WhatsApp in Vormir's browser.");
     this.stop("A new conversation began.");
+    this.wa = wa;
+    const inBrowser = this.wa === this.web ? " in Vormir's browser" : "";
     const them = contact ? await this._openContact(said, contact) : null;
     if (contact && !them) throw asking(UNNAMED);
     // Finding them takes a while: the lock may have been switched on meanwhile.
@@ -100,8 +107,8 @@ class TalkHere {
     // Their own chat isn't opened again by itself here: on their desktop another one is open because they opened it.
     // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
     const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, waitFirst: waitFirst === true, contact: them && { name: them.name, full: them.full, owner, asMe: asMe === true } }));
-    this.desktop.say(!them ? STARTED : asMe === true ? `Chatting with ${them.name} on WhatsApp as you. Write in that chat yourself, or stop it in Vormir, to take over.`
-      : `Chatting with ${them.name} on WhatsApp. They end it by writing bye vormir.`);
+    this.desktop.say(!them ? STARTED : asMe === true ? `Chatting with ${them.name} on WhatsApp${inBrowser} as you. Write in that chat yourself, or stop it in Vormir, to take over.`
+      : `Chatting with ${them.name} on WhatsApp${inBrowser}. They end it by writing bye vormir.`);
     return state;
   }
   async _openOwn(phone) {
@@ -189,8 +196,10 @@ class TalkHere {
 
   /** May it look and write now: not while Helios works on something else here, nor while the user has stopped it. */
   _free() {
-    if (!this.desktop.enabled) { this.stop(OFF); return false; }
     if (this.contact && this.talk.on && this.consent.onlyMe()) { this.stop(RELOCKED); return false; }
+    // In Vormir's browser nothing of the user's desktop is used: only Helios being busy here holds it.
+    if (this.wa === this.web) return !this.pending;
+    if (!this.desktop.enabled) { this.stop(OFF); return false; }
     return !this.pending && !this.desktop.paused && !this.desktop.halted && !this.desktop.thinking;
   }
   _ended(why) {

@@ -360,6 +360,48 @@ test("by name: the user's own everyday words begin it, WhatsApp named or not, an
   assert.equal((await h.start({ ...ASKS_VISHNU, words: "vishnu\nyes", confirmed: true })).to, "Vishnu Kumar");
 });
 
+test("in Vormir's browser: when WhatsApp is signed in there, a chat runs there and never touches the desktop's; 'desktop' keeps it there", async (t) => {
+  const browserChat = (signed) => {
+    const w = { signed, found: [], sent: [], open: null, right: () => false, wrong: "",
+      signedIn: async () => w.signed,
+      find: async (asked) => { w.found.push(asked); w.open = "Vishnu Kumar"; return { name: "Vishnu Kumar", full: "Vishnu Kumar" }; },
+      chat: async () => ({ signed: true, open: !!w.open, own: false, to: w.open || "", draft: "", messages: [] }),
+      write: async (text) => { if (!w.right(await w.chat())) throw Object.assign(new Error(w.wrong), { unsent: true }); w.sent.push(text); },
+      shots: async () => ({ images: [], unseen: 0 }), quick: { whatsapp: async () => ({ ready: false }) } };
+    return w;
+  };
+  const { h, log, chat } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  h.web = browserChat(true);
+  await h.start({ ...ASKS_VISHNU, words: "go chat with vishnu" });
+  assert.deepEqual([h.web.found, log.clicked, log.searched], [["Vishnu"], [], []]);   // the desktop's WhatsApp: untouched
+  assert.equal(h.web.sent.length, 1);                                               // its first message, in the browser
+  assert.match(log.lines.at(-1), /Chatting with Vishnu Kumar on WhatsApp in Vormir's browser/);
+  assert.deepEqual([chat.first, chat.sent], [[], []]);
+  h.stop();
+  // Desktop off: the browser's needs nothing of the desktop, so it begins all the same, and goes on.
+  const off = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  off.h.web = browserChat(true);
+  off.h.desktop.enabled = false;
+  await off.h.start({ ...ASKS_VISHNU, words: "go chat with vishnu" });
+  assert.equal(off.h.web.sent.length, 1);
+  assert.equal(off.h._free(), true);
+  off.h.stop();
+  // Desktop off and not signed in there: nothing begins, and the user hears both ways.
+  const neither = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  neither.h.web = browserChat(false);
+  neither.h.desktop.enabled = false;
+  await assert.rejects(neither.h.start({ ...ASKS_VISHNU, words: "go chat with vishnu" }), /Desktop is switched off.*sign in to WhatsApp in Vormir's browser/);
+  // The user says desktop, or the browser isn't signed in: the desktop's, as before.
+  for (const [words, signed] of [["chat with vishnu on my desktop whatsapp", true], ["go chat with vishnu", false]]) {
+    const d = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+    d.h.web = browserChat(signed);
+    await d.h.start({ ...ASKS_VISHNU, words });
+    assert.deepEqual([d.h.web.found, d.log.clicked], [[], ["Vishnu Kumar"]], words);
+    assert.doesNotMatch(d.log.lines.at(-1), /browser/);
+    d.h.stop();
+  }
+});
+
 test("by name: WhatsApp's desktop app may not say what its search box holds: what it finds is enough, never the message box", async (t) => {
   const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
   chat.blind = true;
