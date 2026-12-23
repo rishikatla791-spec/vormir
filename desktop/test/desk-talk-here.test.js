@@ -39,7 +39,7 @@ function here(t, { own = true, open = true, them = "", lock = true, people = [],
     say: (line) => log.lines.push(line),
     // The search's rows are parts too: each title is a text in its row (ids from 100).
     // lag: WhatsApp shows what was typed only some looks later.
-    read: async () => ({ elements: [{ id: 1, role: "edit", name: "Search or start a new chat", value: chat.late > 0 && chat.late-- ? "" : chat.search, ...(chat.searching && !chat.deaf ? { focused: true } : {}), bounds: [10, 60, 300, 30] }, { id: 2, role: "edit", name: "Type a message to +91 98765 43210", bounds: [400, 750, 400, 24] }, { id: 3, role: "button", name: "Send", bounds: [820, 750, 24, 24] },
+    read: async () => ({ elements: [{ id: 1, role: "edit", name: "Search or start a new chat", value: chat.blind ? undefined : chat.late > 0 && chat.late-- ? "" : chat.search, ...(chat.searching && !chat.deaf ? { focused: true } : {}), bounds: [10, 60, 300, 30] }, { id: 2, role: "edit", name: "Type a message to +91 98765 43210", bounds: [400, 750, 400, 24] }, { id: 3, role: "button", name: "Send", bounds: [820, 750, 24, 24] },
       ...searched(people, chat.search).map((r, i) => ({ id: 100 + i, role: "text", name: r.texts[0], bounds: [r.bounds[0] + 60, r.bounds[1] + 8, 200, 20] }))] }),
     window: async ({ action }) => { if (action === "restore") { log.restored += 1; chat.minimized = false; } return {}; },
     act: async ({ element_id: id }) => {
@@ -358,6 +358,19 @@ test("by name: the user's own everyday words begin it, WhatsApp named or not, an
   // A yes to "do you want one?" is enough, after words that only named them.
   const { h } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
   assert.equal((await h.start({ ...ASKS_VISHNU, words: "vishnu\nyes", confirmed: true })).to, "Vishnu Kumar");
+});
+
+test("by name: WhatsApp's desktop app may not say what its search box holds: what it finds is enough, never the message box", async (t) => {
+  const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  chat.blind = true;
+  assert.equal((await h.start(ASKS_VISHNU)).to, "Vishnu Kumar");
+  assert.deepEqual(log.clicked, ["Vishnu Kumar"]);
+  h.stop();
+  // The typing went to a chat's message box instead: nothing is opened or sent, and the user is told it is there.
+  const stolen = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  Object.assign(stolen.chat, { blind: true, steal: true, open: true, to: "Type a message to Sam" });
+  await assert.rejects(stolen.h.start(ASKS_VISHNU), /went into the message box of Sam/);
+  assert.deepEqual([stolen.log.clicked, stolen.chat.sent, stolen.chat.first], [[], [], []]);
 });
 
 test("by name: WhatsApp may show the typed name a moment later: it waits for it, and still sends nothing if it never shows", async (t) => {

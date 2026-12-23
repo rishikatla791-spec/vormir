@@ -147,9 +147,19 @@ class WhatsAppWindow {
     await this.desktop.key({ keys: "ctrl+a" });
     await this.inFront(handle);
     await this.desktop.type({ text: asked });
-    // WhatsApp may show what was typed a moment later: it is waited for, and has to be the name exactly.
-    const typed = await this.until(async () => { const b = this.searchBox(await this.desktop.read({ window_handle: handle })); return b && bare(b.value || "") === bare(asked) ? b : null; }, TYPED_MS);
-    if (!typed) throw await done("The name didn't go into WhatsApp's search box as it was typed. Nothing was sent.");
+    // WhatsApp may show what was typed a moment later: it is waited for, and has to be the name exactly. Its desktop app
+    // may not say at all what its search box holds: then the name must not be in the message box instead, and below
+    // what the search finds has to come in place of the list (2026-12-23: it never said, so every search failed).
+    const typed = await this.until(async () => {
+      const b = this.searchBox(await this.desktop.read({ window_handle: handle }));
+      const v = b ? bare(b.value || "") : null;
+      return v === bare(asked) ? "shown" : v === "" ? "untold" : null;
+    }, TYPED_MS);
+    if (!typed) throw await done("The name didn't go into WhatsApp's search box as it was typed. Nothing was sent. Tell the user WhatsApp's search didn't take the name; never ask them for a number.");
+    if (typed === "untold") {
+      const c = await this.chat({ reopen: false }).catch(() => null);
+      if (c && bare(asked) && bare(c.draft || "").includes(bare(asked))) throw new Error(`The name went into the message box of ${nameOf(c.to) || "the open chat"} instead of the search, and is still there, not sent. Nothing was sent.`);
+    }
     // What it finds comes while it is typed: its headings shown, and the same twice in a row, is all of it.
     let before = "", rows = [];
     const settled = await this.until(async () => {
