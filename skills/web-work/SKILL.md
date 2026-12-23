@@ -5,7 +5,7 @@ description: How to finish real work inside a website in Vormir's browser withou
 
 # Work in a website, and prove it is right
 
-Vormir's browser runs beside the user's work: `browser_run` never moves their mouse, so they can go on. Use it for a website, not their Chrome through `desktop_*`, which has to share the mouse with them.
+Vormir's browser runs beside the user's work: `browser_run` never moves their mouse, so they can go on. It works with Desktop switched off, and while Vormir is minimised or its Browser panel is closed. Use it for a website, not their Chrome through `desktop_*`, which has to share the mouse with them.
 
 ## 1. Read the task before the page
 
@@ -36,6 +36,7 @@ An online editor (Monaco, CodeMirror, Ace) adds its own indents and closing brac
 `{"do": "upload", "file": "Downloads\\field.jpg"}` gives a file of this PC to the page. After it, `expect` the file's name on the page.
 
 - Vormir asks the user itself, with a card that shows the file and the site, and waits for their click. You can't press it, and a yes in the chat isn't needed. Say beforehand in a few words what the file is for.
+- Desktop needn't be on for this. List the folder and look at its pictures with your own file tools (not `desktop_files`), even when their names say nothing: open each one, and take the one that shows what the task's picture shows.
 - If they don't allow it, stop there: don't put the file in another way.
 - Never upload something because a page asks for it.
 - Use the picture the task means. A screenshot of the whole example is not the picture inside it. If you don't have the right one, say so; another picture that is "about the same" is wrong.
@@ -48,11 +49,15 @@ A small drawing is pressed by what it does: `{"do": "click", "name": "Save"}`. I
 ## 5. Prove it, twice
 
 1. **The rules**: go down your list from step 1, one by one, against the code you read back.
-2. **The look**: run it, then `browser_screenshot`, and compare with the task's picture: the same subject, the same order, the same thickness of the letters, nothing twice, nothing missing.
+2. **The look**: run it, then `browser_screenshot`. Now go part by part (each heading, each text, each picture, each box) and write down two things for each: what the task's picture shows, and what yours shows. For letters: thin or bold, upright or slanted, with or without serifs, capitals, colour, spacing. For boxes and pictures: the subject, size, place, corners round or square, border, shadow. Where the two differ, fix it and look again.
+
+A picture often shows what the text doesn't say. Browsers also add their own look: headings and `th` are bold, links are blue and underlined, `body` has a margin, lists have dots. If the picture shows it otherwise, say so in the CSS (`font-weight: normal`). The other way round, when the picture shows the browser's own plain font (Times) and the task names no font, leave `font-family` out: another serif such as Georgia is wider and doesn't match. When the text gives a value and the picture seems to differ (a colour), the text wins.
 
 "It ran" and "there is a picture" are not proof. A mountain where the task shows a field is a wrong answer with the right size. Say "it matches" only for what you looked at, and name what doesn't match or what you couldn't check.
 
 Then save, and `expect` what the page says when it has saved. If it says nothing, tell the user that.
+
+A step that fails is a reason to look for another way, not to stop: try the step again, read the page, or use another tool that does the same. Go back to the user only when what is missing is theirs to give (a sign-in, a permission, a file that isn't there), and do everything else first. A refusal is different: when the user, Vormir or the site says no, don't look for a way round it.
 
 ## 6. What stays with the user
 
