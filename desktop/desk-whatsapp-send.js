@@ -14,10 +14,9 @@ const { nameOf, wordsOf, namedIn, sameFull, bare, plain, aName } = require("./de
 const { digits, withCountry, numbersIn, openNumber } = require("./desk-whatsapp-numbers");
 const { asHelios } = require("./desk-consent");
 const { asksRead } = require("./desk-whatsapp-read");
+const { asksLater, straight, MESSAGE_STARTS } = require("./desk-whatsapp-when");
 
 const LONGEST = 1000;
-// Curly quotes as plain ones, so that "don’t" is "don't".
-const straight = (s) => String(s || "").normalize("NFKC").replace(/[\u2018\u2019\u02BC\u2032]/g, "'").replace(/[\u201C\u201D]/g, "\"");
 // The user's words have to ask to send something on WhatsApp: in English, or Telugu in either letters.
 const WHATSAPP = /whats ?app|వాట్సాప్|వాట్సప్/i;
 const ASKS_SEND = /(?:\b(?:send|tell(?!\s+(?:me|us)\b)|message|msg|text|inform|let \S+ know|say|reply|ping|wish|pampu|pampinchu|pampandi|cheppu|chepu|cheppandi|pettu|cheyyi|chey|chesi)\b|పంపు|పంపించు|చెప్పు|చెప్పండి|పెట్టు|చేయి)/iu;
@@ -29,8 +28,6 @@ const OTHER_THING = /\b(?:delete|remove|forward|block|archive|clear|unsend|mute|
 // Whom a message goes to: right after a word that sends, or "to"; or before "ki", "ku", "tho" in Telugu.
 const SENDS_TO = new Set(["send", "tell", "message", "msg", "text", "ping", "inform", "wish", "remind", "ask", "whatsapp", "to", "let", "reply", "write"]);
 const TO_THEM = new Set(["ki", "ku", "kii", "tho", "కి", "కు", "తో"]);
-// Where the message itself begins: after a colon, "that", "saying"; or, in Telugu, it comes before "ani".
-const MESSAGE_STARTS = /:|\bthat\b|\bsaying\b|\bsays\b/i;
 const NOT_ASKED = "The user's own words didn't ask to send a WhatsApp message. Ask them whether they want one sent.";
 const TALKING = "WhatsApp is busy: a conversation is being held, or a chat is being read or written in. Sending now would interrupt it. Tell the user to stop it first, then ask again.";
 const LOCKED = "The user's lock \"only me\" is on, so Vormir sends WhatsApp messages only to them. Tell them that if they write \"you can send messages to others\" in Vormir it switches off, and this message is then sent at once.";
@@ -72,47 +69,52 @@ function askedToSend(words, contact, consent) {
 
 class WhatsAppSender {
   /** wa: a WhatsApp window of its own (desk-whatsapp-window.js), so that what it checks never mixes with a conversation's;
-      consent: the user's words (desk-consent.js); talking(): is WhatsApp busy with a conversation or a read. */
-  constructor({ wa, consent, talking = () => false }) { Object.assign(this, { wa, consent, talking, sentFor: null, busy: false }); }
+      consent: the user's words (desk-consent.js); talking(): is WhatsApp busy with a conversation or a read;
+      alsoUsed(): the request a message for later was set in (desk-whatsapp-later.js): one message a request, either way. */
+  constructor({ wa, consent, talking = () => false, alsoUsed = () => null }) { Object.assign(this, { wa, consent, talking, alsoUsed, sentFor: null, busy: false }); }
 
-  /** words: the user's own words; contact: { name, phone }; text: the message; owner: the user's first name.
-      -> { name, text, own } */
-  async send({ words, contact = {}, text, owner = "" }) {
+  /** words: the user's own words; contact: { name, phone }; text: the message; owner: the user's first name;
+      consent: the request it is for, when it isn't the one going on now (a message set for later). -> { name, text, own } */
+  async send({ words, contact = {}, text, owner = "", consent = this.consent }) {
     // One at a time: two at once would share the one window. Taken before anything waits.
     if (this.busy) throw new Error("Vormir is already sending a WhatsApp message. One at a time: nothing more was sent.");
     this.busy = true;
-    try { return await this._send({ words, contact, text, owner }); } finally { this.busy = false; }
+    try { return await this._send({ words, contact, text, owner, consent }); } finally { this.busy = false; }
   }
-  async _send({ words, contact, text, owner }) {
-    const said = String(words || ""), request = this.consent.request, typed = this.consent.text;
-    const { asked, number } = askedToSend(said, contact, this.consent);
-    if (this.sentFor === request) throw new Error("Vormir already tried one message in this request: it went, or may have. Nothing more is sent in it.");
+  async _send({ words, contact, text, owner, consent }) {
+    const said = String(words || ""), request = consent.request, typed = consent.text;
+    const { asked, number } = askedToSend(said, contact, consent);
+    // The request going on now; a message set for later brings its own, used once (desk-whatsapp-later.js).
+    const live = typeof request === "number";
+    if (live && this.sentFor === request) throw new Error("Vormir already tried one message in this request: it went, or may have. Nothing more is sent in it.");
+    if (live && this.alsoUsed() === request) throw new Error("Vormir already set a message for later in this request. Nothing is sent now.");
+    if (live && asksLater(said)) throw new Error("The user's words give a time to send it: set it with whatsapp_later instead. Nothing was sent now.");
     if (this.talking()) throw new Error(TALKING);
     const message = oneLine(text);
     if (!message) throw new Error("Give text: the message to send.");
     if (message.length > LONGEST) throw new Error(`The message is longer than ${LONGEST} characters. Nothing was sent: make it shorter.`);
-    if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
+    if (consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     const { name, full } = number ? await openNumber(this.wa, number, asked) : await this.wa.find(asked, said);
     // Finding them takes a while: the lock may have been switched on meanwhile.
-    if (this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
+    if (consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     const own = ownWords(said, message), who = nameOf(owner);
     const body = own ? message : `${plain(message)} (Sent by Vormir, ${who ? `${who}'s` : "the user's"} AI assistant.)`;
     // Checked right before Send, and before trying again: the chat, the lock, and that the user wrote nothing since.
     this.wa.right = (c) => {
-      this.wa.wrong = this.consent.onlyMe() ? "the lock \"only me\" was switched on." : this.consent.request !== request || this.consent.text !== typed
+      this.wa.wrong = consent.onlyMe() ? "the lock \"only me\" was switched on." : consent.request !== request || consent.text !== typed
         ? "the user wrote again meanwhile." : `the chat with ${name} isn't the one that is open.`;
-      return !this.consent.onlyMe() && this.consent.request === request && this.consent.text === typed && !c.own && sameFull(c.to, full);
+      return !consent.onlyMe() && consent.request === request && consent.text === typed && !c.own && sameFull(c.to, full);
     };
-    this.sentFor = request;
+    if (live) this.sentFor = request;
     // Sent because the user asked, not because Helios did: once more only when Send surely wasn't pressed.
     try {
       await asHelios.run(false, () => this.wa.write(body).catch((err) => { if (!err.unsent) throw err; return this.wa.write(body); }));
     } catch (err) {
-      if (err.unsent) { this.sentFor = null; throw Object.assign(new Error(`Not sent: ${err.message}`), { unsent: true }); }
-      throw new Error(`Send was pressed, but WhatsApp didn't show it as sent (${err.message}): it may have gone. Don't send it again; tell the user to look at the chat with ${name}.`);
+      if (err.unsent) { if (live && this.sentFor === request) this.sentFor = null; throw Object.assign(new Error(`Not sent: ${err.message}`), { unsent: true }); }
+      throw Object.assign(new Error(`Send was pressed, but WhatsApp didn't show it as sent (${err.message}): it may have gone. Don't send it again; tell the user to look at the chat with ${name}.`), { maybeSent: true });
     }
     return { name, text: body, own };
   }
 }
 
-module.exports = { WhatsAppSender, ownWords, addressed, askedToSend, oneLine, straight, WHATSAPP, LONGEST };
+module.exports = { WhatsAppSender, ownWords, addressed, askedToSend, oneLine, WHATSAPP, LONGEST };

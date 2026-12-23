@@ -64,7 +64,7 @@ test("only once a request, and tried again only when it surely didn't go", async
   assert.deepEqual(two.log.written, ["on my way"]);
   // Once Send was pressed it may have gone: never again, and the user is told.
   const went = sender(t, { fail: 1, pressed: true });
-  await assert.rejects(went.ask("send vishnu a whatsapp message: on my way", { text: "on my way" }), /Send was pressed/);
+  await assert.rejects(went.ask("send vishnu a whatsapp message: on my way", { text: "on my way" }), (err) => /Send was pressed/.test(err.message) && err.maybeSent === true);
   assert.equal(went.log.tries, 1);
 });
 
@@ -162,4 +162,26 @@ test("a tab or a new line is never typed, and a long message is refused rather t
   assert.deepEqual(x.log.written, ["a b c"]);
   const y = sender(t);
   await assert.rejects(y.ask("send vishnu a whatsapp message: long", { text: "x".repeat(1001) }), /longer than 1000/);
+});
+
+test("a time in the user's words is for later: nothing is sent now", async (t) => {
+  const x = sender(t);
+  await assert.rejects(x.ask("send vishnu a whatsapp message at 9:30 pm: happy birthday", { text: "happy birthday" }), /whatsapp_later/);
+  assert.deepEqual([x.log.found, x.log.written], [[], []]);
+  await x.ask("tell vishnu on whatsapp I'll come at 9 pm", { text: "I'll come at 9 pm" });
+  assert.deepEqual(x.log.written, ["I'll come at 9 pm"], "a time only inside the message is part of it");
+});
+
+test("one message a request, now or for later; a message set for later never uses up the request going on", async (t) => {
+  const x = sender(t);
+  x.s.alsoUsed = () => x.consent.request;
+  await assert.rejects(x.ask("send vishnu a whatsapp message: hi", { text: "hi" }), /already set a message for later/);
+  x.s.alsoUsed = () => null;
+  x.consent.end(); x.consent.said("send vishnu a whatsapp message: hi");
+  const stored = { onlyMe: () => false, readOnly: false, request: "later:1", text: "send vishnu a whatsapp message at 9 pm: happy birthday" };
+  await x.s.send({ words: "send vishnu a whatsapp message: hi", contact: { name: "Vishnu" }, text: "hi" });
+  // One set for later goes out while that request is still being answered: the request has still used its one.
+  await x.s.send({ words: stored.text, contact: { name: "Vishnu" }, text: "happy birthday", consent: stored });
+  await assert.rejects(x.s.send({ words: "send vishnu a whatsapp message: hi", contact: { name: "Vishnu" }, text: "hi" }), /already tried one message/);
+  assert.deepEqual(x.log.written, ["hi", "happy birthday"]);
 });
