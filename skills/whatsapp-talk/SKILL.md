@@ -20,6 +20,14 @@ Never open, read, poll or write in WhatsApp yourself for a conversation. Call `w
 | "wait till Vishnu messages me, then chat with him", "answer Sam when he writes" | the same with `"wait_first": true`: Vormir writes nothing until they write; its first answer says who is answering |
 | "stop the WhatsApp chat" | `{"action": "stop"}` |
 
+**Do it at once, in the user's own words.** "go chat with sainath", "msg sainath", "text him", "vishnu tho matladu" are
+all a conversation with that person: call `whatsapp_talk` straight away, without asking first and without telling them
+how to word it. A name is enough: never ask for a number. Only when Vormir itself says their words didn't ask for one,
+ask one short question; their "yes" then begins it. When a search fails, say what failed and that they can just ask again.
+
+**Pictures they send.** A picture another person sends comes with their message, named in `attachments/`: look at it
+with `view_file` and answer about it. That is the one tool allowed while answering someone else: anything else ends the answer.
+
 **One message is not a conversation.** "Send Vishnu a WhatsApp message: I'll be late", "tell Amma on WhatsApp I
 reached", "vishnu ki whatsapp lo late ga vastha ani pampu": call `whatsapp_send` once, with `contact_name`, `text` and
 `owner_name`. `contact_name` is whom it goes to ("send Vishnu", "to Vishnu", "Vishnu ki"), never a name inside the
@@ -65,7 +73,7 @@ only the user's own words can cancel.
    WhatsApp shows, and checks the whole of it, emoji and all, again before every Send. Every word of the name the user
    gave has to be in it ("Vishnu" is "Vishnu Kumar", not "Vishnupriya"); the longest name the user wrote out wins, then
    the name exactly as saved. If two chats fit ("Vishnu Kumar" and "Vishnu Priya", or two saved alike), or none, nothing
-   is opened or sent: ask the user which one, or for the number. Words found only inside messages name nobody. The name
+   is opened or sent: ask the user which one, by name. Words found only inside messages name nobody. The name
    is typed only into WhatsApp's search box, never into a chat.
 3. The lock "only me" is on by default: then chats with other people are refused, and switching it on again ends a
    chat that is running. Only the user switches it off (Desktop panel, or "you can send messages to others"). Never
