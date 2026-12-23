@@ -5,6 +5,7 @@
 "use strict";
 
 const { pressable, field, choice, fit, plain } = require("./desk-match");
+const { CLICKS, LIST_EDITORS, writeEditor, LIST_FILES, giveFile } = require("./desk-web-parts");
 
 const MAX_STEPS = 30;
 const PART_MS = 8000;                  // how long a part may take to appear
@@ -15,6 +16,11 @@ const ANSWER_MS = 3000;                // a page that is just leaving never answ
 const STARTS_MS = 120;                 // a press that opens a page starts doing so within this
 const MAX_PARTS = 1500;
 const READ_LIMIT = 6000;
+const CODE_LIMIT = 60000;              // longer code is never shown cut, and never written over
+const GIVE_MS = 20000;
+const FRAMES = 8;                      // frames whose text is read with the page's own
+const FRAME_MS = 800;
+const FRAME_LIMIT = 20000;
 
 // What is on the page, with Windows' names for the kinds, so desk-match.js knows them.
 const PARTS = `(() => {
@@ -49,14 +55,20 @@ const PARTS = `(() => {
     }
   };
   look(document);
+  ${CLICKS}
+  for (const [el, name] of clicks(document, want)) {
+    if (parts.length >= ${MAX_PARTS}) break;
+    const r = el.getBoundingClientRect();
+    parts.push({ id: elements.push(el) - 1, role: "image", name, bounds: [r.x, r.y, r.width, r.height].map(Math.round) });
+  }
   globalThis.vxParts = elements;
   return parts;
 })()`;
 const part = (id, body) => `(() => { const el = (globalThis.vxParts || [])[${Number(id)}]; if (!el || !el.isConnected) return null; el.scrollIntoView({ block: "center", behavior: "instant" }); ${body} })()`;
 // Menus and some buttons listen for the press itself, not the click after it.
 const PRESS = `const at = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2, pointerType: "mouse", isPrimary: true };
-  el.dispatchEvent(new PointerEvent("pointerdown", o)); el.dispatchEvent(new MouseEvent("mousedown", o)); if (el.isConnected) el.focus({ preventScroll: true });
-  el.dispatchEvent(new PointerEvent("pointerup", o)); el.dispatchEvent(new MouseEvent("mouseup", o)); el.click(); return true;`;
+  el.dispatchEvent(new PointerEvent("pointerdown", o)); el.dispatchEvent(new MouseEvent("mousedown", o)); if (el.isConnected && el.focus) el.focus({ preventScroll: true });
+  el.dispatchEvent(new PointerEvent("pointerup", o)); el.dispatchEvent(new MouseEvent("mouseup", o)); if (el.click) el.click(); else el.dispatchEvent(new MouseEvent("click", o)); return true;`;
 const FOCUS = `el.focus(); if (el.select) el.select(); else { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return true;`;
 // Enter, for a page whose window isn't in front: real keys don't reach it there. What the key would do, the page does:
 // its own listeners first, and then, unless they took it, the form is sent.
@@ -76,6 +88,8 @@ const TEXT = `(() => { const all = []; const add = (root) => { for (const el of 
   add(document); return { url: location.href, title: document.title, text: ((document.body ? document.body.innerText : "") + "\\n" + all.join("\\n")).slice(0, 200000) }; })()`;
 
 // What a page calls itself and its parts is short and on one line, whatever the page would like to say there.
+const FRAME_TEXT = "innerWidth > 40 && innerHeight > 20 && document.body ? document.body.innerText : ''";
+const lines = (t) => { const n = String(t).replace(/\n$/, "").split("\n").length; return `${n} line${n === 1 ? "" : "s"}`; };
 const brief = (s) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > 80 ? `${t.slice(0, 80)}\u2026` : t; };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).replace(/\s+/g, " ").trim();
@@ -88,9 +102,20 @@ class PageSteps {
 
   /** Runs in the page. Null when the page was leaving and never answered. (Through the frame: the page's own
       executeJavaScript holds everything back until the last picture has loaded.) */
-  async _ask(code) {
+  async _ask(code, ms = ANSWER_MS) {
     const answer = this.page.mainFrame.executeJavaScript(code, true);
-    return Promise.race([answer, pause(ANSWER_MS).then(() => null)]);
+    return Promise.race([answer, pause(ms).then(() => null)]);
+  }
+
+  /** The page's words, and those its frames show: a result or a form is often in one. */
+  async _text() {
+    const page = await this._ask(TEXT);
+    if (!page) return null;
+    const frames = this.page.mainFrame.framesInSubtree.slice(1, FRAMES + 1);
+    // A frame that is leaving, or never answers, has nothing to say.
+    const said = await Promise.all(frames.map((f) => Promise.race([f.executeJavaScript(FRAME_TEXT).catch(() => ""), pause(FRAME_MS).then(() => "")])));
+    const shown = said.map((t) => String(t || "").trim().slice(0, FRAME_LIMIT)).filter(Boolean);
+    return { ...page, own: page.text, text: [page.text, ...shown.map((t) => `[In a frame of the page:]\n${t}`)].join("\n") };
   }
 
   /** look() again until it finds something, at most ms; its last error says what was missing. */
@@ -128,12 +153,19 @@ class PageSteps {
   async open({ url }) {
     const address = this.browser.address(url), wc = this.page;
     if (!this.browser.attached) this.browser.onOpenRequest();
-    // Ready to use long before the last picture has loaded.
-    let ready;
-    const usable = new Promise((ok) => { ready = ok; wc.once("dom-ready", ok); });
-    const loaded = wc.loadURL(address).catch((err) => { if (!/ERR_ABORTED/.test(String(err && err.message))) throw err; });
+    // Ready to use long before the last picture has loaded. What the page that is leaving still says (it was loading
+    // too, or has only just finished) counts for nothing: the next step would be done on that one.
+    let there = false, ready;
+    const arrive = () => { there = true; }, usable = new Promise((ok) => { ready = () => { if (there) ok(); }; });
+    wc.on("did-navigate", arrive); wc.on("did-navigate-in-page", arrive); wc.on("dom-ready", ready);
+    const end = Date.now() + LOAD_MS;
+    const loaded = wc.loadURL(address).then(() => null, (err) => err).then(async (err) => {
+      while (!there && wc.isLoadingMainFrame() && Date.now() < end) await pause(POLL_MS);
+      if (err && !there && !/ERR_ABORTED/.test(String(err.message))) throw err;
+    });
     loaded.catch(() => {});            // told below, or after the page was already usable
-    try { await Promise.race([loaded, usable, pause(LOAD_MS).then(() => { throw new Error(`${new URL(address).host} took too long to answer.`); })]); } finally { wc.removeListener("dom-ready", ready); }
+    try { await Promise.race([loaded, usable, pause(LOAD_MS).then(() => { throw new Error(`${new URL(address).host} took too long to answer.`); })]); }
+    finally { wc.removeListener("did-navigate", arrive); wc.removeListener("did-navigate-in-page", arrive); wc.removeListener("dom-ready", ready); }
     return `Opened ${wc.getURL()}`;
   }
 
@@ -187,23 +219,68 @@ class PageSteps {
 
   async expect(s, signal) {
     if (!s.text && !s.url) throw new Error("Give text or url to wait for.");
+    // Where the words were counts: a frame may be somebody else's.
+    let inFrame = false;
     await this._until(async () => {
-      const page = await this._ask(TEXT);
+      const page = await this._text();
       if (!page) return false;
-      const there = (!s.text || ` ${plain(`${page.title} ${page.text}`)} `.includes(` ${plain(s.text)} `)) && (!s.url || page.url.toLowerCase().includes(String(s.url).toLowerCase()));
+      const says = (text) => ` ${plain(`${page.title} ${text}`)} `.includes(` ${plain(s.text)} `), own = !s.text || says(page.own);
+      const there = (own || says(page.text)) && (!s.url || page.url.toLowerCase().includes(String(s.url).toLowerCase()));
+      inFrame = there && !own;
       if (there !== !!s.gone) return true;
       throw new Error(s.gone ? `"${s.text || s.url}" is still there.` : `"${s.text || s.url}" didn't appear. The page is ${page.url}, "${brief(page.title)}".`);
     }, s.wait, signal);
-    return s.gone ? `"${s.text || s.url}" is gone` : `It shows "${s.text || s.url}"`;
+    return s.gone ? `"${s.text || s.url}" is gone` : `It shows "${s.text || s.url}"${inFrame ? ", in a frame of the page" : ""}`;
   }
 
   /** The text around some words, or the top of the page. */
   async read(s, signal) {
-    const page = await this._until(() => this._ask(TEXT), s.wait, signal);
+    const page = await this._until(() => this._text(), s.wait, signal);
     const text = page.text.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim(), at = s.find ? text.toLowerCase().indexOf(String(s.find).toLowerCase()) : 0;
     if (at < 0) throw new Error(`"${s.find}" isn't on the page.`);
     const from = Math.max(0, at - 200);
     return `${brief(page.title)} (${page.url})\n${text.slice(from, from + READ_LIMIT)}`;
+  }
+
+  /** A code editor: its whole text, read, or written and read back. has: words it must hold first, so that a file that
+      isn't open yet is never written over. */
+  async code(s, signal) {
+    const write = s.text != null, text = String(write ? s.text : "").replace(/\r\n/g, "\n"), same = (a) => String(a).replace(/\r\n/g, "\n") === text;
+    const it = await this._until(async () => {
+      const all = await this._ask(LIST_EDITORS);
+      if (!all) return null;
+      const free = all.filter((e) => !write || !e.locked), fits = s.name ? all.filter((e) => fit(e.name, s.name)) : free.length ? free : all;
+      if (!fits.length) throw new Error(all.length ? `No code editor is called "${s.name}". There is ${all.map((e) => `"${e.name || "no name"}"`).join(", ")}.` : "There is no code editor on this page that can be read. For a plain box, use fill.");
+      if (fits.length > 1) throw Object.assign(new Error(`Which code editor? There is ${fits.map((e) => `"${e.name || "no name"}"`).join(", ")}. Give its name.`), { many: true });
+      if (s.has && !fits[0].text.includes(String(s.has))) throw new Error(`The editor doesn't hold "${brief(s.has)}", so another file may be open in it. It begins: ${brief(fits[0].text)}`);
+      return fits[0];
+    }, s.wait, signal);
+    if (it.text.length > CODE_LIMIT) throw new Error(`That file is ${it.text.length} characters long, too long to read or write whole here. Tell the user.`);
+    if (!write) return `The editor${it.name ? ` (${brief(it.name)})` : ""} holds ${lines(it.text)}:\n${it.text}`;
+    if (it.locked) throw new Error(`"${it.name}" can't be written in: the page has locked it.`);
+    const now = await this._ask(writeEditor(it.i, it.text, text));
+    if (now === null) throw new Error("The editor changed while it was written in. Read it with code, and try again.");
+    if (!same(now)) throw new Error("The editor doesn't show the text that was written. Read it with code.");
+    return `Wrote ${lines(text)} in the editor, in place of ${lines(it.text)}, and read them back`;
+  }
+
+  /** A file of this PC, given to the page. The user is asked first (fileToGive, desk-upload.js). */
+  async upload(s, signal) {
+    if (!s.file) throw new Error("Give file: which file of this PC, like Downloads\\photo.jpg.");
+    const wc = this.page;
+    const at = await this._until(async () => {
+      const all = await this._ask(LIST_FILES);
+      if (!all) return null;
+      if (!all.length) throw new Error("There is no place for a file on this page. If a button opens one, press it first.");
+      const fits = s.name ? all.filter((e) => fit(e.name, s.name)) : all;
+      if (fits.length !== 1 && all.length > 1) throw Object.assign(new Error(`Which place for a file? There is ${all.map((e) => `"${e.name || e.accept || "no name"}"`).join(", ")}. Give its name.`), { many: true });
+      return fits[0] || all[0];
+    }, s.wait, signal);
+    const host = new URL(wc.getURL()).host, file = await this.browser.fileToGive(String(s.file), host);
+    const given = await this._act(wc, () => this._ask(giveFile(at.i, host, file), GIVE_MS));
+    if (given === null) throw new Error("The page didn't answer, so it isn't sure whether it has the file. Look before you try again.");
+    if (!given) throw new Error("The page changed before the file could be given to it. Nothing was uploaded.");
+    return `Gave "${file.name}" to ${host}. Expect its name, or what the page says when it has it`;
   }
 
   async scroll(s) { await this.browser.scroll(s.direction, s.amount); return `Scrolled ${s.direction === "up" ? "up" : "down"}`; }
@@ -213,7 +290,7 @@ class PageSteps {
   async run({ steps = [], read_after: readAfter = true } = {}, signal) {
     if (!Array.isArray(steps) || !steps.length) throw new Error('Give steps: a list like [{"do": "open", "url": "github.com"}, {"do": "click", "name": "Sign in"}].');
     if (steps.length > MAX_STEPS) throw new Error(`At most ${MAX_STEPS} steps at a time.`);
-    const can = { open: this.open, click: this.click, press: this.click, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, read: this.read, scroll: this.scroll, back: this.back };
+    const can = { open: this.open, click: this.click, press: this.click, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, code: this.code, upload: this.upload, read: this.read, scroll: this.scroll, back: this.back };
     const done = [];
     let failed = null;
     for (const [i, raw] of steps.entries()) {

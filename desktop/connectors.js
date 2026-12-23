@@ -28,6 +28,8 @@ const { Instant } = require("./desk-instant");
 const { Reminders } = require("./desk-reminders");
 const { Recipes } = require("./desk-recipes");
 const { PageSteps, ENTER, pressEnter } = require("./browse-steps");
+const { CLICKS } = require("./desk-web-parts");
+const { fileToGive } = require("./desk-upload");
 const { Speech } = require("./desk-speech");
 const { Voice } = require("./desk-voice");
 const { VoiceWindow } = require("./desk-voice-window");
@@ -62,7 +64,7 @@ const SEARCH = "https://www.google.com/search?q=";
 const READ_PAGE = `(() => {
   const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
-  document.querySelectorAll("[data-vx-id]").forEach((el) => el.removeAttribute("data-vx-id"));
+  document.querySelectorAll("[data-vx-id]").forEach((el) => { el.removeAttribute("data-vx-id"); el.removeAttribute("data-vx-label"); });
   const elements = []; let n = 0;
   const sel = "a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true]";
   for (const el of document.querySelectorAll(sel)) {
@@ -74,6 +76,11 @@ const READ_PAGE = `(() => {
     const kind = el.getAttribute("type") || el.getAttribute("role"); if (kind) item.type = kind;
     if (el.href) item.href = String(el.href).slice(0, 200);
     elements.push(item);
+  }
+  ${CLICKS}
+  for (const [el, label] of clicks(document, sel)) {
+    if (elements.length >= 150) break;
+    const id = String(++n); el.setAttribute("data-vx-id", id); el.setAttribute("data-vx-label", label); elements.push({ id, tag: el.tagName.toLowerCase(), label });
   }
   const text = (document.body ? document.body.innerText : "").replace(/\\n{3,}/g, "\\n\\n").slice(0, ${PAGE_TEXT_LIMIT});
   return { url: location.href, title: document.title, text, elements };
@@ -105,6 +112,7 @@ class BrowserConnector {
     this.bounds = null;
     this.steps = new PageSteps(this);
     this.consent = null;               // desk-consent.js: what Helios may finish on its own
+    this.fileToGive = async () => { throw new Error("Files can't be uploaded here."); };   // desk-upload.js
   }
 
   /** May Helios do this in the page? Throws why not. Answers what to call once it is done, or null when it isn't
@@ -256,13 +264,13 @@ class BrowserConnector {
     return this.run(`(() => { const el = document.querySelector('[data-vx-id="' + ${JSON.stringify(String(id))} + '"]'); if (!el) return null;
       const tag = el.tagName, type = el.type || "", role = el.getAttribute("role") || (tag === "A" ? "hyperlink" : /^(BUTTON|SUMMARY)$/.test(tag) || /^(submit|button|image)$/.test(type) ? "button" : /^(INPUT|TEXTAREA)$/.test(tag) || el.isContentEditable ? "edit" : "");
       const own = el.isContentEditable || /^(TEXTAREA)$/.test(tag) || (tag === "INPUT" && role === "edit") ? "" : el.innerText || el.value;
-      return { role: role === "link" ? "hyperlink" : role === "textbox" ? "edit" : role, label: String(el.getAttribute("aria-label") || own || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || "").trim().replace(/\\s+/g, " ").slice(0, 100) }; })()`);
+      return { role: role === "link" ? "hyperlink" : role === "textbox" ? "edit" : role, label: String(el.getAttribute("data-vx-label") || el.getAttribute("aria-label") || own || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || "").trim().replace(/\\s+/g, " ").slice(0, 100) }; })()`);
   }
 
   async click(id) {
     const part = await this._named(id), done = part && await this.allowed({ kind: "press", ...part });
     const ok = await this.run(`(() => { const el = document.querySelector('[data-vx-id="' + ${JSON.stringify(String(id))} + '"]');
-      if (!el) return false; el.scrollIntoView({ block: "center" }); el.click(); return true; })()`);
+      if (!el) return false; el.scrollIntoView({ block: "center" }); if (el.click) el.click(); else el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); return true; })()`);
     if (!ok) throw new Error(`No element ${id} on the page. Read the page again for fresh ids.`);
     if (done) done();
     await new Promise((r) => setTimeout(r, 600));
@@ -313,7 +321,7 @@ class BrowserConnector {
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 const TOOLS = [
-  { name: "browser_run", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Do a whole task on the web in one call: up to 30 steps, in order, then read the page. Far faster than one call per step, so plan the task and send it at once. Steps use the names on the page, need no browser_read first, wait for their part to appear and check that it worked. Each is an object with \"do\": open {url, or words to search}; click {name, role}; fill {name, text, submit} (a box by its label or placeholder; submit presses Enter); check {name, on}; choose {name, option} (a drop-down list); expect {text, url, gone} (wait until it is there: put one after anything that matters); read {find} (the page's text, around some words); scroll {direction}; back. They refuse when two parts fit a name; then give its full name or role (button, link, tab). Stops at the first step that fails, says which, and shows the page.",
+  { name: "browser_run", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Do a whole task on the web in one call: up to 30 steps, in order, then read the page. Far faster than one call per step, so plan the task and send it at once. Steps use the names on the page, need no browser_read first, wait for their part to appear and check that it worked. Each is an object with \"do\": open {url, or words to search}; click {name, role}; fill {name, text, submit} (a box by its label or placeholder; submit presses Enter); check {name, on}; choose {name, option} (a drop-down list); expect {text, url, gone} (wait until it is there: put one after anything that matters); code {text, has, name} (a code editor such as Monaco or CodeMirror: writes its whole text and reads it back; without text it reads it; has: words the open file must hold first; never type code with fill); upload {file, name} (a file of this PC; Vormir itself asks the user with a card, and only their click allows it); read {find} (the page's text, around some words); scroll {direction}; back. They refuse when two parts fit a name; then give its full name or role (button, link, tab). Stops at the first step that fails, says which, and shows the page.",
     inputSchema: obj({ steps: { type: "array", items: { type: "object" }, description: "e.g. [{\"do\":\"open\",\"url\":\"github.com/search\"},{\"do\":\"fill\",\"name\":\"Search\",\"text\":\"flask\",\"submit\":true},{\"do\":\"expect\",\"text\":\"results\"},{\"do\":\"click\",\"name\":\"pallets/flask\",\"role\":\"link\"},{\"do\":\"read\"}]" }, read_after: { type: "boolean", description: "Read the page at the end; default true" } }, ["steps"]) },
   { name: "browser_navigate", connector: "browser", description: "Never for WhatsApp: whatsapp_talk and whatsapp_send use WhatsApp in Vormir's browser by themselves. Open a web page (or search for words) in the Browser panel the user watches inside Vormir. Returns the page's url and title.",
     inputSchema: obj({ url: { type: "string", description: "An address, or words to search for" } }, ["url"]) },
@@ -485,7 +493,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   const newConsent = () => new Consent({ onlyMe: () => onlyMe.on });
   const consent = newConsent();
   desktop.consent = browser.consent = consent;
-  const quick = new QuickTools({ desktop, system, office, service, files: createFiles(dataDir, system),
+  const files = createFiles(dataDir, system);
+  browser.fileToGive = (input, host) => fileToGive({ files, ask: (card) => hud.ask(card), readOnly: () => consent.readOnly }, input, host);
+  const quick = new QuickTools({ desktop, system, office, service, files,
     open: (p) => shell.openPath(p), openLink: (url) => shell.openExternal(url) });
   desktop.quick = quick;
   const reminders = new Reminders({ file: () => path.join(dataDir(), "reminders.json"), show: showReminder });
