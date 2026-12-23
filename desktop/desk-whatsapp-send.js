@@ -70,8 +70,9 @@ function askedToSend(words, contact, consent) {
 class WhatsAppSender {
   /** wa: a WhatsApp window of its own (desk-whatsapp-window.js), so that what it checks never mixes with a conversation's;
       consent: the user's words (desk-consent.js); talking(): is WhatsApp busy with a conversation or a read;
-      alsoUsed(): the request a message for later was set in (desk-whatsapp-later.js): one message a request, either way. */
-  constructor({ wa, consent, talking = () => false, alsoUsed = () => null }) { Object.assign(this, { wa, consent, talking, alsoUsed, sentFor: null, busy: false }); }
+      alsoUsed(): the request a message for later was set in (desk-whatsapp-later.js): one message a request, either way.
+      choose(words): which WhatsApp a message goes by (desk-whatsapp-web.js chooseWhatsApp): wa, or the one in Vormir's browser. */
+  constructor({ wa, consent, talking = () => false, alsoUsed = () => null, choose = async () => wa }) { Object.assign(this, { wa, home: wa, consent, talking, alsoUsed, choose, sentFor: null, busy: false }); }
 
   /** words: the user's own words; contact: { name, phone }; text: the message; owner: the user's first name;
       consent: the request it is for, when it isn't the one going on now (a message set for later). -> { name, text, own } */
@@ -94,6 +95,7 @@ class WhatsAppSender {
     if (!message) throw new Error("Give text: the message to send.");
     if (message.length > LONGEST) throw new Error(`The message is longer than ${LONGEST} characters. Nothing was sent: make it shorter.`);
     if (consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
+    this.wa = await this.choose(said);
     const { name, full } = number ? await openNumber(this.wa, number, asked) : await this.wa.find(asked, said);
     // Finding them takes a while: the lock may have been switched on meanwhile.
     if (consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });

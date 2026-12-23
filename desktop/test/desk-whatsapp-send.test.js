@@ -37,6 +37,20 @@ test("the user's own words go as they are, to the one person found by name, once
   assert.deepEqual([r.name, r.own], ["Vishnu Kumar", true]);
 });
 
+test("one message goes by the WhatsApp chosen for it (Vormir's browser when signed in there), with the same checks", async (t) => {
+  const { s: desk, log, ask } = sender(t);
+  const web = { ...desk.wa, used: [], find: async (asked) => { web.used.push(asked); return { name: "Vishnu Kumar", full: "Vishnu Kumar" }; },
+    chat: async () => ({ open: true, own: false, to: "Vishnu Kumar" }),
+    write: async (text) => { if (!web.right({ own: false, to: "Vishnu Kumar" }) || web.right({ own: false, to: "Priya" })) throw new Error("not checked"); web.used.push(text); } };
+  desk.choose = async (words) => (/desktop/.test(words) ? desk.home : web);
+  await ask("send vishnu a whatsapp message: on my way", { text: "on my way" });
+  assert.deepEqual([web.used, log.written, log.found], [["Vishnu", "on my way"], [], []]);
+  // Locked meanwhile: nothing is chosen or sent.
+  log.lock = true;
+  await assert.rejects(ask("send vishnu a whatsapp message: hi", { text: "hi" }), (err) => err.locked === true);
+  assert.equal(web.used.length, 2);
+});
+
 test("words of Helios's own go signed as Vormir's, never as the user's", async (t) => {
   const { log, ask } = sender(t);
   await ask("tell vishnu on whatsapp that i will be late", { text: "Hi Vishnu, Rishi will be about 20 minutes late." });
