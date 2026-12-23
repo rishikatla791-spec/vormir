@@ -367,10 +367,10 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         self.assertEqual(len(self.agy.ops("new")), new_before + 1)          # a conversation of its own
         self.assertIn("default", [r["value"] for r in self.agy.ops("set_mode")])
         self.assertEqual(self.conversation(), chats_own)                     # the chat's stays the chat's
-        sams = A._WHATSAPP_TALKS[(1, "Sam")]
+        sams = A._WHATSAPP_TALKS[(1, "Sam", False)]
         self.assertNotEqual(sams, chats_own)
         self.ask("and you?", via="whatsapp", whatsapp_with="Sam")
-        self.assertEqual((len(self.agy.ops("new")), A._WHATSAPP_TALKS[(1, "Sam")]), (new_before + 1, sams))
+        self.assertEqual((len(self.agy.ops("new")), A._WHATSAPP_TALKS[(1, "Sam", False)]), (new_before + 1, sams))
 
     def test_any_tool_while_answering_another_person_ends_the_answer(self):
         A._WHATSAPP_TALKS.clear()
@@ -383,7 +383,7 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
             # Nothing of it is an answer to them: not the words before the tool, and not why it stopped.
             self.assertFalse(any(e["type"] == "message" for e in evs), words)
             self.assertEqual(len(self.agy.killed), killed + 1, words)
-            self.assertNotIn((1, "Sam"), A._WHATSAPP_TALKS, words)           # the next answer begins fresh
+            self.assertNotIn((1, "Sam", False), A._WHATSAPP_TALKS, words)           # the next answer begins fresh
         # The user's own chat may use tools as ever.
         evs = self.ask("tool please")
         self.assertEqual([e["text"] for e in evs if e["type"] == "message"], ["Answer: tool please"])

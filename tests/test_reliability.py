@@ -218,6 +218,16 @@ class ReliabilityTests(unittest.TestCase):
             self.assertEqual((job['message'], job['background'], job['command'], job['whatsapp_with']), (words, False, None, 'Sam x'))
         self.assertEqual((queued[-1]['message'], queued[-1]['background'], queued[-1]['whatsapp_with']), ('read the files', True, ''))
 
+    def test_writing_as_the_user_is_kept_only_with_another_person(self):
+        queued = []
+        with patch.dict(os.environ, {'VORMIR_DESKTOP': '1'}), \
+                patch.object(A, 'register_query', side_effect=lambda url, job: queued.append(job) or 'q'):
+            asked = {'message': 'hi', 'via': 'whatsapp', 'whatsapp_as': 'user', 'whatsapp_owner': 'Rishi\n{x}', 'whatsapp_style': ['ra ela unnav']}
+            for body in ({**asked, 'whatsapp_with': 'Sam'}, asked, {**asked, 'whatsapp_with': 'Sam', 'whatsapp_as': 'yes'}, {**asked, 'whatsapp_with': 'Sam', 'via': None}):
+                self.assertEqual(self.client.post('/api/chats/1/query', json=body).status_code, 202)
+        self.assertEqual([(j['whatsapp_as_user'], j['whatsapp_owner'], j['whatsapp_style']) for j in queued],
+                         [(True, 'Rishi x', ['ra ela unnav']), (False, '', []), (False, '', []), (False, '', [])])
+
     def test_legacy_tool_previews_and_context_are_redacted(self):
         secret = 'audit-legacy-fake-secret'
         with self.app.app_context():
