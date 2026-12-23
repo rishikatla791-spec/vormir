@@ -19,7 +19,7 @@ const http = require("node:http");
 const readline = require("node:readline");
 
 const CONNECTION = path.join(os.homedir(), ".vormir", "connector.json");
-const TIMEOUT_MS = 120000;
+const TIMEOUT_MS = Number(process.env.VORMIR_MCP_TIMEOUT_MS) > 0 ? Number(process.env.VORMIR_MCP_TIMEOUT_MS) : 120000;   // tests set it shorter
 
 const VALID_URL = /^http:\/\/127\.0\.0\.1:\d+\/mcp$/;
 
@@ -48,7 +48,7 @@ function forward(conn, body) {
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
     });
-    req.on("timeout", () => req.destroy(new Error("The Vormir app took too long to answer.")));
+    req.on("timeout", () => req.destroy(Object.assign(new Error("The Vormir app took too long to answer."), { slow: true })));
     req.on("error", reject);
     req.end(body);
   });
@@ -70,6 +70,13 @@ function offline(msg) {
   }
 }
 
+// What it says when the app is running but a step took longer than it waits.
+function slow(msg) {
+  if (msg.id === undefined || msg.id === null) return null;
+  if (msg.method !== "tools/call") return offline(msg);
+  return { jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `The Vormir desktop app is running, but this step took longer than ${TIMEOUT_MS / 60000} minutes and was given up. Don't tell the user the app isn't running: say this step took too long, and try it once more or another way.` }], isError: true } };
+}
+
 function write(obj) { if (obj) process.stdout.write(JSON.stringify(obj) + "\n"); }
 
 async function handle(line) {
@@ -84,6 +91,8 @@ async function handle(line) {
     const out = JSON.parse(res.text);
     (Array.isArray(out) ? out : [out]).forEach(write);
   } catch (err) {
+    // A step that took too long: the app is running, so it isn't said to be closed.
+    if (err && err.slow) { (Array.isArray(msg) ? msg : [msg]).map(slow).forEach(write); return; }
     // The app closed or restarted: answer as if it were not running.
     (Array.isArray(msg) ? msg : [msg]).map(offline).forEach(write);
   }
