@@ -5,7 +5,8 @@
 "use strict";
 
 const { pressable, field, choice, fit, plain } = require("./desk-match");
-const { CLICKS, LIST_EDITORS, writeEditor, LIST_FILES, giveFile } = require("./desk-web-parts");
+const { CLICKS, NAMED, LIST_EDITORS, writeEditor, LIST_FILES, giveFile } = require("./desk-web-parts");
+const { Places } = require("./web-place");
 
 const MAX_STEPS = 30;
 const PART_MS = 8000;                  // how long a part may take to appear
@@ -27,14 +28,8 @@ const PARTS = `(() => {
   const roles = { a: "hyperlink", button: "button", summary: "button", select: "combobox", textarea: "edit", option: "listitem" };
   const aria = { button: "button", link: "hyperlink", tab: "tabitem", menuitem: "menuitem", menuitemcheckbox: "menuitem", menuitemradio: "menuitem", checkbox: "checkbox", switch: "checkbox", radio: "radiobutton", option: "listitem", textbox: "edit", searchbox: "edit", combobox: "combobox", treeitem: "treeitem" };
   const inputs = { checkbox: "checkbox", radio: "radiobutton", submit: "button", button: "button", reset: "button", image: "button", file: "button" };
-  const tidy = (s) => String(s || "").trim().replace(/\\s+/g, " ").slice(0, 100);
+  ${NAMED}
   const elements = [], parts = [], links = new Set(), want = "a[href],button,input,textarea,select,summary,label,[role],[contenteditable=''],[contenteditable=true],h1,h2,h3";
-  const named = (el) => {
-    const by = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean).map((id) => { const n = el.getRootNode().getElementById ? el.getRootNode().getElementById(id) : null; return n ? n.textContent : ""; }).join(" ");
-    const own = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? (el.type === "submit" || el.type === "button" ? el.value : "") : el.isContentEditable ? "" : el.innerText;
-    const img = el.querySelector && el.querySelector("img[alt],svg title");
-    return tidy(el.getAttribute("aria-label")) || tidy(by) || tidy(el.labels && el.labels[0] && el.labels[0].innerText) || tidy(own) || tidy(el.getAttribute("placeholder")) || tidy(el.getAttribute("title")) || tidy(img && (img.getAttribute("alt") || img.textContent)) || tidy(el.getAttribute("name"));
-  };
   const look = (root) => {
     for (const el of root.querySelectorAll("*")) {
       if (el.shadowRoot) look(el.shadowRoot);
@@ -96,7 +91,7 @@ const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).repla
 
 class PageSteps {
   /** browser: the BrowserConnector, for its page (ensureView), address rule (address) and history. */
-  constructor(browser) { this.browser = browser; }
+  constructor(browser) { this.browser = browser; this.places = new Places(this); }
 
   get page() { return this.browser.ensureView().webContents; }
 
@@ -170,6 +165,7 @@ class PageSteps {
   }
 
   async click(s, signal) {
+    if (s.x != null || s.y != null) return this.places.click(s);
     const wc = this.page, find = () => this._find(pressable, { name: s.name, role: s.role }, s, signal);
     let it = await find();
     // Looking at the page for this counts its parts anew, so the part is found again.
@@ -178,6 +174,19 @@ class PageSteps {
     if (!await this._act(wc, () => this._ask(part(it.id, PRESS)))) throw new Error(`"${it.name}" went away before it could be pressed.`);
     if (done) done();
     return `Pressed "${it.name}"`;
+  }
+
+  drag(s) { return this.places.drag(s); }
+
+  /** A picture of the page as it is now, sent back with the result. Places for click and drag are the ones in it. */
+  async look(s, signal) {
+    for (const end = Date.now() + Math.min(Math.max(0, Number(s.wait) || 0), MAX_WAIT_MS); Date.now() < end;) {
+      if (signal && signal.aborted) throw new Error("The user stopped this.");
+      await pause(Math.min(POLL_MS, end - Date.now()));
+    }
+    this.picture = await this.browser.screenshot();
+    const { width, height } = this.places.shot || {};
+    return `Took a picture${width ? `, ${width} by ${height}` : ""}`;
   }
 
   async fill(s, signal) {
@@ -290,9 +299,10 @@ class PageSteps {
   async run({ steps = [], read_after: readAfter = true } = {}, signal) {
     if (!Array.isArray(steps) || !steps.length) throw new Error('Give steps: a list like [{"do": "open", "url": "github.com"}, {"do": "click", "name": "Sign in"}].');
     if (steps.length > MAX_STEPS) throw new Error(`At most ${MAX_STEPS} steps at a time.`);
-    const can = { open: this.open, click: this.click, press: this.click, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, code: this.code, upload: this.upload, read: this.read, scroll: this.scroll, back: this.back };
+    const can = { open: this.open, click: this.click, press: this.click, drag: this.drag, look: this.look, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, code: this.code, upload: this.upload, read: this.read, scroll: this.scroll, back: this.back };
     const done = [];
     let failed = null;
+    this.picture = null;
     for (const [i, raw] of steps.entries()) {
       const s = raw && typeof raw === "object" ? raw : {};
       try {
@@ -303,8 +313,8 @@ class PageSteps {
     }
     const last = steps[steps.length - 1] || {};
     let read = null;
-    if (!(signal && signal.aborted) && (failed || (readAfter && last.do !== "read"))) read = await this.read({ wait: 2000 }, signal).catch((err) => `Couldn't read the page: ${err.message}`);
-    return { done, failed, read };
+    if (!(signal && signal.aborted) && (failed || (readAfter && !["read", "look"].includes(last.do)))) read = await this.read({ wait: 2000 }, signal).catch((err) => `Couldn't read the page: ${err.message}`);
+    return { done, failed, read, picture: this.picture };
   }
 }
 
