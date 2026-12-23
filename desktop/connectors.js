@@ -30,6 +30,7 @@ const { Recipes } = require("./desk-recipes");
 const { PageSteps, ENTER, pressEnter } = require("./browse-steps");
 const { CLICKS } = require("./desk-web-parts");
 const { fileToGive } = require("./desk-upload");
+const { WebRoom, picture } = require("./desk-web-room");
 const { Speech } = require("./desk-speech");
 const { Voice } = require("./desk-voice");
 const { VoiceWindow } = require("./desk-voice-window");
@@ -57,6 +58,7 @@ const { OwnDesk } = require("./desk-own");
 const MAX_BODY = 1024 * 1024;
 const PAGE_TEXT_LIMIT = 15000;
 const SHOT_WIDTH = 1280;
+const WITHOUT_DESKTOP = new Set(["desktop_files", "desktop_find_file", "desktop_open_file"]);   // what a website task asks them for works with Desktop off
 const SEARCH = "https://www.google.com/search?q=";
 
 /* ------------------------------------------------------------------ Browser */
@@ -110,6 +112,7 @@ class BrowserConnector {
     this.activeIdx = -1;
     this.attached = false;
     this.bounds = null;
+    this.room = new WebRoom({ getWindow });   // where the page is when the panel isn't on the screen
     this.steps = new PageSteps(this);
     this.consent = null;               // desk-consent.js: what Helios may finish on its own
     this.fileToGive = async () => { throw new Error("Files can't be uploaded here."); };   // desk-upload.js
@@ -153,10 +156,28 @@ class BrowserConnector {
     return null;
   }
 
+  /** Is the panel really on the screen? In a minimised window the page has no use of its place. */
+  get seen() {
+    const win = this.getWindow();
+    return this.attached && !!win && !win.isDestroyed() && !win.isMinimized();
+  }
+
+  /** The page, with a real size: in the panel, or in the room behind it while the user can't see the panel. */
   ensureView() {
-    const v = this._activeView();
-    if (v) return v;
-    return this.newTab();
+    const v = this._activeView() || this.newTab();
+    if (!this.seen && this.room.view !== v) {
+      const win = this.getWindow(), panel = this.attached && win && !win.isDestroyed();
+      if (panel) { win.contentView.removeChildView(v); this._backWith(win); }
+      this.room.take(v);
+    }
+    return v;
+  }
+
+  /** When the window comes back from the taskbar, so does the page. Back to a maximised or full-screen window isn't a "restore". */
+  _backWith(win) {
+    if (this.follows === win) return;
+    this.follows = win;
+    for (const ev of ["restore", "maximize", "enter-full-screen"]) win.on(ev, () => { if (this.bounds && this.seen) this.show(this.bounds); });
   }
 
   newTab(url) {
@@ -175,6 +196,7 @@ class BrowserConnector {
     }
     this.activeIdx = idx;
     if (win && this.attached) {
+      this.room.leave(this.tabs[idx]);
       win.contentView.addChildView(this.tabs[idx]);
       if (this.bounds) {
         this.tabs[idx].setBounds({ x: Math.round(this.bounds.x), y: Math.round(this.bounds.y),
@@ -191,6 +213,7 @@ class BrowserConnector {
     if (win && this.attached && idx === this.activeIdx) {
       try { win.contentView.removeChildView(view); } catch (_) {}
     }
+    this.room.leave(view);
     if (!view.webContents.isDestroyed()) view.webContents.close();
     this.tabs.splice(idx, 1);
     if (this.tabs.length === 0) { this.activeIdx = -1; }
@@ -221,8 +244,8 @@ class BrowserConnector {
     const win = this.getWindow();
     if (!win) return;
     this.bounds = bounds;
-    const view = this.ensureView();
-    if (!this.attached) { win.contentView.addChildView(view); this.attached = true; }
+    const view = this._activeView() || this.newTab();
+    if (!this.attached || this.room.view === view) { this.room.leave(view); win.contentView.addChildView(view); this.attached = true; }
     view.setBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y),
       width: Math.max(0, Math.round(bounds.width)), height: Math.max(0, Math.round(bounds.height)) });
     this.emit();
@@ -311,7 +334,7 @@ class BrowserConnector {
 
   async screenshot() {
     if (!this.attached) { this.onOpenRequest(); await new Promise((r) => setTimeout(r, 500)); }
-    let img = await this.ensureView().webContents.capturePage();
+    let img = await picture(this.ensureView().webContents);
     if (img.getSize().width > SHOT_WIDTH) img = img.resize({ width: SHOT_WIDTH });
     return img.toPNG().toString("base64");
   }
@@ -648,7 +671,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     if (!there) recipes.begin(null);
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new Error(`Unknown tool ${name}.`);
-    if (!there && !enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. Ask the user to switch it on in Vormir's title bar.`);
+    if (!there && !enabled()[tool.connector]) throw new Error(`The ${tool.connector === "desktop" ? "Desktop" : "Browser"} connector is off. ${WITHOUT_DESKTOP.has(name) ? "A website task doesn't need it: list a folder and look at its pictures with your own file tools, and give a page a file with browser_run's upload step. For anything else, ask" : "Ask"} the user to switch it on in Vormir's title bar.`);
     if (tool.connector === "browser" && byHand({ name, args, url: (browser.state() || {}).url, words: consent.talkWords(turnChat) })) throw new Error(BY_HAND);
     switch (name) {
       case "browser_run": {
@@ -845,4 +868,4 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   return { endTurn, browser, desktop, instant, reminders, later, recipes, helper, system, office, hud, voice, voiceWindow, voiceSettings, speech, watches, appNotes, context, check, consent, onlyMe, own, talkHere, setTurnChat: (id) => { turnChat = id; }, enabled, startServer, normaliseUrl };
 }
 
-module.exports = { createConnectors, normaliseUrl, TOOLS };
+module.exports = { createConnectors, normaliseUrl, TOOLS, BrowserConnector };
