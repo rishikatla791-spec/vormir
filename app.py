@@ -18258,6 +18258,8 @@ AGY_CONNECTOR_NOTE = (
     "check day, am or pm and zone before you say it is done. 3: desktop_read and desktop_act, or browser_read and "
     "browser_click, when you can't know what a part is called. 4: desktop_screenshot and "
     "desktop_click, only when an app can't describe itself. "
+    "A website never needs Desktop: what has no name there (a chessboard, a map, a drawing) is pressed by its place, "
+    "with browser_run: look for a picture, then click with x and y or drag, then look again. "
     "Every call costs seconds and every step inside one costs almost nothing, so never send one "
     "step at a time when you know the next. When one desktop_run did everything the user asked "
     "and would be right again whenever they say the same, send it with learn: true. "
