@@ -647,7 +647,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   const READ_ONLY = "Not done: this request asked only to read WhatsApp, so no other tool runs in it. Give the user what was read; they can ask for more in a new message.";
   const readOnly = (place, name) => !place.own && consent.readOnly && name !== "whatsapp_read";
   const call = (place, name, args, chatId) => (readOnly(place, name) ? Promise.reject(new Error(READ_ONLY)) : !place.own && talkHere.answeringOther() ? Promise.reject(new Error(ANSWERING_OTHER)) : asHelios.run(true, () => (place.own ? inOwn(place, name, args, chatId) : place.hidden.has(name)
-    ? Promise.reject(new Error(`There is no ${name} here: it is only for tasks in Vormir's own Windows.`)) : callTool(place, name, args))));
+    ? Promise.reject(new Error(`There is no ${name} here: it is only for tasks in Vormir's own Windows.`)) : desktop.hands.inOneCall(() => callTool(place, name, args)))));
   async function inOwn(place, name, args, chatId) {
     if (!own.mayUse(chatId)) throw new Error("This task is over or was stopped, so nothing more is done in Vormir's own Windows. Stop here.");
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);

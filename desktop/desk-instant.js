@@ -28,7 +28,7 @@ const FETCH_MS = 6000;
 const TOP = 5;
 const VIDEO = /"videoRenderer":\{"videoId":"([\w-]{11})"/;
 // The user stopped it, or the answer is already clear: nothing here for Helios to work out.
-const STOPPED = /stopped or paused|pressed Stop|said no to|is paused \(|connector is off|moved the mouse/i;
+const STOPPED = /stopped or paused|pressed Stop|said no to|is paused \(|connector is off|handed control back/i;
 const PLAIN = /^(?:Nothing (?:from .+ )?is playing|This PC has no|This display|.+ isn't open\.$|.+ has \d+ windows open)/;
 // Only when the user types it: a page or a message could talk Helios into these.
 const USERS_ONLY = new Set(["install", "update_app", "power", "sleep", "screen_off", "project", "force_close", "zip", "unzip", "tidy", "untidy"]);
@@ -125,7 +125,7 @@ class Instant {
         if (planned && idle) { done.push("What comes after that can only be tried once it is done."); break; }
         // After something was sent, or may have been, Helios must not get the request: it could send it again.
         const sent = err.sent || steps.slice(0, i).some((s) => (s.do === "whatsapp" && s.text) || (s.do === "press" && SENDS.test(s.name)));
-        const ended = STOPPED.test(why) ? "Stopped." : PLAIN.test(why) || sent ? why : null;
+        const ended = STOPPED.test(why) ? "Stopped." : PLAIN.test(why) || sent ? (err.notDone ? "You were using the PC, so I stopped before the rest." : why) : null;
         if (!ended) return { handled: false, note: `${done.length ? `Already done: ${done.join(" ")} ` : ""}This part didn't work (${step.do}): ${why}` };
         done.push(ended);
         break;

@@ -306,7 +306,7 @@ class OwnDesk extends EventEmitter {
     if (this.doing.overheard || !wantsMine(words.join("\n"))) throw new Error("The user's own words didn't ask for their own Windows, so do the task here. If you aren't sure, ask them.");
     this.doing = { ...this.doing, handed: true };
     this.mine({ text: words.join("\n") });
-    return "Vormir started it in a new chat on the user's own desktop, where it works with their mouse and keyboard. Tell them so in one sentence, and that moving the mouse pauses it. Do nothing more here.";
+    return "Vormir started it in a new chat on the user's own desktop, where it works with their mouse and keyboard. Tell them so in one sentence, and that it waits while they use the mouse or keyboard and then carries on. Do nothing more here.";
   }
 
   /** The chat that is open there (desk-whatsapp-window.js). */

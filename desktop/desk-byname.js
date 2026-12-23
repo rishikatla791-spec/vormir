@@ -19,8 +19,8 @@ const WAIT_MS = 5000;                  // how long a part may take to appear
 const MAX_WAIT_MS = 20000;
 const CHECK_MS = 1200;                 // how long a box or switch may take to show its new state
 const POLL_MS = 70;
-// Refused before anything was touched: a mode, or a press only the user can allow.
-const heldUp = (err) => !!(err.consent || err.planned || err.guide || err.quiet);
+// Refused before anything was touched: a mode, a press only the user can allow, or the user was using that app.
+const heldUp = (err) => !!(err.consent || err.planned || err.guide || err.quiet || err.notDone);
 const SHAPES = new Set(["point", "circle", "box", "arrow"]);
 const CLIPPED = 155;                   // a read shows a box's first 160 characters
 

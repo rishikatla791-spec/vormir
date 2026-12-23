@@ -3,7 +3,7 @@
      space    Ready        switched on, waiting for the user; Listening, with a ring that follows the voice
      mind     Thinking     answering, between steps
      soul     Acting       doing a step on the screen
-     power    Paused       the user took the mouse (or a step waits for their OK)
+     power    Paused       the user took the mouse (or a step waits for their OK, or for them to finish)
      time     Completed    just finished
      reality  Terminated   just stopped
 
@@ -20,7 +20,7 @@ const LABELS = Object.freeze({
 });
 
 /**
- * @param {{ enabled: boolean, halted: boolean, paused: string|null, waiting: string|null, acting: string|null,
+ * @param {{ enabled: boolean, halted: boolean, paused: string|null, waiting: string|null, holding?: string, acting: string|null,
  *   thinking: boolean, listening?: boolean, flash: { state: string, until: number }|null }} s
  * @param {number} now
  * @returns {"off"|"ready"|"listening"|"thinking"|"acting"|"paused"|"completed"|"terminated"}
@@ -29,7 +29,7 @@ function stoneState(s, now) {
   if (!s.enabled) return "off";
   const flash = s.flash && now < s.flash.until ? s.flash.state : null;
   if (flash === "terminated" || (s.halted && s.thinking)) return "terminated";
-  if (s.paused || s.waiting) return "paused";
+  if (s.paused || s.waiting || s.holding) return "paused";
   if (s.listening) return "listening";
   if (s.acting) return "acting";
   if (s.thinking) return "thinking";

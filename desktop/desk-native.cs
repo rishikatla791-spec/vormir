@@ -43,6 +43,8 @@ public static class VxDesk
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint size, time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     delegate IntPtr HookProc(int code, IntPtr what, IntPtr info);
     [StructLayout(LayoutKind.Sequential)] struct KBDLLHOOKSTRUCT { public uint vk, scan, flags, time; public IntPtr extra; }
     [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint message; public IntPtr w, l; public uint time; public POINT p; }
@@ -149,7 +151,8 @@ public static class VxDesk
     /* ------------------------------------------------------------- keys the app waits for
        Windows tells an app when its shortcut goes down, not when it is let go, and Esc has to stay every app's own key.
        So a thread looks, 60 times a second, whether the talk keys are still down and whether Esc was pressed twice. It
-       looks at no other key and keeps nothing. What it sees goes out as {"event": "talk_up"} or {"event": "esc_twice"}. */
+       looks at no other key and keeps nothing. What it sees goes out as {"event": "talk_up"} or {"event": "esc_twice"}.
+       The same look notices the user's own hands (LookAtHands), so that Helios can wait for them. */
     const int LOOK_MS = 16, TWICE_MS = 1000, OWN_ESC_MS = 500;
     static readonly object OutLock = new object();
     static StreamWriter Out;
@@ -161,8 +164,70 @@ public static class VxDesk
     static object WatchKeys(string talk)
     {
         talkKeys = Combo(talk).ToArray();
-        if (looking == null) { looking = new Thread(LookAtKeys) { IsBackground = true }; looking.Start(); }
+        StartLooking();
         return new D { { "watching", true } };
+    }
+    static void StartLooking()
+    {
+        if (looking == null) { looking = new Thread(LookAtKeys) { IsBackground = true }; looking.Start(); }
+    }
+
+    /* When the user last moved, clicked or typed, and in which program they clicked or typed: never which key. Windows
+       says when the last input was; Helios's own (ownInput) is left out. Input that left the pointer where it was, or
+       came with a mouse button down, is a click, a key or the wheel. */
+    const int OWN_INPUT_MS = 150, MAX_USED = 64;
+    static volatile int ownInput, ownMouse;
+    static uint lastInput; static POINT lastAt; static bool handsKnown;
+    static int handsAt; static bool handsSeen;
+    static readonly Dictionary<uint, int> usedAt = new Dictionary<uint, int>();       // program -> when
+    static readonly Dictionary<uint, int> overAt = new Dictionary<uint, int>();       // the same for the one under the pointer: a key, or the wheel there
+    static void Own(bool mouse) { ownInput = Environment.TickCount; if (mouse) ownMouse = ownInput; }
+    static uint ProgramOf(IntPtr h)
+    {
+        uint pid = 0;
+        IntPtr root = h == IntPtr.Zero ? h : GetAncestor(h, 2);
+        if (root != IntPtr.Zero) GetWindowThreadProcessId(root, out pid);
+        return pid;
+    }
+    static void Mark(Dictionary<uint, int> at, uint pid, int now)
+    {
+        if (pid == 0) return;
+        if (at.Count >= MAX_USED && !at.ContainsKey(pid)) at.Clear();
+        at[pid] = now;
+    }
+    static void LookAtHands(int now)
+    {
+        var info = new LASTINPUTINFO { size = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+        POINT p;
+        if (!GetLastInputInfo(ref info) || !GetCursorPos(out p)) return;
+        bool button = Down(0x01) || Down(0x02) || Down(0x04), fresh = info.time != lastInput, moved = p.X != lastAt.X || p.Y != lastAt.Y;
+        bool known = handsKnown;
+        lastInput = info.time; lastAt = p; handsKnown = true;
+        // While Helios types, the mouse is still the user's.
+        bool ours = unchecked(now - ownMouse) <= OWN_INPUT_MS;
+        fresh = fresh && !ours && unchecked(now - ownInput) > OWN_INPUT_MS; moved = moved && !ours; button = button && !ours;
+        if (!known || !(fresh || moved || button)) return;
+        lock (usedAt)
+        {
+            handsAt = now; handsSeen = true;
+            if (button) { Mark(usedAt, ProgramOf(WindowFromPoint(p)), now); return; }
+            if (moved) return;
+            Mark(usedAt, ProgramOf(GetForegroundWindow()), now);
+            Mark(overAt, ProgramOf(WindowFromPoint(p)), now);
+        }
+    }
+    static object Cursor()
+    {
+        StartLooking();
+        POINT p; GetCursorPos(out p);
+        int now = Environment.TickCount;
+        lock (usedAt)
+        {
+            D used = new D(), over = new D();
+            foreach (var u in usedAt) used[u.Key.ToString()] = Math.Max(0, unchecked(now - u.Value));
+            foreach (var u in overAt) over[u.Key.ToString()] = Math.Max(0, unchecked(now - u.Value));
+            return new D { { "x", p.X }, { "y", p.Y }, { "idle", handsSeen ? Math.Max(0, unchecked(now - handsAt)) : -1 }, { "used", used }, { "over", over } };
+        }
     }
     static bool Down(ushort vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
     static void Tell(string name) { lock (OutLock) Out.WriteLine("{\"event\":\"" + name + "\"}"); }
@@ -174,6 +239,7 @@ public static class VxDesk
             Thread.Sleep(LOOK_MS);
             bool esc = Down(0x1B);
             int now = Environment.TickCount;
+            try { LookAtHands(now); } catch (Exception) { /* a window that just closed: the next look is in 16 ms */ }
             if (esc && !was && unchecked(now - ownEsc) > OWN_ESC_MS)
             {
                 if (once && unchecked(now - first) <= TWICE_MS) { once = false; Tell("esc_twice"); }
@@ -250,7 +316,7 @@ public static class VxDesk
             case "take_key": return TakeKey(Int(a, "on", 1) == 1);
             case "talk": talking = talkKeys.All(Down); return new D { { "held", talking } };
             case "displays": return Displays();
-            case "cursor": { POINT p; GetCursorPos(out p); return new D { { "x", p.X }, { "y", p.Y } }; }
+            case "cursor": return Cursor();
             case "screenshot": return Screenshot(a);
             case "click": return Click(Int(a, "x"), Int(a, "y"), Str(a, "button", "left"), Int(a, "count", 1), Int(a, "glide", 0));
             case "move": Glide(Int(a, "x"), Int(a, "y"), Int(a, "glide", 0)); return new D { { "moved", true } };
@@ -470,7 +536,10 @@ public static class VxDesk
     static void Send(params INPUT[] events)
     {
         if (events.Length == 0) return;
+        bool mouse = events.Any(e => e.type == INPUT_MOUSE);
+        Own(mouse);
         uint sent = SendInput((uint)events.Length, events, Marshal.SizeOf(typeof(INPUT)));
+        Own(mouse);
         if (sent != events.Length) throw new InvalidOperationException("Windows refused the input (another app may be running as administrator).");
     }
 
@@ -482,9 +551,11 @@ public static class VxDesk
         for (int i = 1; i < steps; i++)
         {
             double t = (double)i / steps, e = 1 - Math.Pow(1 - t, 3);
+            Own(true);
             SetCursorPos((int)Math.Round(p.X + (x - p.X) * e), (int)Math.Round(p.Y + (y - p.Y) * e));
             Thread.Sleep(10);
         }
+        Own(true);
         if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not move the pointer.");
     }
 
@@ -578,6 +649,9 @@ public static class VxDesk
         return new D { { "pressed", combo }, { "times", repeat } };
     }
 
+    static readonly HashSet<string> Shell = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "explorer.exe", "searchhost.exe", "searchapp.exe", "searchui.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe" };
+    static bool IsShell(uint pid) { return pid != 0 && Shell.Contains(AppOf(pid)[0]); }
+
     static object TypeText(string text)
     {
         // A Notepad that just opened has no box yet: wait for it, as keys sent there get lost and mixed up.
@@ -598,8 +672,14 @@ public static class VxDesk
             events.Add(new INPUT { type = INPUT_KEYBOARD, u = new INPUTUNION { ki = new KEYBDINPUT { scan = c, flags = UNICODE, extra = MARK } } });
             events.Add(new INPUT { type = INPUT_KEYBOARD, u = new INPUTUNION { ki = new KEYBDINPUT { scan = c, flags = UNICODE | KEYUP, extra = MARK } } });
         }
+        // The user may go to another app meanwhile: the rest must not land there.
+        uint into = ProgramOf(GetForegroundWindow());
         for (int i = 0; i < events.Count; i += 40)
         {
+            uint front = ProgramOf(GetForegroundWindow());
+            // The Start menu hands over to Search at the first letters: still where it was meant to go.
+            if (front != into && IsShell(front) && IsShell(into)) into = front;
+            if (into != 0 && front != 0 && front != into) throw new InvalidOperationException("Another app came to the front while typing, so only about the first " + i / 2 + " of " + text.Length + " characters were typed. Look at the box before going on, and don't type it all again.");
             Send(events.Skip(i).Take(40).ToArray());
             Thread.Sleep(8);
         }

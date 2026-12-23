@@ -3,8 +3,8 @@
    The title bar's Desktop button switches it on with full access (policy.withFullAccess):
    no questions, every app except the hidden ones. Every step goes the same way (step()):
      1. Desktop must be on, not stopped and not paused.
-     2. If the user moved the mouse away while Helios was working, Helios stops
-        and hands it back (paused until they resume or ask for something new).
+     2. While the user uses the mouse or keyboard themself, Helios waits, and
+        carries on when they are done (desk-hands.js).
      3. The per-app rules (desk-policy.js): hidden apps are never seen, Vormir's
         own windows never used.
      4. The pointer is shown moving to it (desk-overlay.js), then it is done
@@ -24,6 +24,7 @@ const { Painter } = require("./desk-paint");
 const { ByName } = require("./desk-byname");
 const { WAYS, heldBack } = require("./desk-ways");
 const { asHelios } = require("./desk-consent");
+const { UserHands } = require("./desk-hands");
 
 const IDLE_AFTER_MS = 3500;
 const GLIDE_MS = 110;                // how long the pointer glides to a click: quick, but still visible
@@ -88,6 +89,7 @@ class DesktopConnector {
     this.stepEpoch = null;             // the epoch the running step started in
     this.dragging = false;
     this.lastPointer = null;           // where Helios left the pointer, and when
+    this.hands = new UserHands(this);  // the user's own mouse and keyboard
     this.lastStepAt = 0;
     this.items = new Map();            // element id -> what desktop_read found
     this.itemsWindow = null;
@@ -126,8 +128,8 @@ class DesktopConnector {
     const acting = this.acting || (this.painter.busy ? `Draw in Paint${this.painter.layer ? `: ${this.painter.layer}` : ""}` : null);
     const s = {
       enabled: this.enabled, paused: this.paused, halted: this.halted, acting, waiting: this.waiting,
-      thinking: this.thinking, voice: this.voice, listening: !!this.voice && !this.voice.handsFree && !["off", "hearing"].includes(this.voice.phase), flash: this.flash, line: this.line, shortcut: this.shortcut, talkKey: this.talkKey, way: this.way, only: this.only && this.only.name,
-      active: this.enabled && (!!acting || !!this.waiting || Date.now() - this.lastStepAt < IDLE_AFTER_MS),
+      holding: this.hands.holding, thinking: this.thinking, voice: this.voice, listening: !!this.voice && !this.voice.handsFree && !["off", "hearing"].includes(this.voice.phase), flash: this.flash, line: this.line, shortcut: this.shortcut, talkKey: this.talkKey, way: this.way, only: this.only && this.only.name,
+      active: this.enabled && (!!acting || !!this.waiting || !!this.hands.holding || Date.now() - this.lastStepAt < IDLE_AFTER_MS),
     };
     return { ...s, state: stoneState(s, Date.now()) };
   }
@@ -151,6 +153,7 @@ class DesktopConnector {
     this.enabled = next;
     this.paused = null;
     this.lastPointer = null;
+    this.hands.reset();
     this.thinking = false;
     this.flash = null;
     this.line = "";
@@ -191,6 +194,7 @@ class DesktopConnector {
     this._clearHalt();
     this.paused = null;
     this.lastPointer = null;           // they moved the mouse to write it: not a takeover
+    if (this.thinking) this.hands.settled(); else this.hands.reset();
     this.flash = null;
     this.line = "";
     this.failing = { text: "", times: 0 };
@@ -255,6 +259,7 @@ class DesktopConnector {
     if (!this.enabled) return;
     if (this.painter.hands && !this.painter.busy) {
       this.lastPointer = null;         // the drawing moved the mouse, not the user
+      this.hands.drew();
       this.lastStepAt = Date.now();
       const how = this.painter.result || "";
       this._record({ kind: "paint", text: "Draw in Paint", app: "Paint", status: how.startsWith("DONE") ? "done" : "stopped", detail: clip(how, 200) });
@@ -295,9 +300,11 @@ class DesktopConnector {
   }
 
   resume() {
+    if (this.enabled && this.hands.resume()) return this.snapshot();   // a step waits for their hands: now it needn't
     if (!this.enabled || !this.paused) return this.snapshot();
     this.paused = null;
     this.lastPointer = null;
+    this.hands.reset();
     this._record({ kind: "session", text: "Resumed", status: "info" });
     this.emitState();
     return this.snapshot();
@@ -346,16 +353,6 @@ class DesktopConnector {
     if (this.paused) throw new Error(`Desktop is paused (${this.paused}). Tell the user, and wait for them to press Resume on the bar.`);
   }
 
-  async _checkTakeover() {
-    if (!this.lastPointer || this.alone) return;
-    const now = await this._h("cursor").catch(() => null);
-    if (policy.userTookOver(this.lastPointer, now, Date.now())) {
-      this.lastPointer = null;
-      this.pause("you moved the mouse");
-      throw new Error("The user moved the mouse, so Desktop paused and handed control back. Stop here, say what you were doing, and wait for them to press Resume.");
-    }
-  }
-
   _levelError(level, win) {
     const app = (win && win.appName) || "that app";
     if (level === "self") return new Error("That is Vormir's own window. Helios can't click or type in Vormir; ask the user to do it.");
@@ -366,7 +363,8 @@ class DesktopConnector {
 
   /**
    * Run one step. spec: { kind, input, approve (changes something without input), target: async () => ({ win, label, near }),
-   *   details: {...for describe/approval}, show: (t) => void, perform: async (t) => result, after: (t, r) => void }
+   *   details: {...for describe/approval}, show: (t) => void, perform: async (t) => result, after: (t, r) => void,
+   *   about: () => the window a step with input is about, looks: (t) => what a step without it looked at (desk-hands.js) }
    */
   step(spec) {
     const helios = asHelios.getStore() === true;
@@ -380,8 +378,10 @@ class DesktopConnector {
       if (spec.input && this.painter.busy) {
         throw new Error("A drawing is under way in Paint and has the mouse. Call desktop_paint with action status until it is done, or with action stop to end it.");
       }
-      if (spec.input) await this._checkTakeover();
+      if (spec.input) await this.hands.before(spec);
+      const begun = Date.now();
       const t = (await spec.target()) || {};
+      if (spec.input) await this.hands.sure(spec, t.win);
       const level = this.levelOf(t.win);
       if (spec.input ? !policy.canUse(level) : !policy.canSee(level)) {
         const err = this._levelError(level, t.win);
@@ -421,6 +421,8 @@ class DesktopConnector {
         this._alive(epoch);
         // The pointer moved to the card and back: don't take that for the user taking over.
         this.lastPointer = null;
+        this.hands.settled();
+        if (spec.input) await this.hands.sure(spec, t.win);
         // The card may have taken the focus: give it back before typing or pressing keys.
         if ((spec.kind === "type" || spec.kind === "key") && t.win && t.win.handle) {
           await this._h("window", { handle: t.win.handle, action: "focus" }).catch(() => {});
@@ -438,6 +440,8 @@ class DesktopConnector {
         try { result = await spec.perform(t); } finally { if (asked && helios) this.consent.after(asked); }
         if (theirs && theirs.handle) await this._giveBack(theirs.handle);
         if (spec.after) spec.after(t, result);
+        if (spec.input && !this.alone && this.way === "drive") await this.hands.worked((result && result.window) || t.win, begun);
+        else if (!spec.input && !this.alone && spec.looks) await this.hands.looked(spec.looks(t).win, begun, spec.looks(t));
         this._record({ kind: spec.kind, text, app: t.win && t.win.appName, status: "done", at: t.near });
         if (spec.input) this.failing = { text: "", times: 0 };
         return result;
@@ -499,6 +503,8 @@ class DesktopConnector {
     w = await this._at(pt);
     return w;
   }
+  /** The window the last screenshot is of, or that was in front in it: what a place in it is about. */
+  _shotWindow() { return this.lastShot ? this.lastShot.win : null; }
   // The bar may lie over the point: let the click through it.
   _at(pt) { this.hud.clearPath(pt.x, pt.y); return this._h("at", pt); }
 
@@ -506,15 +512,17 @@ class DesktopConnector {
   async screenshot({ display, window_handle: windowHandle, region } = {}, { max = 1600, quality = 78 } = {}) {
     const part = region ? this._region(region) : null;       // a close-up is of the screen
     const handle = part ? null : windowHandle;
+    let front = null;                 // in front when the picture was taken
     return this.step({
-      kind: "screenshot", input: false,
+      kind: "screenshot", input: false, looks: (t) => ({ win: t.win || front, named: !!handle, whole: !handle }),
       target: async () => (handle ? { win: await this._window(handle) } : {}),
-      perform: async () => {
+      perform: async (t) => {
+        if (!handle) front = await this._foreground().catch(() => null);
         const shot = await this._h("screenshot", {
           display: Number.isInteger(display) ? display : -1, handle: handle ? Number(handle) : 0,
           ...(part ? { region: part } : {}), max, quality, hide: await this._hidden(), self: [...this.selfPids()].filter(Number.isInteger),
         });
-        this.lastShot = { width: shot.width, height: shot.height, scale: shot.scale, origin: shot.origin, handle: handle ? Number(handle) : 0 };
+        this.lastShot = { width: shot.width, height: shot.height, scale: shot.scale, origin: shot.origin, handle: handle ? Number(handle) : 0, win: t.win || front };
         return shot;
       },
     });
@@ -538,7 +546,7 @@ class DesktopConnector {
 
   async read({ window_handle: handle, find } = {}) {
     return this.step({
-      kind: "read", input: false,
+      kind: "read", input: false, looks: (t) => ({ win: t.win, named: !!handle }),
       target: async () => {
         const win = handle ? await this._window(handle) : await this._foreground();
         return { win, near: win.bounds ? center(win.bounds) : undefined };
@@ -559,7 +567,7 @@ class DesktopConnector {
     const pt = center(item.bounds);
     const kindOf = { click: "left", double_click: "double", right_click: "right" };
     return this.step({
-      kind: "act", input: true, details: { action, text },
+      kind: "act", input: true, about: () => this.itemsWindow, details: { action, text },
       target: async () => ({ win: this.itemsWindow, label: item.name || item.role, named: item.name || "", role: item.role, near: pt }),
       show: () => this.hud.effect({ type: "pointer", x: pt[0], y: pt[1], kind: kindOf[action] || "move", ms: GLIDE_MS }),
       perform: async () => {
@@ -576,7 +584,7 @@ class DesktopConnector {
     const btn = ["left", "right", "middle"].includes(button) ? button : "left";
     const count = Math.max(1, Math.min(Number(clicks) || 1, 3));
     return this.step({
-      kind: "click", input: true, details: { button: btn, count },
+      kind: "click", input: true, about: () => this._shotWindow(), details: { button: btn, count },
       target: async () => { const w = await this._landing(pt); return { win: w, label: w.element && w.element.name, role: w.element && w.element.role, near: [pt.x, pt.y] }; },
       show: () => this.hud.effect({ type: "pointer", x: pt.x, y: pt.y, kind: count === 2 ? "double" : btn === "right" ? "right" : "left", ms: GLIDE_MS }),
       perform: async () => {
@@ -591,7 +599,7 @@ class DesktopConnector {
   async clickHere({ button = "left", clicks = 1 } = {}) {
     let at = null;
     return this.step({
-      kind: "click", input: true, details: { button, count: clicks },
+      kind: "click", input: true, here: true, details: { button, count: clicks },
       target: async () => { at = await this._h("cursor"); const w = await this._at(at); return { win: w, label: w.element && w.element.name, near: [at.x, at.y] }; },
       perform: () => this._h("click", { x: at.x, y: at.y, button, count: clicks, glide: 0 }),
     });
@@ -620,7 +628,7 @@ class DesktopConnector {
     const a = policy.toScreen(this.lastShot, from_x, from_y);
     const b = policy.toScreen(this.lastShot, to_x, to_y);
     return this.step({
-      kind: "drag", input: true,
+      kind: "drag", input: true, about: () => this._shotWindow(),
       // Where it is let go matters too: on the Recycle Bin, that deletes it.
       target: async () => { const w = await this._landing(a), to = await this._at(b).catch(() => null); return { win: w, label: w.element && w.element.name, drop: to ? `${(to.element && to.element.name) || ""} ${to.title || ""}` : "", near: [a.x, a.y] }; },
       show: () => { this.hud.clearPath(b.x, b.y); this.hud.effect({ type: "drag", x1: a.x, y1: a.y, x2: b.x, y2: b.y }); },
@@ -639,7 +647,7 @@ class DesktopConnector {
     const dir = ["up", "down", "left", "right"].includes(direction) ? direction : "down";
     const pt = x !== undefined && y !== undefined ? policy.toScreen(this.lastShot, x, y) : null;
     return this.step({
-      kind: "scroll", input: true, details: { direction: dir },
+      kind: "scroll", input: true, about: () => (pt ? this._shotWindow() : this.hands.at), details: { direction: dir },
       target: async () => {
         const w = pt ? await this._landing(pt) : await this._foreground();
         return { win: w, near: pt ? [pt.x, pt.y] : (w.bounds ? center(w.bounds) : undefined) };
@@ -734,7 +742,7 @@ class DesktopConnector {
           }
           if (fg && fg.handle && fg.title && (!before || String(fg.handle) !== String(before.handle))) break;
         }
-        return { ...r, shown: !!matches(fg), window: fg && fg.handle ? { handle: fg.handle, app: fg.appName, title: fg.title } : null };
+        return { ...r, shown: !!matches(fg), window: fg && fg.handle ? { handle: fg.handle, app: fg.appName, title: fg.title, pid: fg.pid } : null };
       },
     });
   }

@@ -207,9 +207,9 @@ class DeskBar {
   state(s) {
     if (s.state === "off") return;     // hide() says goodbye itself
     this.last = {
-      state: s.state, stone: FILES[s.state], label: LABELS[s.state], acting: s.acting || "",
-      line: s.paused ? `Paused: ${s.paused}` : s.line || "",
-      busy: s.state === "thinking" || s.state === "acting", voice: s.voice || null, way: s.only ? `Only ${s.only}` : s.way && s.way !== "drive" ? WAYS[s.way].label : "", talkKey: s.talkKey || "", shortcut: s.shortcut || "", bye: s.bye === true,
+      state: s.state, stone: FILES[s.state], label: s.holding ? "Waiting" : LABELS[s.state], acting: s.acting || "",
+      line: s.paused ? `Paused: ${s.paused}` : s.holding || s.line || "",
+      busy: s.state === "thinking" || s.state === "acting" || !!s.holding, voice: s.voice || null, way: s.only ? `Only ${s.only}` : s.way && s.way !== "drive" ? WAYS[s.way].label : "", talkKey: s.talkKey || "", shortcut: s.shortcut || "", bye: s.bye === true,
     };
     this._sync();
   }
