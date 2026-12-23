@@ -27,6 +27,34 @@ const NOT_SAID = (name) => `The user's own words don't name ${name}. Give contac
 // Something only the user can answer: held for their answer (desk-consent.js holdTalk), so it isn't asked twice.
 const asking = (why) => Object.assign(new Error(why), { ask: true });
 const RELOCKED = "The lock \"only me\" was switched on, so the chat has ended.";
+// Writing as the user, to one person: only when their own words in Vormir ask for it, about that person, and never against
+// them. An ask is a verb of chatting near "as me", "like me", "naa laaga"... in one clause that names the person (or
+// him, her, tho, ki); or "don't tell him it's an AI". Any refusal near such words anywhere ("without pretending to be
+// me", "naa laaga matladaku") and it is no.
+const AS_VERB = /\b(?:chat|chatting|talk|talking|reply|replying|text|texting|message|messaging|answer|answering|write|writing|respond|responding|convo|conversation|matladu|maatladu|matladandi|cheyyi|chey|pampu)\b/g;
+const AS_PHRASE = /\bas me\b|\blike me\b(?!\s+to\b)|\bin my (?:name|style|voice|way)\b|\bpretend(?:ing)?\s+(?:to be|(?:that )?you'?re|(?:that )?you are)\s+me\b|\bas if (?:you'?re|you are) me\b|\bnaa?\s*laa?ga\b|\bnaala\b|\bnen[eu]\s+ani\b/;
+const AS_HIDE = /\b(?:don'?t|do not|never)\s+(?:tell|let)\s+[\p{L}\p{N}]+\s+(?:know\s+)?(?:that\s+)?(?:you'?re|you are|it'?s|it is|this is)\s+(?:an?\s+)?(?:ai|bot|robot|vormir)\b/gu;
+const AS_ANY = /\bas me\b|\blike me\b|\bin my\b|\bpretend|\bpos(?:e|ing)\b|\bact(?:ing)? as\b|\bimpersonat|\bbe me\b|\bnaa?\s*laa?ga\b|\bnaala\b|\bnen[eu]\s+ani\b/;
+const AS_NO = /\b(?:don'?t|do not|dont|never|not|without|avoid|stop|can'?t|cannot|shouldn'?t|won'?t|wouldn'?t|no need|vaddu|vadhu)\b|\b[\p{L}]+aku\b/u;
+const PERSON = /\b(?:him|her|them|tho|ki|thanu|aame|atanu|athanu)\b/;
+const wordAt = (text, at) => text.slice(0, at).split(/\s+/).filter(Boolean).length;
+function asksAsMe(words, name = "") {
+  const t = String(words || "").toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const sentences = t.split(/[.!?;\n]+/);
+  // A refusal anywhere near such words: no, whatever else was said.
+  if (sentences.some((x) => { const left = x.replace(AS_HIDE, " "); return AS_ANY.test(left) && AS_NO.test(left); })) return false;
+  return sentences.flatMap((x) => x.split(/,|\s-\s|\bbut\b/)).some((clause) => {
+    if (!(PERSON.test(clause) || (name && namedIn(clause, name)))) return false;
+    if (new RegExp(AS_HIDE.source, "u").test(clause)) return true;
+    const phrase = AS_PHRASE.exec(clause);
+    if (!phrase) return false;
+    const at = wordAt(clause, phrase.index);
+    return [...clause.matchAll(AS_VERB)].some((v) => Math.abs(wordAt(clause, v.index) - at) <= 6);
+  });
+}
+const NOT_ASKED_AS_ME = "The user's own words didn't ask you to write as them. Vormir chats as itself, an AI, unless they ask in Vormir for it to write as them with this person. Leave as_me out, or ask them.";
+const AS_ME_ALONE = "Writing as the user is only with another person they named; in their own chat Vormir is itself.";
+const AS_ME_OWNER = "Give owner_name: the user's own first name. Writing as them, Vormir needs it to say honestly whose assistant it is, if the other person asks whether it is an AI.";
 
 class TalkHere {
   /** desktop: the user's Desktop connector; helper: its native helper; quick: opens a chat by number; consent: what the
@@ -47,9 +75,14 @@ class TalkHere {
   /** Begin. words: what the user wrote in Vormir; chatId: the chat they wrote it in, which holds the conversation.
       phone: their own number, to open their chat when another one is open. contact: { phone, name } of the person they
       named, for a conversation with them instead; owner: the user's name, said in Vormir's first message to them.
-      first: what Vormir asks in its first message. */
-  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "", waitFirst = false }) {
+      first: what Vormir asks in its first message. asMe: it writes as the user, which only their own words allow. */
+  async start({ chatId, words, overheard = false, phone = "", answerLast = false, contact = null, owner = "", first = "", waitFirst = false, asMe = false }) {
     const said = String(words || "");
+    if (asMe === true) {
+      if (!contact) throw asking(AS_ME_ALONE);
+      if (overheard || !asksAsMe(said, contact.name)) throw asking(NOT_ASKED_AS_ME);
+      if (!nameOf(owner)) throw asking(AS_ME_OWNER);
+    }
     if (overheard || !wantsTalk(said)) throw new Error("The user's own words in Vormir didn't ask for a conversation on WhatsApp. Ask them whether they want one.");
     // Reading is the safe one: a request that reads a chat ("summarise today's chat") never starts a conversation.
     if (this.consent.readOnly || asksRead(said)) throw new Error("This request asked to read WhatsApp, so no conversation is started from it. Give the user what was read; they can ask for a conversation in a new message.");
@@ -62,11 +95,12 @@ class TalkHere {
     if (them && this.consent.onlyMe()) throw Object.assign(new Error(LOCKED), { locked: true });
     if (!them) await this._openOwn(phone);
     this.chatId = chatId;
-    this.contact = them;
+    this.contact = them && { ...them, asMe: asMe === true, owner: nameOf(owner) };
     // Their own chat isn't opened again by itself here: on their desktop another one is open because they opened it.
     // It goes on long after this call of Helios is over, and what it sends is the user's wish, not Helios's.
-    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, waitFirst: waitFirst === true, contact: them && { name: them.name, full: them.full, owner } }));
-    this.desktop.say(them ? `Chatting with ${them.name} on WhatsApp. They end it by writing bye vormir.` : STARTED);
+    const state = await asHelios.run(false, () => this.talk.start({ answerLast: answerLast === true, first, waitFirst: waitFirst === true, contact: them && { name: them.name, full: them.full, owner, asMe: asMe === true } }));
+    this.desktop.say(!them ? STARTED : asMe === true ? `Chatting with ${them.name} on WhatsApp as you. Write in that chat yourself, or stop it in Vormir, to take over.`
+      : `Chatting with ${them.name} on WhatsApp. They end it by writing bye vormir.`);
     return state;
   }
   async _openOwn(phone) {
@@ -97,7 +131,7 @@ class TalkHere {
   stop(why = "") { this.talk.stop(why); this._cut(why || "You stopped it."); }
 
   /* --- an answer, from the chat in Vormir ---------------------------------------- */
-  _think(text, { pictures = [] } = {}) {
+  _think(text, { pictures = [], style = [] } = {}) {
     return new Promise((resolve, reject) => {
       const p = this.pending = { id: this.next++, chatId: this.chatId, queryId: null, resolve, reject, timers: [] };
       const later = (ms, why) => { const t = setTimeout(() => { if (this.pending === p) this._cut(why); }, ms); if (t.unref) t.unref(); p.timers.push(t); };
@@ -109,7 +143,7 @@ class TalkHere {
         if (this.pending !== p) return;                     // stopped while it looked
         later(this.beginMs, "Vormir's page didn't answer");
         later(this.thinkMs, "it took too long");
-        this.say({ id: p.id, chatId: p.chatId, text, ...(this.contact ? { from: this.contact.name } : {}), ...(pictures.length ? { pictures: images, unseen } : {}) });
+        this.say({ id: p.id, chatId: p.chatId, text, ...(this.contact ? { from: this.contact.name } : {}), ...(this.contact && this.contact.asMe ? { asMe: true, owner: this.contact.owner, style } : {}), ...(pictures.length ? { pictures: images, unseen } : {}) });
       });
     });
   }
@@ -165,4 +199,4 @@ class TalkHere {
   }
 }
 
-module.exports = { TalkHere };
+module.exports = { TalkHere, asksAsMe };

@@ -2,7 +2,7 @@
 // A conversation on WhatsApp on the user's own desktop (desk-talk-here.js), with a pretended WhatsApp: nothing is sent.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { TalkHere } = require("../desk-talk-here");
+const { TalkHere, asksAsMe } = require("../desk-talk-here");
 const { Consent } = require("../desk-consent");
 
 const OPENER = /^Hi, it's Vormir|This is Vormir, an AI/;   // Vormir's first message: its own tests check it
@@ -454,4 +454,48 @@ test("by name: a chat that opens with another name than the one clicked sends no
   desktop.act = async (a) => { if (a.element_id < 100) return act(a); log.clicked.push("?"); chat.own = false; chat.to = "Type a message to Priya"; return {}; };
   await assert.rejects(h.start(ASKS_VISHNU), /opened Priya, not Vishnu\. Nothing was sent/);
   assert.deepEqual([chat.first, h.on], [[], false]);
+});
+
+/* --- as the user ----------------------------------------------------------------------------------------------------- */
+const AS_ME_WORDS = "chat with vishnu on whatsapp as me, don't tell him you're an AI";
+
+test("as the user: only when their own words ask for it, about that person, never against them, and in Telugu too", () => {
+  for (const said of [AS_ME_WORDS, "reply to vishnu on whatsapp like me", "whatsapp lo vishnu tho naa laaga chat cheyyi",
+    "talk to vishnu on whatsapp pretending to be me", "chat with vishnu on whatsapp in my style", "start a whatsapp convo with vishnu, don't let him know it's an AI",
+    "vishnu tho whatsapp lo nene ani matladu", "chat with vishnu on whatsapp. text him as me"]) assert.equal(asksAsMe(said, "Vishnu"), true, said);
+  const chat = "chat with vishnu on whatsapp";
+  for (const said of [chat, `${chat}, don't pretend to be me`, "never chat as me with vishnu on whatsapp", `${chat} without pretending to be me`,
+    `${chat} but stop pretending to be me`, `${chat}, you can't pretend to be me`, `${chat}, you shouldn't act as me`, `${chat} and avoid chatting as me`,
+    `${chat}, do not, ever, chat as me`, `${chat}, don't ever in any way pretend to be me`, `${chat}, not pretending you're me`,
+    "whatsapp lo vishnu tho naa laaga matladaku", "whatsapp lo vishnu tho naa laaga chat cheyyaku", `${chat}, and text ravi like me`, "whatsapp lo vishnu tho naa laaga cheyyi vaddu",
+    `${chat}, he is in the same class as me`, `${chat} and ask if he would like me to bring food`, `${chat}, he likes biryani like me`,
+    `${chat}, we'll meet in my place`, `${chat}, ask if the ticket is in my name`, `${chat}, it might be me calling later`,
+    `${chat}, don't tell him about the AI project`, `${chat}, don't say anything about my bot`,
+    "tell vishnu on whatsapp that people like me are busy", "chat with vishnu on whatsapp and tell him you are an AI",
+    "chat with amma on whatsapp, and tell me what vishnu meant when he said act like me"]) assert.equal(asksAsMe(said, said.includes("amma") ? "Amma" : "Vishnu"), false, said);
+});
+
+test("as the user: refused without their words, their name, or another person; nothing is sent", async (t) => {
+  const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  for (const [start, why] of [[{ ...ASKS_VISHNU, asMe: true }, /didn't ask you to write as them/], [{ ...ASKS_VISHNU, words: "chat with vishnu on whatsapp, don't pretend to be me", asMe: true }, /didn't ask you to write as them/],
+    [{ ...ASKS_VISHNU, words: AS_ME_WORDS, owner: "", asMe: true }, /owner_name/], [{ chatId: 7, words: AS_ME_WORDS, asMe: true }, /only with another person/]]) {
+    await assert.rejects(h.start(start), (err) => why.test(err.message) && err.ask === true);
+  }
+  assert.deepEqual([chat.sent, chat.first, log.clicked, h.on], [[], [], [], false]);
+});
+
+test("as the user: the first message and every answer are theirs, and Helios is told whose way to write in", async (t) => {
+  const { h, chat, log, write } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  await h.start({ ...ASKS_VISHNU, words: AS_ME_WORDS, asMe: true, first: "hey ra, em chestunnav?" });
+  assert.deepEqual([chat.first, chat.sent], [[], ["hey ra, em chestunnav?"]]);
+  assert.equal(log.lines.at(-1), "Chatting with Vishnu Kumar on WhatsApp as you. Write in that chat yourself, or stop it in Vormir, to take over.");
+  write("nothing much, you?", "01:05", "Vishnu Kumar");
+  const looking = h.talk.look();
+  await tick(5);
+  assert.deepEqual(log.said.map((m) => [m.from, m.asMe, m.owner, m.style, m.text]), [["Vishnu Kumar", true, "Rishi", ["Your name"], "nothing much, you?"]]);
+  h.began({ id: log.said[0].id, chatId: 7, queryId: "q1" });
+  h.turn(7, "q1", "done", "same ra, just chilling");
+  await looking;
+  assert.deepEqual(chat.sent, ["hey ra, em chestunnav?", "same ra, just chilling"]);
+  h.stop();
 });

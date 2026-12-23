@@ -2535,7 +2535,7 @@ async function startMineTask(text) {
 /* What the user wrote in their WhatsApp chat (desktop/desk-whatsapp.js), as a message in the chat that holds the
    conversation: a task's in Vormir's own Windows, or the one on this desktop where they asked for it. With that chat
    open it is followed like any reply. */
-async function sayFromWhatsApp(chatId, text, { from = "", pictures = [], unseen = 0 } = {}) {
+async function sayFromWhatsApp(chatId, text, { from = "", pictures = [], unseen = 0, asMe = false, owner = "", style = [] } = {}) {
   const here = state.chatId === chatId && !state.turn, ids = [];
   let lost = unseen;
   for (const [i, image] of pictures.entries()) {
@@ -2544,7 +2544,9 @@ async function sayFromWhatsApp(chatId, text, { from = "", pictures = [], unseen 
   const missing = lost ? `(They sent ${lost === 1 ? "a picture or voice message" : `${lost} pictures or voice messages`} that couldn't be shown to you.)` : "";
   const message = [text, missing].filter(Boolean).join("\n");
   // from: another person the user asked Vormir to chat with; left out, it is the user in their own chat.
-  return { chatId, queryId: await sendUnseen(chatId, { message, attachment_ids: ids, via: "whatsapp", ...(from ? { whatsapp_with: from } : {}) }, here) };
+  // asMe: written as the user to that person, in their way (app.py AGY_WHATSAPP_AS_USER_NOTE); only ever with a person.
+  const as = from && asMe === true ? { whatsapp_as: "user", whatsapp_owner: owner, whatsapp_style: Array.isArray(style) ? style : [] } : {};
+  return { chatId, queryId: await sendUnseen(chatId, { message, attachment_ids: ids, via: "whatsapp", ...(from ? { whatsapp_with: from } : {}), ...as }, here) };
 }
 /* A picture (JPEG, base64) as an attachment of the chat: its id. */
 async function attachPicture(chatId, image, name) {
