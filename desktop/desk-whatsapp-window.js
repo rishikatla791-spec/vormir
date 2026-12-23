@@ -127,6 +127,19 @@ class WhatsAppWindow {
     // The name goes only into the search box: not into a chat's message box, where it could be sent.
     const focused = this.searchBox(await this.desktop.read({ window_handle: handle }));
     if (!focused || !focused.focused) throw new Error("WhatsApp's search box didn't take the typing, so nothing was typed. Nothing was sent.");
+    // A name from before may still be in it (WhatsApp keeps it): emptied first, else the list it shows would already be
+    // what the search finds, and nothing would seem to change.
+    if ((focused.value || "").trim()) {
+      await this.inFront(handle);
+      await this.desktop.key({ keys: "ctrl+a" });
+      // Still the search box that has the keys, right before Backspace: never a message box with the user's draft.
+      const still = this.searchBox(await this.desktop.read({ window_handle: handle }));
+      if (!still || !still.focused) throw await done("WhatsApp's search box lost the typing, so nothing was typed. Nothing was sent.");
+      await this.inFront(handle);
+      await this.desktop.key({ keys: "backspace" });
+      const emptied = await this.until(async () => { const b = this.searchBox(await this.desktop.read({ window_handle: handle })); return b && b.focused && !(b.value || "").trim(); }, LOOK_MS);
+      if (!emptied) throw await done("WhatsApp's search box couldn't be emptied of what it held. Nothing was sent: try again in a moment.");
+    }
     // What the list shows before: what search finds has to be something else, not the list as it was.
     const listed = JSON.stringify(((await this.window().then((w) => w && this.helper.call("chat_rows", { handle: Number(w.handle) }, LOOK_MS)).catch(() => null)) || []).map((r) => r.texts));
     await this.inFront(handle);

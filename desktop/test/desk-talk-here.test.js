@@ -49,7 +49,7 @@ function here(t, { own = true, open = true, them = "", lock = true, people = [],
       if (id === 3) { (OPENER.test(chat.draft) ? chat.first : chat.sent).push(chat.draft); chat.messages = [...chat.messages, { from: "You", time: "01:02", media: false, text: chat.draft }]; chat.draft = ""; }
       return {};
     },
-    key: async ({ keys }) => { if (keys === "ctrl+a" && (chat.typing || chat.searching)) chat.selected = true; if (keys === "escape" && chat.searching) chat.search = ""; return {}; },
+    key: async ({ keys }) => { if (keys === "ctrl+a" && chat.steal) { chat.searching = false; chat.typing = true; } if (keys === "ctrl+a" && (chat.typing || chat.searching)) chat.selected = true; if (keys === "escape" && chat.searching) chat.search = ""; if (keys === "backspace" && chat.searching) { chat.search = chat.selected ? "" : chat.search.slice(0, -1); chat.selected = false; } return {}; },
     type: async ({ text }) => {
       if (chat.searching) { chat.search = `${chat.selected ? "" : chat.search}${chat.mangle ? text.slice(1) : text}`; log.searched.push(chat.search); } else chat.draft = chat.selected ? text : chat.draft + text;
       chat.selected = false; return {};
@@ -330,6 +330,21 @@ test("by name: the one person WhatsApp's search finds is opened, without a numbe
   // Every Send after this is checked against that name.
   assert.equal(h.wa.right({ own: false, to: "Type a message to Priya" }), false);
   assert.equal(h.wa.right({ own: false, to: "Type a message to Vishnu Kumar" }), true);
+});
+
+test("by name: a name WhatsApp's search still holds from before is cleared first, so the same person is found again", async (t) => {
+  const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }, { title: "Ravi" }] });
+  chat.search = "Vishnu";
+  const state = await h.start(ASKS_VISHNU);
+  assert.equal(state.to, "Vishnu Kumar");
+  assert.deepEqual([log.searched.at(-1), log.clicked], ["Vishnu", ["Vishnu Kumar"]]);
+});
+
+test("by name: if the typing moves out of the search box before it is emptied, nothing is deleted or sent", async (t) => {
+  const { h, chat, log } = here(t, { lock: false, people: [{ title: "Vishnu Kumar" }] });
+  chat.search = "Vishnu"; chat.draft = "my own draft"; chat.steal = true;
+  await assert.rejects(h.start(ASKS_VISHNU), /search box lost the typing/);
+  assert.deepEqual([chat.draft, chat.search, log.clicked, chat.first], ["my own draft", "Vishnu", [], []]);
 });
 
 test("by name: the name exactly as saved wins; two that fit as well are asked about, none opened", async (t) => {
