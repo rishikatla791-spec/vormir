@@ -28,6 +28,7 @@ const { Instant } = require("./desk-instant");
 const { Reminders } = require("./desk-reminders");
 const { Recipes } = require("./desk-recipes");
 const { PageSteps, ENTER, pressEnter } = require("./browse-steps");
+const { Popups, keepName, nameFor, webSession, PARTITION } = require("./web-window");
 const { CLICKS } = require("./desk-web-parts");
 const { fileToGive } = require("./desk-upload");
 const { WebRoom, picture } = require("./desk-web-room");
@@ -101,8 +102,6 @@ function normaliseUrl(input) {
   return SEARCH + encodeURIComponent(raw);
 }
 
-const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
 class BrowserConnector {
   constructor({ getWindow, onState, onOpenRequest }) {
     this.getWindow = getWindow;
@@ -115,6 +114,9 @@ class BrowserConnector {
     this.room = new WebRoom({ getWindow });   // where the page is when the panel isn't on the screen
     this.steps = new PageSteps(this);
     this.consent = null;               // desk-consent.js: what Helios may finish on its own
+    // Only for the page the user has in front of them. An address that sends by itself goes the usual way, which says no.
+    this.popups = new Popups({ parent: getWindow, go: (url, wc) => { if (this._activeView()?.webContents === wc) this.navigate(url).catch(() => {}); },
+      may: (url, wc) => this.seen && getWindow().isFocused() && this._activeView()?.webContents === wc && !(this.consent && this.consent.onlyMe() && SENDS_BY_LINK.test(url || "")) });
     this.fileToGive = async () => { throw new Error("Files can't be uploaded here."); };   // desk-upload.js
   }
 
@@ -134,13 +136,14 @@ class BrowserConnector {
   address(input) { return normaliseUrl(input); }
 
   _makeView() {
+    webSession();
     const view = new WebContentsView({
-      webPreferences: { partition: "persist:vormir-browser", sandbox: true, contextIsolation: true, nodeIntegration: false },
+      webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     view.setBackgroundColor("#0b0b10");
     const wc = view.webContents;
-    wc.setUserAgent(CHROME_UA);
-    wc.setWindowOpenHandler(({ url }) => { this.navigate(url).catch(() => {}); return { action: "deny" }; });
+    this.popups.watch(wc);
+    keepName(wc);
     wc.on("will-navigate", (e, url) => { if (!/^https?:/i.test(url)) e.preventDefault(); });
     for (const ev of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) {
       wc.on(ev, () => this.emit());
@@ -184,7 +187,7 @@ class BrowserConnector {
     const view = this._makeView();
     this.tabs.push(view);
     this.switchTab(this.tabs.length - 1);
-    if (url) view.webContents.loadURL(normaliseUrl(url));
+    if (url) { nameFor(view.webContents, normaliseUrl(url)); view.webContents.loadURL(normaliseUrl(url)); }
     return view;
   }
 
@@ -264,6 +267,7 @@ class BrowserConnector {
     if (this.consent && this.consent.onlyMe() && SENDS_BY_LINK.test(url)) throw new Error("Not opened: that address sends a message, and Vormir only sends messages to the user themselves now. Tell them.");
     const wc = this.ensureView().webContents;
     if (!this.attached) this.onOpenRequest();
+    nameFor(wc, url);
     try {
       await wc.loadURL(url);
     } catch (err) {
@@ -590,10 +594,11 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     const tab = browser.tabs.find((v) => !v.webContents.isDestroyed() && v.webContents.getURL().startsWith(WA_HOME));
     if (tab) { if (waHidden && !waHidden.isDestroyed()) waHidden.destroy(); waHidden = null; return tab.webContents; }
     if (!waHidden || waHidden.isDestroyed()) {
+      webSession();
       waHidden = new BrowserWindow({ show: false, skipTaskbar: true, width: 1280, height: 900, paintWhenInitiallyHidden: true, parent: getWindow() || undefined,
-        webPreferences: { partition: "persist:vormir-browser", sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+        webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
       const wc = waHidden.webContents;
-      wc.setUserAgent(CHROME_UA);
+      nameFor(wc, WA_HOME);
       wc.setWindowOpenHandler(() => ({ action: "deny" }));
       wc.on("will-navigate", (e, url) => { if (!url.startsWith(WA_HOME)) e.preventDefault(); });
       await waHidden.loadURL(WA_HOME).catch(() => {});
