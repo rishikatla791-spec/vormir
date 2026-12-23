@@ -388,6 +388,28 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         evs = self.ask("tool please")
         self.assertEqual([e["text"] for e in evs if e["type"] == "message"], ["Answer: tool please"])
 
+    def test_another_persons_picture_is_looked_at_and_nothing_else_is(self):
+        """Sam sends a photo on WhatsApp: Helios may open that copy, staged for this message, and nothing else."""
+        A._WHATSAPP_TALKS.clear()
+        self.addCleanup(A._WHATSAPP_TALKS.clear)
+        def attach(name, mime="image/png"):
+            with self.app.app_context():
+                (A._uploads_dir(1, 1) / name).write_bytes(b"\x89PNG....")
+                db = A.get_db()
+                aid = db.execute("INSERT INTO attachments (chat_id, user_id, stored_name, original_name, mime_type, size_bytes)"
+                                 " VALUES (1, 1, ?, ?, ?, 8)", (name, name, mime)).lastrowid
+                db.commit()
+                return aid
+        evs = self.ask("picture cat.png", via="whatsapp", whatsapp_with="Sam", attachment_ids=[attach("cat.png")])
+        self.assertEqual([e["text"] for e in evs if e["type"] == "message"], ["Answer: picture cat.png"])
+        self.assertFalse([e for e in evs if e["type"] == "error"])
+        # Not a picture of this message: one from before, another file, a path out of attachments/, a file not a picture.
+        for words, ids in (("picture cat.png", []), ("picture dog.png", [attach("cat2.png")]), ("picture ../cat3.png", [attach("cat3.png")]),
+                           ("picture C:/Windows/win.ini", [attach("cat4.png")]), ("picture notes.txt", [attach("notes.txt", "text/plain")])):
+            evs = self.ask(words, via="whatsapp", whatsapp_with="Sam", attachment_ids=ids)
+            self.assertTrue(any("Stopped" in (e.get("message") or "") for e in evs if e["type"] == "error"), words)
+            self.assertFalse(any(e["type"] == "message" for e in evs), words)
+
     def test_a_command_that_goes_round_the_rules_ends_helios(self):
         evs = self.ask("byhand")
         self.assertTrue(any("Stopped" in (e.get("message") or "") for e in evs if e["type"] == "error"))

@@ -6,6 +6,7 @@ What it does in a turn is read from the user's words (the last line of the promp
   orphan  exits, while something it started keeps its output open
   tool    runs a command (echo hi), then answers
   says first  writes a few words before anything else (with tool: words, then the command)
+  picture X  looks at attachments/X with view_file (X may be a path), then answers
   mcp     calls Vormir's desktop_read tool through call_mcp_tool, then answers
   byhand  starts a command that presses keys by itself, then waits (it should be killed)
   die     says why on stderr and exits
@@ -97,6 +98,10 @@ def turn(rid, sid, words):
     if "tool" in words:
         tool(sid, "c1", "run_command", {"CommandLine": "echo hi"}, "in_progress")
         tool(sid, "c1", "run_command", {"CommandLine": "echo hi"}, "completed", "hi")
+    if words.startswith("picture "):
+        raw = {"AbsolutePath": words.split(" ", 1)[1] if ":" in words or words.split(" ", 1)[1].startswith("/") else f"attachments/{words.split(' ', 1)[1]}"}
+        tool(sid, "c3", "view_file", raw, "in_progress")
+        tool(sid, "c3", "view_file", raw, "completed", "an image")
     if "mcp" in words:
         raw = {"ServerName": "vormir", "ToolName": "desktop_read", "Arguments": json.dumps({"window": "Paint"})}
         tool(sid, "c2", "call_mcp_tool", raw, "in_progress")
