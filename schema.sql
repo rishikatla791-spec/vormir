@@ -59,7 +59,10 @@ CREATE TABLE IF NOT EXISTS users (
     gemini_key_added_at TEXT,
     -- How hard Helios thinks: NULL (Auto, as much as each message needs) or
     -- 'fixed' (always the level of preferred_model).
-    helios_thinking TEXT
+    helios_thinking TEXT,
+    -- On the public server (app.public_mode): may run code and deploy apps there.
+    -- Admins always may; others only once an admin makes them builders.
+    is_builder      INTEGER NOT NULL DEFAULT 0
 );
 
 -- Who did what to which account. No foreign keys on purpose: the record
@@ -413,6 +416,22 @@ CREATE TABLE IF NOT EXISTS retired_subdomains (
     process_id  TEXT,
     retired_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- ---------------------------------------------------------------------
+-- static_sites: websites of plain files at <name>.<domain>
+-- ---------------------------------------------------------------------
+-- Published with the static_site tool and served as they are, with no
+-- container or server of their own: the files are in SITES_DIR/<name>.
+-- A name is one address for sites and deployed apps alike.
+CREATE TABLE IF NOT EXISTS static_sites (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    name        TEXT    NOT NULL UNIQUE,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_static_sites_user ON static_sites(user_id);
 
 -- ---------------------------------------------------------------------
 -- push_subscriptions  (Phase E: notifications)
