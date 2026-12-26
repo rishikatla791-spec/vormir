@@ -3788,6 +3788,7 @@ def _client_ip() -> str:
 # them; they stop a script or a stuck client from spending the keys.
 QUERY_PER_MINUTE = 20
 QUERY_PER_DAY = 1500
+PUBLIC_QUERY_PER_DAY = 100      # the public server: strangers on the owner's free keys
 INJECT_PER_MINUTE = 30
 UPLOADS_PER_TEN_MINUTES = 60
 TERMINAL_INPUT_PER_MINUTE = 1800
@@ -8284,8 +8285,9 @@ def github_research(status: str, action: str, query: str = "", repo: str = "", p
     import requests
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "Vormir",
                "X-GitHub-Api-Version": "2022-11-28"}
-    if env("GITHUB_TOKEN"):
-        headers["Authorization"] = f"Bearer {env('GITHUB_TOKEN')}"
+    token = "" if public_mode() else env("GITHUB_TOKEN")   # the owner's token reads private repos
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     repo = (repo or "").strip().strip("/")
     path = (path or "").strip().lstrip("/")
     if ".." in path.split("/"):
@@ -8317,7 +8319,7 @@ def github_research(status: str, action: str, query: str = "", repo: str = "", p
                 f"{', archived' if it.get('archived') else ''}): {(it.get('description') or '').strip()[:160]}"
                 f" {it['html_url']}" for it in items)
         if action == "search_code":
-            if not env("GITHUB_TOKEN"):
+            if not token:
                 return ("Code search needs a GitHub token on this server; use search_repos, then "
                         "readme/list/read on the most relevant repository.")
             items = get(f"{GITHUB_API}/search/code", {"q": query, "per_page": 8}).json().get("items") or []
@@ -10254,7 +10256,7 @@ def make_presentation(topic: str, status: str, num_slides: int = 8,
 
     images: list = [None] * len(slides)
     made = 0
-    if illustrate:
+    if illustrate and not public_mode():      # pictures come from a paid model
         from concurrent.futures import ThreadPoolExecutor
 
         def one(s):
@@ -11341,7 +11343,7 @@ def run_due_tasks(app) -> int:
 _SCHEDULER_STOP = threading.Event()
 
 
-def start_scheduler(app) -> threading.Thread:
+def start_scheduler(app) -> threading.Thread | None:
     """A daemon thread that runs due tasks every SCHEDULER_INTERVAL seconds.
 
     It stops claiming when the process is shutting down, so a worker on its
@@ -11349,6 +11351,12 @@ def start_scheduler(app) -> threading.Thread:
     """
     import atexit
     atexit.register(_SCHEDULER_STOP.set)
+
+    if public_mode():
+        # Nothing runs there on its own: no scheduled turns spending the keys
+        # unwatched, no container reaper (its labs are off), and no doctor or
+        # self-repair, which writes backups and branches in the project folder.
+        return None
 
     def loop():
         while not _SCHEDULER_STOP.is_set():
@@ -15804,6 +15812,8 @@ def angel_allowed() -> bool:
     """ANGEL scans sites and shows the secrets it finds, and its pages do not ask who is calling.
     So it runs in the desktop app (one person, this PC only), never on a public server.
     Give its routes a sign-in check before switching it on for a server with VORMIR_ANGEL=1."""
+    if public_mode():
+        return False
     return _ANGEL_TESTING or "1" in (os.environ.get("VORMIR_DESKTOP"), os.environ.get("VORMIR_ANGEL"))
 
 # Active tasks and streaming queues with concurrency controls
@@ -16324,8 +16334,55 @@ _READ_TOOLS = {"get_current_time", "fetch_url", "web_search", "github_research",
 _HANDIN_TOOLS = {"submit_plan", "submit_review"}
 
 
+# ---------------------------------------------------------------------------
+# Public mode (VORMIR_PUBLIC=1): the Vormir strangers reach at app.vormir.space,
+# served from the owner's own PC (deploy/public_serve.py). Nothing a stranger
+# says may reach that PC, so the tools and pages that run code, open
+# terminals, drive Helios, deploy, hold other services' sign-ins or send email
+# are not there at all: not offered to the model, refused if named anyway
+# (_execute_tool checks turn_tool_names), and their routes answer 404.
+# ---------------------------------------------------------------------------
+
+PUBLIC_OFF_TOOLS = frozenset({
+    "lab_execute", "browser_test", "repo_control", "angel_security_audit",  # code, browsers, containers
+    "github",              # writes with a linked GitHub account, from /lab
+    "schedule_task",       # runs later on its own, with nobody watching
+    "send_self_email",     # mail from the owner's account to a stranger's address
+    "generate_image",      # a paid model
+})
+PUBLIC_OFF_PATHS = (
+    "/api/terminal", "/api/device", "/device",          # a shell on the server
+    "/api/workspace", "/workspace", "/api/agent", "/agent",  # Helios workspaces and runs
+    "/api/me/ssh", "/api/me/ssh-password",             # SSH into the server
+    "/api/projects", "/api/preview", "/a",             # deployed apps and their previews
+    "/api/connectors", "/api/github", "/github",       # other services' sign-ins
+)
+
+
+def public_mode() -> bool:
+    """Whether this server is the public one. Never in the desktop app."""
+    return os.environ.get("VORMIR_PUBLIC", "").strip() == "1" \
+        and os.environ.get("VORMIR_DESKTOP", "").strip() != "1"
+
+
+PUBLIC_OFF_PATTERNS = (
+    re.compile(r"/api/chats/[^/]+/schedule(?:/.*)?"),   # tasks that run later, unwatched
+)
+
+
+def public_path_off(path: str) -> bool:
+    """Whether a page or API is switched off on the public server (whole path parts only)."""
+    return any(path == p or path.startswith(p + "/") for p in PUBLIC_OFF_PATHS) \
+        or any(rx.fullmatch(path) for rx in PUBLIC_OFF_PATTERNS)
+
+
 def turn_tool_names(mode: str, command: str | None = None) -> set:
     """The tools a turn in this mode (or for this command) may use."""
+    names = _mode_tool_names(mode, command)
+    return names - PUBLIC_OFF_TOOLS if public_mode() else names
+
+
+def _mode_tool_names(mode: str, command: str | None) -> set:
     everything = set(TOOLS_BY_NAME)
     develop = everything - _HANDIN_TOOLS
     if command == "review":
@@ -18396,7 +18453,10 @@ def agy_skills_note(skills_dir: Path | None = None) -> str:
 
 def agy_binary() -> str | None:
     """The agy executable: an explicit config/env path if set, else whatever
-    is on PATH. None when it is neither configured nor installed."""
+    is on PATH. None when it is neither configured nor installed, and always
+    on the public server: Helios runs real tools on this machine."""
+    if public_mode():
+        return None
     explicit = _setting("AGY_BINARY", "VORMIR_AGY_BINARY", "").strip()
     if explicit:
         return explicit if Path(explicit).exists() else None
@@ -21940,7 +22000,7 @@ def register_chat_query(chat_id: int):
     # one account cannot drive it in a loop: a burst limit and a daily one.
     uid = g.user["id"]
     if rate_limited(f"query:{uid}", QUERY_PER_MINUTE, 60) or \
-            rate_limited(f"query-day:{uid}", QUERY_PER_DAY, 24 * 3600):
+            rate_limited(f"query-day:{uid}", PUBLIC_QUERY_PER_DAY if public_mode() else QUERY_PER_DAY, 24 * 3600):
         return jsonify({"error": "You're sending messages faster than Vormir can answer. "
                                  "Wait a moment and try again."}), 429
     body = request.get_json(silent=True)
@@ -24372,7 +24432,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     # could then claim any address.
     if env("TRUST_PROXY") == "1":
         from werkzeug.middleware.proxy_fix import ProxyFix
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+        # The public server takes the Host header cloudflared passes on, not a visitor's X-Forwarded-Host.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0 if public_mode() else 1)
 
     # Without an explicit handler, logging falls back to lastResort: WARNING
     # and above, bare message, no timestamp. Since the retry and fallback
@@ -24437,9 +24498,17 @@ def create_app(test_config: dict | None = None) -> Flask:
             # run_due_tasks keeps them from starting the same task twice.
             start_scheduler(app)
 
-    # Intercept wildcard subdomains (phase 9)
+    # On the public server, what can reach this PC is not there (see public_mode).
+    @app.before_request
+    def public_off():
+        if public_mode() and public_path_off(request.path):
+            abort(404)
+
+    # Intercept wildcard subdomains (phase 9). The public server deploys nothing.
     @app.before_request
     def intercept_subdomains():
+        if public_mode():
+            return None
         return handle_subdomain_proxy(app)
 
     # A deployed app's lasting link, /a/<name>/ (see app_link)
