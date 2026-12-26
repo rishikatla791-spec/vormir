@@ -101,6 +101,37 @@ class Settings(unittest.TestCase):
             self.assertFalse(PS.port_free(s.getsockname()[1]))
 
 
+class Streams(unittest.TestCase):
+    def test_a_chat_stream_goes_through_real_waitress(self):
+        """Waitress refuses hop-by-hop headers (PEP 3333): a Connection header broke every chat."""
+        import threading
+        from wsgiref.util import is_hop_by_hop
+        from flask import Flask, Response
+        from waitress.server import create_server
+        import app as A
+
+        self.assertEqual([h for h in A.sse_headers() if is_hop_by_hop(h)], [])
+        self.assertNotIn('"Connection":', Path(A.__file__).read_text(encoding="utf-8"))
+        flask_app = Flask("stream-check")
+
+        @flask_app.get("/s")
+        def s():
+            def events():
+                yield 'data: {"type": "token"}\n\n'
+                yield 'data: {"type": "done"}\n\n'
+            return Response(events(), headers=A.sse_headers())
+        opts = PS.waitress_options(_free_port(), 4)
+        server = create_server(flask_app, **opts)
+        threading.Thread(target=server.run, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{opts['port']}/s", timeout=10) as res:
+                body, kind = res.read().decode(), res.headers["Content-Type"]
+        finally:
+            server.close()
+        self.assertEqual(kind, "text/event-stream")
+        self.assertIn('"done"', body)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

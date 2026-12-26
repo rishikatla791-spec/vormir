@@ -4618,7 +4618,8 @@ def sse_headers() -> dict[str, str]:
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
         "X-Accel-Buffering": "no",
-        "Connection": "keep-alive",
+        # No Connection header: it is hop-by-hop, the server's to set (PEP 3333).
+        # Waitress refuses a response that carries one, and the stream broke.
     }
 
 
@@ -23505,8 +23506,7 @@ def terminal_stream():
         mimetype="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",     # no Connection header: see sse_headers
         },
     )
 
