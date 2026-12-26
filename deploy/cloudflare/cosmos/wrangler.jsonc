@@ -1,0 +1,10 @@
+// The wormhole page at cosmos.vormir.space, on Cloudflare's free static hosting
+// (a Worker with files only, no code). Publish from this folder: wrangler deploy
+{
+  "name": "vormir-cosmos",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../../vercel/cosmos", "not_found_handling": "404-page" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "cosmos.vormir.space", "custom_domain": true }]
+}

@@ -1,0 +1,10 @@
+// The landing page at vormir.space, on Cloudflare's free static hosting
+// (a Worker with files only, no code). Publish from this folder: wrangler deploy
+{
+  "name": "vormir-landing",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../../vercel/petrova", "not_found_handling": "404-page" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "vormir.space", "custom_domain": true }]
+}
