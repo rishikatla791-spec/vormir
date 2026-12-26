@@ -2245,6 +2245,9 @@ def run_check(client, target, port, steps, path, mobile=False, image=BROWSER_IMA
     is attached to the temporary network; the browser gets no default egress.
     No host directory, Docker socket or application volume is mounted.
     """
+    if public_mode():
+        # Its temporary network is not a bridge the public firewall matches.
+        raise SandboxOffError("Browser checks are not available on this server.")
     validate_steps(steps)
     validate_path(path)
     if type(port) is not int or not 1 <= port <= 65535:
@@ -3245,6 +3248,8 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # How hard Helios thinks: NULL is Auto (as much as each message needs, habit 6), 'fixed' is
         # always the level in preferred_model.
         ("helios_thinking", "TEXT"),
+        # May run code and deploy apps on the public server (user_can_build).
+        ("is_builder", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "chats": [
         ("name", "TEXT"),
@@ -3880,7 +3885,7 @@ def _remove_user_files(user_id: int) -> bool:
             if _ours(c, "lab") or _ours(c, "repo"):
                 c.remove(force=True)
         try:
-            client.networks.get(f"stellar_net_u{int(user_id)}").remove()
+            client.networks.get(_user_network_name(user_id)).remove()
         except Exception:
             pass
     except Exception as exc:
@@ -3892,7 +3897,8 @@ def _remove_user_files(user_id: int) -> bool:
     for root, pattern in ((_sandbox_root(), f"u{int(user_id)}_c*"),
                           (_uploads_root(), f"u{int(user_id)}_c*"),
                           (_outputs_root(), f"u{int(user_id)}_c*"),
-                          (_deployments_root(), f"u{int(user_id)}_*")):
+                          (_deployments_root(), f"u{int(user_id)}_*"),
+                          (_sites_root(), f"u{int(user_id)}_*")):
         folders.extend(Path(root).glob(pattern))
     return _remove_folders(client, folders) and ok
 
@@ -6291,6 +6297,22 @@ def _ensure_sandbox_network(client, name: str, bridge: str, index: int,
     return name
 
 
+def _bridge_prefix() -> str:
+    """Sandbox bridges are <prefix>-u<id>: stl here, stp on the public server.
+
+    The egress firewall (deploy/sandbox_egress.sh) matches bridges by this
+    prefix, so each Vormir on a machine has its own and its own rules.
+    """
+    value = _setting("SANDBOX_BRIDGE_PREFIX", "VORMIR_SANDBOX_BRIDGE_PREFIX", "stl")
+    return value if re.fullmatch(r"[a-z]{2,4}", value) else "stl"
+
+
+def _user_network_name(user_id: int) -> str:
+    # The container prefix keeps a second Vormir on the same Docker (the public
+    # server, whose user ids start again at 1) off this one's networks.
+    return f"{_container_prefix()}_net_u{int(user_id)}"
+
+
 def _user_network(client, user_id: int) -> str:
     """One bridge network per user, created on demand, ICC disabled.
 
@@ -6300,27 +6322,52 @@ def _user_network(client, user_id: int) -> str:
     user's own sandboxes. Bridges are named stl-u<id>, and the shared
     fallback stl-shared, so firewall rules can recognise every sandbox.
     """
-    name = f"stellar_net_u{user_id}"
+    name = _user_network_name(user_id)
+    bridge = _bridge_prefix()
     try:
         return _ensure_sandbox_network(
-            client, name, f"stl-u{user_id}", int(user_id),
+            client, name, f"{bridge}-u{user_id}", int(user_id),
             {"stellar": "sandbox", "user": str(user_id)})
     except Exception as exc:
-        logger.warning("Could not create %s (%s); using %s",
-                       name, exc, "stellar_isolated")
+        if public_mode():
+            # Only a bridge the firewall covers: no falling back to one it might not.
+            raise
+        shared = f"{_container_prefix()}_isolated"
+        logger.warning("Could not create %s (%s); using %s", name, exc, shared)
         try:
-            return _ensure_sandbox_network(client, "stellar_isolated", "stl-shared", 0,
+            return _ensure_sandbox_network(client, shared, f"{bridge}-shared", 0,
                                            {"stellar": "sandbox"})
         except Exception:
-            return "stellar_isolated"
+            return shared
+
+
+def _setting_number(key: str, env_name: str, default, cast=int):
+    """A numeric setting, or the default when it is missing or not a positive number."""
+    try:
+        value = cast(_setting(key, env_name, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _lab_cap() -> int:
+    return _setting_number("LAB_MAX_RUNNING", "VORMIR_LAB_MAX_RUNNING", LAB_MAX_RUNNING)
+
+
+def _deploy_cap() -> int:
+    return _setting_number("DEPLOY_MAX_RUNNING", "VORMIR_DEPLOY_MAX_RUNNING", DEPLOY_MAX_RUNNING)
 
 
 def _sandbox_container_kwargs() -> dict:
     """Resource caps and hardening shared by lab and deployment containers."""
     import docker.types
+    sandbox_guard()
+    memory = _setting("LAB_MEMORY", "VORMIR_LAB_MEMORY", LAB_MEMORY)
+    if not re.fullmatch(r"\d+[kmg]?", memory.lower()):
+        memory = LAB_MEMORY
     return dict(
-        mem_limit=LAB_MEMORY,
-        nano_cpus=int(LAB_CPUS * 1_000_000_000),
+        mem_limit=memory,
+        nano_cpus=int(_setting_number("LAB_CPUS", "VORMIR_LAB_CPUS", LAB_CPUS, float) * 1_000_000_000),
         # Without a process cap a fork bomb exhausts the host's PID table
         # and nothing on the box can fork.
         pids_limit=LAB_PIDS,
@@ -6333,6 +6380,10 @@ def _sandbox_container_kwargs() -> dict:
         init=True,
         ulimits=[docker.types.Ulimit(name="fsize", soft=LAB_FILE_LIMIT, hard=LAB_FILE_LIMIT),
                  docker.types.Ulimit(name="nofile", soft=4096, hard=8192)],
+        # The public server's firewall lets DNS out to public resolvers only
+        # (SANDBOX_DNS_ANYWHERE=0), not to the router or this PC.
+        **({"dns": list(PUBLIC_SANDBOX_DNS),
+            "sysctls": {"net.ipv6.conf.all.disable_ipv6": "1"}} if public_mode() else {}),
     )
 
 
@@ -6347,6 +6398,7 @@ def _get_or_create_lab(client, user_id: int, chat_id: int, redis_url: str | None
     _make_room_for_lab for what happens at the cap.
     """
     import docker.errors
+    sandbox_guard()
     name = _lab_container_name(user_id, chat_id)
     redis_url = redis_url or _current_redis_url()
 
@@ -6704,23 +6756,24 @@ def _make_room_for_lab(client, redis_url: str, user_id: int, name: str) -> None:
     are on the host, so nothing is lost, and it starts again when its chat
     next needs it. Only when every one is in use is the request refused.
     """
+    cap = _lab_cap()
     running = [c for c in client.containers.list(
                    filters={"label": ["stellar=lab", f"user={int(user_id)}"]})
                if _ours(c, "lab") and c.name != name]
-    if len(running) < LAB_MAX_RUNNING:
+    if len(running) < cap:
         return
     r = _redis_client(redis_url)
     for c in sorted(running, key=lambda c: _lab_last_used(r, c)):
-        if len(running) < LAB_MAX_RUNNING:
+        if len(running) < cap:
             return
         if _lab_in_use(r, c):
             continue
         logger.info("Stopping %s to make room for %s", c.name, name)
         c.stop(timeout=5)
         running.remove(c)
-    if len(running) >= LAB_MAX_RUNNING:
+    if len(running) >= cap:
         raise LabLimitError(
-            f"You already have {LAB_MAX_RUNNING} sandboxes busy in other chats, which is "
+            f"You already have {cap} sandboxes busy in other chats, which is "
             "the most that can run at once. Wait for one of them to finish (or close its "
             "terminal), then try again.")
 
@@ -6734,7 +6787,7 @@ def _running_deployments(client, user_id: int, except_name: str = "") -> list:
 def _deployment_cap_message(client, user_id: int, except_name: str = "") -> str | None:
     """Why another deployment cannot start, at the cap (D3)."""
     running = _running_deployments(client, user_id, except_name)
-    if len(running) < DEPLOY_MAX_RUNNING:
+    if len(running) < _deploy_cap():
         return None
     names = ", ".join(sorted((c.labels or {}).get("subdomain") or c.name for c in running))
     return (f"You already have {len(running)} apps running ({names}), which is the most "
@@ -11353,26 +11406,25 @@ def start_scheduler(app) -> threading.Thread | None:
     import atexit
     atexit.register(_SCHEDULER_STOP.set)
 
+    jobs = [(run_due_tasks, "Scheduler tick failed"), (reap_sandboxes, "Sandbox reaper failed"),
+            (run_doctor, "Doctor round failed")]     # doctor: self-healing, section 2, once a minute
     if public_mode():
         # Nothing runs there on its own: no scheduled turns spending the keys
-        # unwatched, no container reaper (its labs are off), and no doctor or
-        # self-repair, which writes backups and branches in the project folder.
-        return None
+        # unwatched, and no doctor or self-repair, which writes backups and
+        # branches in the project folder. Only the reaper, once apps are on:
+        # it sleeps idle apps and labs, ends expired apps, and brings back
+        # apps after a restart (Docker does not, there).
+        if _PUBLIC_APPS_CHECK is None:
+            return None
+        jobs = [(reap_sandboxes, "Sandbox reaper failed")]
 
     def loop():
         while not _SCHEDULER_STOP.is_set():
-            try:
-                run_due_tasks(app)
-            except Exception:
-                logger.exception("Scheduler tick failed")
-            try:
-                reap_sandboxes(app)
-            except Exception:
-                logger.exception("Sandbox reaper failed")
-            try:
-                run_doctor(app)              # self-healing, section 2: watch and tell, once a minute
-            except Exception:
-                logger.exception("Doctor round failed")
+            for job, failed in jobs:
+                try:
+                    job(app)
+                except Exception:
+                    logger.exception(failed)
             _SCHEDULER_STOP.wait(SCHEDULER_INTERVAL)
 
     t = threading.Thread(target=loop, name="scheduler", daemon=True)
@@ -11387,11 +11439,16 @@ def start_scheduler(app) -> threading.Thread | None:
 # nginx sends app subdomains here as well (see deploy/), so every request
 # to an app passes through handle_subdomain_proxy and its limits.
 
-RESERVED_SUBDOMAINS = ("www", "api", "admin", "mail", "app", "status", "vormir", "stellar", "test")
+RESERVED_SUBDOMAINS = ("www", "api", "admin", "mail", "app", "status", "vormir", "stellar", "test",
+                       # names a fake sign-in or payment page would want
+                       "login", "signin", "signup", "auth", "account", "accounts", "secure",
+                       "support", "help", "billing", "pay", "payment", "verify", "id", "sso")
 
 
 def _subdomain_taken(database, slug: str, process_id: str | None) -> bool:
-    """In use by another deployment, or retired from one (and not ours)."""
+    """In use by another deployment or a static site, or retired from one (and not ours)."""
+    if database.execute("SELECT 1 FROM static_sites WHERE name = ?", (slug,)).fetchone():
+        return True
     if database.execute("SELECT 1 FROM repo_history WHERE subdomain = ?"
                         " AND process_id IS NOT ?", (slug, process_id)).fetchone():
         return True
@@ -11524,7 +11581,9 @@ def _start_repo_container(client, user_id: int, process_id: str, subdomain: str,
         working_dir="/app",
         network=_user_network(client, user_id),
         detach=True,
-        restart_policy={"Name": "unless-stopped"},
+        # On the public server Docker never starts an app by itself (after a reboot it
+        # would, before the firewall is back): the reaper revives it, past sandbox_guard.
+        restart_policy={"Name": "no" if public_mode() else "unless-stopped"},
         labels={"stellar": "repo", "user": str(user_id), "process_id": process_id,
                 "subdomain": subdomain, "stellar.hardening": LAB_HARDENING,
                 "stellar.runtime": PROJECT_RUNTIME},
@@ -11931,7 +11990,7 @@ def _make_room(client, db, user_id: int, keep_pid: str, r) -> None:
     """At the running cap, put this user's least recently used apps to sleep
     so `keep_pid` can start - rather than refusing to start it."""
     running = _running_deployments(client, user_id, except_name=_repo_container_name(keep_pid))
-    over = len(running) - DEPLOY_MAX_RUNNING + 1
+    over = len(running) - _deploy_cap() + 1
     if over <= 0:
         return
     rows = {row["process_id"]: row for row in db.execute(
@@ -11950,7 +12009,12 @@ def _ensure_project_running(client, db, row, redis_url: str):
     starts, so starting it is all it takes to bring the app's server back.
     """
     import docker.errors
+    sandbox_guard()
     pid, user_id = row["process_id"], row["user_id"]
+    if _app_expired(db, pid):
+        raise SandboxOffError(f"This app's time is up: apps here run for {_app_days()} days.")
+    if not user_can_build(db, user_id):
+        raise SandboxOffError("This app's owner can no longer run apps on this server.")
     name = _repo_container_name(pid)
     try:
         c = client.containers.get(name)
@@ -12129,6 +12193,10 @@ def reap_projects(client, r, redis_url: str) -> dict:
     for row in rows:
         pid = row["process_id"]
         try:
+            if _app_expired(db, pid):
+                _sleep_project(client, db, row, "expired")
+                done["expired"] = done.get("expired", 0) + 1
+                continue
             seen = _project_seen(r, pid)
             stored = _db_time(row["last_active_at"])
             if seen and (stored is None or seen - stored > ACTIVE_WRITE_INTERVAL):
@@ -12287,8 +12355,9 @@ def repo_control(
     ('serve') restarts its server whenever its container starts, so it
     survives restarts and sleep. The image has Python 3.12 with pip, git,
     curl and build tools; Node.js, Go and other runtimes are NOT installed
-    (apt-get them in an 'execute' command first). Up to 5 apps run at once
-    per user; starting a sixth puts the least recently used one to sleep.
+    (apt-get them in an 'execute' command first). Each user has a few apps
+    running at once (5 here by default, fewer on the public server); starting
+    one more puts the least recently used one to sleep.
 
     Args:
         action: One of:
@@ -12340,6 +12409,10 @@ def repo_control(
         user_id = session.get("user_id") if has_request_context() else None
         if not user_id:
             return ToolFailure("Authentication or chat context required to manage deployments.")
+    if action == "brand_kit" and public_mode() and not (
+            (get_db().execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+             or {"is_admin": 0})["is_admin"]):
+        return ToolFailure("The brand kit is the owner's own identity; it is not offered here.")
 
     action = (action or "").strip().lower()
     valid_actions = {"deploy", "execute", "serve", "job", "list_history", "history",
@@ -12904,6 +12977,9 @@ def handle_subdomain_proxy(app):
         return None
 
     db = get_db()
+    site = _site_row(db, subdomain)
+    if site is not None:
+        return serve_static_site(site, request.path)
     row = db.execute(
         "SELECT r.id, r.user_id, r.project_name, r.process_id, r.status, r.host_port, "
         "r.stopped_by, r.start_command, r.files_snapshot, "
@@ -12921,6 +12997,10 @@ def handle_subdomain_proxy(app):
         return f"Access Denied. The owner of '{subdomain}' is not approved.", 403
 
     name = row["project_name"] or subdomain
+    if row["status"] != "running" and (_app_expired(db, row["process_id"])
+                                       or not user_can_build(db, row["user_id"])):
+        # Never woken again: its time is up, or its owner was stopped from building.
+        return (f"The app '{subdomain}' has ended.", 410, {"Cache-Control": "no-store"})
     if row["status"] != "running":
         # Asleep (90 hours unvisited, or set aside for another app): wake it,
         # and show a page that reloads until it answers.
@@ -12929,6 +13009,9 @@ def handle_subdomain_proxy(app):
             return _waking_page(name)
         if row["status"] == "deploying":
             return _waking_page(name)
+        if row["stopped_by"] == "expired":
+            return (f"The app '{subdomain}' has ended: apps here run for a limited time.", 410,
+                    {"Cache-Control": "no-store"})
         return (f"The app '{subdomain}' has been stopped by its owner.", 503,
                 {"Cache-Control": "no-store"})
 
@@ -12988,13 +13071,16 @@ def handle_subdomain_proxy(app):
 
     _project_touch(app.config["REDIS_URL"], row["process_id"])
 
-    excluded_headers = {"content-encoding", "content-length", "transfer-encoding", "connection"}
+    from wsgiref.util import is_hop_by_hop
+    # Hop-by-hop headers (Connection, Keep-Alive, ...) belong to the app's own
+    # connection, and Waitress refuses a response that carries one.
+    excluded_headers = {"content-encoding", "content-length", "clear-site-data"}
     # A cookie with a Domain attribute would be set for Vormir's own
     # domain and every app under it: a deployed app could plant a
     # session cookie for the main site. Cookies for the app's own
     # subdomain only (no Domain attribute) pass through unchanged.
     headers = [(k, v) for (k, v) in resp.raw.headers.items()
-               if k.lower() not in excluded_headers
+               if k.lower() not in excluded_headers and not is_hop_by_hop(k)
                and not (k.lower() == "set-cookie" and re.search(r";\s*domain\s*=", v, re.I))]
     headers.append(("Cache-Control", "no-cache, no-store, must-revalidate"))
 
@@ -16306,6 +16392,320 @@ _sys.modules["angel"] = _angel_pkg
 
 
 
+# --- static sites ----------------------------------------------------------
+# A website of plain files (HTML, CSS, JavaScript, pictures) at its own
+# address, <name>.<domain>, served by Vormir itself: no container and no
+# server of its own, so it costs almost nothing to keep live and runs no code
+# on this machine (its JavaScript runs in the visitor's browser). Published
+# with the static_site tool. A name is one address for sites and deployed
+# apps alike, so neither can take the other's.
+
+SITE_TEXT_TYPES = {
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml", ".xml": "application/xml; charset=utf-8",
+    ".webmanifest": "application/manifest+json", ".map": "application/json; charset=utf-8",
+}
+SITE_FILE_TYPES = {
+    **SITE_TEXT_TYPES,
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf",
+}
+SITE_MAX_FILES = 300
+SITE_FILE_MAX = 10 * 1024 * 1024        # one file
+SITE_MAX_BYTES = 50 * 1024 * 1024       # one site
+SITE_PATH_RX = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+SITE_NAME_RX = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
+# Windows opens these as devices whatever the extension (con.html is the console).
+SITE_DEVICE_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$",
+                               *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))})
+SITE_CACHE_SECONDS = 60
+
+
+def _sites_root() -> Path:
+    return Path(_setting("SITES_DIR", "VORMIR_SITES_DIR", PROJECT_ROOT / "sites"))
+
+
+def _site_dir(row) -> Path:
+    # u<id>_ first, so an account's sites go with its other folders (_remove_user_files).
+    return _sites_root() / f"u{int(row['user_id'])}_{row['name']}"
+
+
+def _sites_per_user() -> int:
+    return _setting_number("SITES_PER_USER", "VORMIR_SITES_PER_USER", 5)
+
+
+def _site_user_bytes() -> int:
+    return _setting_number("SITES_MB_PER_USER", "VORMIR_SITES_MB_PER_USER", 100) * 1024 * 1024
+
+
+def site_path_problem(path: str) -> str | None:
+    """Why a path inside a site is refused, or None. Plain names only: no
+    hidden files, no '..', no backslashes, and a type the server knows."""
+    if not isinstance(path, str) or not path or len(path) > 300:
+        return "Give the file's path inside the site, like 'index.html' or 'css/style.css'."
+    parts = path.split("/")
+    if len(parts) > 8 or not all(SITE_PATH_RX.fullmatch(part) and not part.endswith(".")
+                                 and part.split(".")[0].lower() not in SITE_DEVICE_NAMES
+                                 for part in parts):
+        return (f"'{path}' is not a usable path: use letters, digits, '-', '_' and '.', "
+                "folders separated by '/', and no name starting with a dot.")
+    if Path(parts[-1]).suffix.lower() not in SITE_FILE_TYPES:
+        kinds = " ".join(sorted(SITE_FILE_TYPES))
+        return f"'{path}' is not a kind of file a static site serves. Allowed: {kinds}."
+    return None
+
+
+def site_name_problem(database, name: str, user_id: int) -> str | None:
+    """Why a site may not have this name for this user, or None."""
+    if not isinstance(name, str) or not SITE_NAME_RX.fullmatch(name):
+        return ("A site's name is its address: 1-40 lowercase letters, digits and hyphens, "
+                "starting and ending with a letter or digit.")
+    if name in RESERVED_SUBDOMAINS or name.startswith("xn--"):
+        return f"'{name}' is reserved. Choose another name."
+    if re.fullmatch(r"[0-9a-f]{12}", name):
+        # Every app also answers at <its process id>.<domain>, and sites are looked up first.
+        return "That name looks like an app's id. Choose another name."
+    row = database.execute("SELECT user_id FROM static_sites WHERE name = ?", (name,)).fetchone()
+    if row is not None:
+        return None if row["user_id"] == user_id else f"'{name}' is taken. Choose another name."
+    if _subdomain_taken(database, name, None):
+        return f"'{name}' is taken. Choose another name."
+    return None
+
+
+def _site_row(database, name: str):
+    return database.execute(
+        "SELECT s.*, u.is_approved, u.username FROM static_sites s JOIN users u ON u.id = s.user_id"
+        " WHERE s.name = ?", (name,)).fetchone()
+
+
+def _site_files(root: Path) -> list[tuple[str, int]]:
+    if not root.is_dir():
+        return []
+    out = []
+    for f in sorted(root.rglob("*")):
+        if f.is_file() and not f.is_symlink():
+            out.append((f.relative_to(root).as_posix(), f.stat().st_size))
+    return out
+
+
+def _user_sites_bytes(database, user_id: int) -> int:
+    rows = database.execute("SELECT user_id, name FROM static_sites WHERE user_id = ?",
+                            (user_id,)).fetchall()
+    return sum(_tree_size(_site_dir(r)) for r in rows if _site_dir(r).is_dir())
+
+
+def _claim_site(database, user_id: int, name: str):
+    """The user's site of this name, made if new; a ToolFailure when it cannot be."""
+    problem = site_name_problem(database, name, user_id)
+    if problem:
+        return ToolFailure(problem)
+    row = _site_row(database, name)
+    if row is not None:
+        return row
+    count = database.execute("SELECT COUNT(*) FROM static_sites WHERE user_id = ?",
+                             (user_id,)).fetchone()[0]
+    if count >= _sites_per_user():
+        return ToolFailure(f"You already have {count} sites, the most allowed. Delete one first "
+                           "(static_site action='delete').")
+    try:
+        database.execute("INSERT INTO static_sites (user_id, name) VALUES (?, ?)", (user_id, name))
+        database.commit()
+    except sqlite3.IntegrityError:
+        return ToolFailure(f"'{name}' was taken a moment ago. Choose another name.")
+    return _site_row(database, name)
+
+
+def _write_site_file(database, row, path: str, data: bytes):
+    """Save one file in a site, within every limit. None, or a ToolFailure."""
+    if len(data) > SITE_FILE_MAX:
+        return ToolFailure(f"'{path}' is {len(data) // 1024} KB; one file may be at most "
+                           f"{SITE_FILE_MAX // (1024 * 1024)} MB.")
+    root = _site_dir(row)
+    target = root / path
+    files = dict(_site_files(root))
+    old = files.get(path, 0)
+    if path not in files and len(files) >= SITE_MAX_FILES:
+        return ToolFailure(f"The site has {len(files)} files, the most allowed.")
+    if sum(files.values()) - old + len(data) > SITE_MAX_BYTES:
+        return ToolFailure(f"That would make the site larger than {SITE_MAX_BYTES // (1024 * 1024)} MB.")
+    if _user_sites_bytes(database, row["user_id"]) - old + len(data) > _site_user_bytes():
+        return ToolFailure(f"Your sites together may hold {_site_user_bytes() // (1024 * 1024)} MB; "
+                           "this file would go past that. Remove something first.")
+    for parent in [target.parent, *target.parent.parents]:
+        if parent == root:
+            break
+        if parent.exists() and (parent.is_symlink() or not parent.is_dir()):
+            return ToolFailure(f"'{path}' cannot be saved: a file is in the way.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+    database.execute("UPDATE static_sites SET updated_at = datetime('now') WHERE id = ?", (row["id"],))
+    database.commit()
+    return None
+
+
+def _delete_site(database, row) -> None:
+    shutil.rmtree(_site_dir(row), ignore_errors=True)
+    database.execute("DELETE FROM static_sites WHERE id = ?", (row["id"],))
+    database.commit()
+
+
+def static_site(action: str, status: str, name: str = "", path: str = "", content: str = "",
+                file: str = "") -> str:
+    """Publish a static website (HTML, CSS, JavaScript, pictures) at its own public address.
+
+    The files are served exactly as they are, at https://<name>.<domain>/, with no server
+    behind them: right for pages, portfolios, landing pages and browser games, not for apps
+    that need a back end or a database. Every change is live at once. A site needs an
+    index.html; '/about' serves about.html or about/index.html, and a 404.html is shown
+    for missing pages. Plain files only, up to 50 MB a site.
+
+    Args:
+        action: One of:
+            'write' - save one text file (path and its full content), making the site if
+                it is new.
+            'copy' - copy a file from this chat's files (file, see manage_files) into the
+                site at path: for pictures and other non-text files.
+            'remove' - delete one file (path).
+            'list' - the site's files and address; with no name, the user's sites.
+            'delete' - take the whole site down.
+        status: A short present-tense line shown to the user, for example 'Publishing the
+            landing page'.
+        name: The site's name, which is the start of its address: lowercase letters,
+            digits and hyphens, for example 'priya-portfolio'.
+        path: The file's path inside the site, for example 'index.html' or 'img/logo.png'.
+        content: For 'write', the file's full text.
+        file: For 'copy', the name of a file in this chat's files.
+
+    Returns:
+        What was done and the site's address, or why not.
+    """
+    try:
+        user_id, chat_id = _lab_identity()
+    except RuntimeError:
+        return ToolFailure("No active chat.")
+    database = get_db()
+    if action == "list" and not name:
+        rows = database.execute("SELECT user_id, name, updated_at FROM static_sites WHERE user_id = ?"
+                                " ORDER BY name", (user_id,)).fetchall()
+        if not rows:
+            return "You have no static sites yet."
+        return "\n".join(f"- {r['name']}: {deployment_url(r['name'])} (updated {r['updated_at']} UTC)"
+                         for r in rows)
+    if action in ("remove", "list", "delete"):
+        row = _site_row(database, name) if isinstance(name, str) else None
+        if row is None or row["user_id"] != user_id:
+            return ToolFailure(f"You have no site called '{name}'.")
+        if action == "delete":
+            _delete_site(database, row)
+            return f"The site '{name}' is down and its files are deleted."
+        if action == "list":
+            files = _site_files(_site_dir(row))
+            lines = [f"- {f} ({size} bytes)" for f, size in files] or ["(no files yet)"]
+            return f"{deployment_url(name)}\n" + "\n".join(lines)
+        problem = site_path_problem(path)
+        target = _site_dir(row) / path if not problem else None
+        if problem or not target.is_file():
+            return ToolFailure(problem or f"The site has no file '{path}'.")
+        target.unlink()
+        return f"Removed {path} from {deployment_url(name)}"
+    if action not in ("write", "copy"):
+        return ToolFailure("action must be write, copy, remove, list or delete.")
+    problem = site_path_problem(path)
+    if problem:
+        return ToolFailure(problem)
+    if action == "write":
+        if Path(path).suffix.lower() not in SITE_TEXT_TYPES:
+            return ToolFailure(f"'{path}' is not a text file: put it in the chat's files and use "
+                               "action='copy'.")
+        if not isinstance(content, str) or not content:
+            return ToolFailure("Give the file's full text in content.")
+        data = content.encode("utf-8")
+    else:
+        if not chat_file_name_ok(file):
+            return ToolFailure(f"This chat has no file '{file}'. manage_files action='list' shows them.")
+        outputs = _outputs_dir(user_id, chat_id).resolve()
+        source = (outputs / file).resolve()
+        if outputs not in source.parents or not source.is_file():
+            return ToolFailure(f"This chat has no file '{file}'. manage_files action='list' shows them.")
+        if source.stat().st_size > SITE_FILE_MAX:
+            return ToolFailure(f"'{file}' is larger than {SITE_FILE_MAX // (1024 * 1024)} MB.")
+        data = source.read_bytes()
+    row = _claim_site(database, user_id, name)
+    if isinstance(row, ToolFailure):
+        return row
+    failed = _write_site_file(database, row, path, data)
+    if failed:
+        return failed
+    url = deployment_url(name)
+    has_index = (_site_dir(row) / "index.html").is_file()
+    return (f"Saved {path} ({len(data)} bytes). Live at {url}"
+            + ("" if has_index else " - it shows nothing until the site has an index.html."))
+
+
+CHAT_FILE_PART_RX = re.compile(r"[A-Za-z0-9 _()+,=-][A-Za-z0-9 _().+,=-]{0,199}")
+
+
+def chat_file_name_ok(name) -> bool:
+    r"""A file in a chat's files, named as manage_files lists it: plain parts joined by '/'.
+
+    Checked as text before the path is opened or resolved: on Windows a name
+    like \\host\share\x (or //host/x) would make this PC sign in to that host.
+    """
+    if not isinstance(name, str) or not name or len(name) > 400:
+        return False
+    parts = name.split("/")
+    return all(CHAT_FILE_PART_RX.fullmatch(part) and not part.endswith((".", " "))
+               and part.split(".")[0].strip().lower() not in SITE_DEVICE_NAMES for part in parts)
+
+
+def _site_candidates(rel: str) -> list[str]:
+    if not rel or rel.endswith("/"):
+        return [rel + "index.html"]
+    return [rel, rel + ".html", rel + "/index.html"]
+
+
+def serve_static_site(row, path: str):
+    """A file of a static site, with headers of its own (not Vormir's pages')."""
+    from flask import send_file
+
+    g.proxied_app = True             # security_headers leaves this response alone
+    plain = {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
+             "X-Content-Type-Options": "nosniff"}
+    if request.method not in ("GET", "HEAD"):
+        return "A static site takes no submissions.", 405, {**plain, "Allow": "GET, HEAD"}
+    if not row["is_approved"]:
+        return "This site is not available.", 403, plain
+    root = _site_dir(row).resolve()
+    rel = path.lstrip("/")            # request.path, already decoded once
+    found, status = None, 200
+    for candidate in _site_candidates(rel):
+        if site_path_problem(candidate) is None:
+            target = root / candidate
+            if target.is_file() and not target.is_symlink() and root in target.resolve().parents:
+                found = target
+                break
+    if found is None:
+        missing = root / "404.html"
+        if not missing.is_file():
+            return "Not found.", 404, plain
+        found, status = missing, 404
+    resp = send_file(found, mimetype=SITE_FILE_TYPES[found.suffix.lower()], conditional=True,
+                     max_age=SITE_CACHE_SECONDS)
+    resp.status_code = status if status != 200 else resp.status_code
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    return resp
+
+
 AVAILABLE_TOOLS = [get_current_time, fetch_url, web_search, lab_execute, browser_test,
                    build_plan, design_research,
                    compress_memory, request_user_interaction, render_ui, ui_create,
@@ -16314,7 +16714,7 @@ AVAILABLE_TOOLS = [get_current_time, fetch_url, web_search, lab_execute, browser
                    chess_play, generate_image, make_presentation,
                    analyze_youtube_video, send_self_email, remember,
                    read_tool_output, manage_files, schedule_task, repo_control,
-                   angel_security_audit]
+                   angel_security_audit, static_site]
 TOOLS_BY_NAME = {fn.__name__: fn for fn in AVAILABLE_TOOLS}
 
 # ---------------------------------------------------------------------------
@@ -16351,13 +16751,90 @@ PUBLIC_OFF_TOOLS = frozenset({
     "send_self_email",     # mail from the owner's account to a stranger's address
     "generate_image",      # a paid model
 })
+# Builders get these back (user_can_build), while the firewall around their
+# containers stands (public_apps_on): code, apps, and checks of those apps.
+BUILD_TOOLS = frozenset({"lab_execute", "repo_control"})   # not browser_test: see run_check
+# Only the public server has these: elsewhere apps are deployed with repo_control.
+PUBLIC_ONLY_TOOLS = frozenset({"static_site"})
 PUBLIC_OFF_PATHS = (
     "/api/terminal", "/api/device", "/device",          # a shell on the server
     "/api/workspace", "/workspace", "/api/agent", "/agent",  # Helios workspaces and runs
     "/api/me/ssh", "/api/me/ssh-password",             # SSH into the server
-    "/api/projects", "/api/preview", "/a",             # deployed apps and their previews
     "/api/connectors", "/api/github", "/github",       # other services' sign-ins
 )
+PUBLIC_BUILDER_PATHS = ("/api/projects", "/api/preview", "/a")   # deployed apps and their previews
+
+# Set by deploy/public_serve.py: whether the firewall that keeps containers off
+# this PC and its network is in place (deploy/sandbox_firewall.FirewallCheck).
+# None means apps were never switched on.
+_PUBLIC_APPS_CHECK = None
+PUBLIC_SANDBOX_DNS = ("1.1.1.1", "8.8.8.8")
+
+
+class SandboxOffError(RuntimeError):
+    """A container of code may not start now."""
+
+
+def set_public_apps_check(check) -> None:
+    global _PUBLIC_APPS_CHECK
+    _PUBLIC_APPS_CHECK = check
+
+
+def public_apps_on() -> bool:
+    """Whether the public server may run code and apps right now."""
+    check = _PUBLIC_APPS_CHECK
+    if check is None:
+        return False
+    try:
+        return bool(check())
+    except Exception:
+        logger.exception("The sandbox firewall check failed")
+        return False
+
+
+def sandbox_guard() -> None:
+    """Before any container of code is made or started. Only the public server
+    refuses, and only while its firewall is missing (a restart of Docker
+    Desktop takes the rules away until the keeper puts them back)."""
+    if public_mode() and not public_apps_on():
+        raise SandboxOffError("Apps are switched off on this server right now: the firewall "
+                              "that keeps them away from the owner's computer is not in place.")
+
+
+def user_can_build(database, user_id) -> bool:
+    """Who may run code and deploy apps. Everyone on the owner's own Vormir; on
+    the public server admins, the accounts an admin made builders, and with
+    VORMIR_EVERYONE_BUILDS=1 (for a server of its own, not the owner's PC)
+    every approved account."""
+    if not public_mode():
+        return True
+    if user_id is None:
+        return False
+    row = database.execute("SELECT is_admin, is_approved, is_builder FROM users WHERE id = ?",
+                           (user_id,)).fetchone()
+    if row is None or not row["is_approved"]:
+        return False
+    return bool(row["is_admin"] or row["is_builder"] or env("VORMIR_EVERYONE_BUILDS") == "1")
+
+
+def _app_days() -> int:
+    """VORMIR_APP_DAYS: how long a builder's app may run on the public server (0: no limit).
+    Admins' apps never expire."""
+    try:
+        return max(0, int(env("VORMIR_APP_DAYS") or 0))
+    except ValueError:
+        return 0
+
+
+def _app_expired(database, process_id: str) -> bool:
+    days = _app_days()
+    if not public_mode() or not days:
+        return False
+    row = database.execute(
+        "SELECT u.is_admin, r.created_at < datetime('now', ?) AS old FROM repo_history r"
+        " JOIN users u ON u.id = r.user_id WHERE r.process_id = ?",
+        (f"-{days} days", process_id)).fetchone()
+    return bool(row and row["old"] and not row["is_admin"])
 
 
 def public_mode() -> bool:
@@ -16371,16 +16848,29 @@ PUBLIC_OFF_PATTERNS = (
 )
 
 
+def _under(path: str, prefixes) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in prefixes)
+
+
 def public_path_off(path: str) -> bool:
     """Whether a page or API is switched off on the public server (whole path parts only)."""
-    return any(path == p or path.startswith(p + "/") for p in PUBLIC_OFF_PATHS) \
-        or any(rx.fullmatch(path) for rx in PUBLIC_OFF_PATTERNS)
+    return _under(path, PUBLIC_OFF_PATHS) or any(rx.fullmatch(path) for rx in PUBLIC_OFF_PATTERNS)
 
 
-def turn_tool_names(mode: str, command: str | None = None) -> set:
-    """The tools a turn in this mode (or for this command) may use."""
+def public_builder_path(path: str) -> bool:
+    """A page or API of deployed apps: on the public server, for builders only."""
+    return _under(path, PUBLIC_BUILDER_PATHS)
+
+
+def turn_tool_names(mode: str, command: str | None = None, user_id: int | None = None) -> set:
+    """The tools a turn in this mode (or for this command) may use, for this user."""
     names = _mode_tool_names(mode, command)
-    return names - PUBLIC_OFF_TOOLS if public_mode() else names
+    if not public_mode():
+        return names - PUBLIC_ONLY_TOOLS
+    off = PUBLIC_OFF_TOOLS
+    if user_id is not None and user_can_build(get_db(), user_id) and public_apps_on():
+        off = off - BUILD_TOOLS
+    return names - off
 
 
 def _mode_tool_names(mode: str, command: str | None) -> set:
@@ -19666,7 +20156,7 @@ def _generate_turn(r: redis.Redis, args: dict):
     turn_mode = args.get("mode") if args.get("mode") in MODES else (
         mode_row["mode"] if mode_row and mode_row["mode"] in MODES else "develop")
     turn_command = args.get("command") if args.get("command") in WORK_COMMANDS else None
-    allowed_tools = turn_tool_names(turn_mode, turn_command)
+    allowed_tools = turn_tool_names(turn_mode, turn_command, args.get("user_id"))
     turn_tools = [fn for fn in AVAILABLE_TOOLS if fn.__name__ in allowed_tools]
     g.turn_tools = allowed_tools
     # What this turn must hand in: on its last step that is the only tool
@@ -22231,6 +22721,7 @@ def _admin_user_view(row) -> dict:
         "name": row["display_name"],
         "status": status,
         "is_admin": bool(row["is_admin"]),
+        "is_builder": bool(row["is_builder"]) if "is_builder" in row.keys() else False,
         "sign_in": "google" if row["google_sub"] else "password",
         "email_verified": bool(row["email_verified"]),
         "created_at": row["created_at"],
@@ -22268,7 +22759,8 @@ def _admin_change_refused(target):
 @admin_bp.get("/admin")
 @require_admin
 def admin_page():
-    return render_template("admin.html")
+    # The public server shows its static sites and who may build apps.
+    return render_template("admin.html", public=public_mode())
 
 
 # --- The folder agent (2026-12-09): Gemini CLI doing a task in a folder on this computer, with a real
@@ -22825,6 +23317,79 @@ def admin_verify_email(user_id: int):
     log_admin_action(database, g.user, target, "marked email verified")
     database.commit()
     return jsonify(_admin_user_view(_admin_target(user_id)))
+
+
+@admin_bp.post("/api/admin/users/<int:user_id>/builder")
+@require_admin
+def admin_builder(user_id: int):
+    """Let an account run code and deploy apps on the public server, or stop it."""
+    target = _admin_target(user_id)
+    on = (request.get_json(silent=True) or {}).get("builder")
+    if not isinstance(on, bool):
+        return jsonify({"error": "Send {\"builder\": true} or {\"builder\": false}."}), 400
+    database = get_db()
+    database.execute("UPDATE users SET is_builder = ? WHERE id = ?", (int(on), user_id))
+    log_admin_action(database, g.user, target, "made a builder" if on else "no longer a builder")
+    database.commit()
+    if not on and not user_can_build(database, user_id):
+        stop_user_apps(database, user_id)
+    return jsonify(_admin_user_view(_admin_target(user_id)))
+
+
+def stop_user_apps(database, user_id: int) -> None:
+    """Stop everything an account runs in containers, for good (until started again).
+
+    Its apps are marked stopped by their owner, so no visit wakes them and the
+    reaper leaves them; their files stay. The containers stop in the background.
+    """
+    database.execute("UPDATE repo_history SET status = 'stopped', stopped_by = 'user',"
+                     " last_updated = datetime('now') WHERE user_id = ? AND status IN"
+                     " ('running', 'deploying', 'stopped') AND COALESCE(stopped_by, '') <> 'expired'",
+                     (user_id,))
+    database.commit()
+    prefix = _container_prefix()
+
+    def stop():
+        try:
+            client = _docker()
+            for c in client.containers.list(filters={"label": f"user={int(user_id)}"}):
+                if (_ours(c, "lab") or _ours(c, "repo")) and (c.name or "").startswith(prefix + "-"):
+                    c.stop(timeout=5)
+                    _forget_route((c.labels or {}).get("process_id", ""))
+        except Exception as exc:
+            logger.warning("Could not stop the containers of user %s: %s", user_id, exc)
+
+    threading.Thread(target=stop, name=f"stop-apps-u{user_id}", daemon=True).start()
+
+
+@admin_bp.get("/api/admin/sites")
+@require_admin
+def admin_sites():
+    rows = get_db().execute(
+        "SELECT s.*, u.username FROM static_sites s JOIN users u ON u.id = s.user_id"
+        " ORDER BY s.updated_at DESC").fetchall()
+    out = []
+    for r in rows:
+        files = _site_files(_site_dir(r))
+        out.append({"name": r["name"], "url": deployment_url(r["name"]), "owner": r["username"],
+                    "files": len(files), "bytes": sum(size for _, size in files),
+                    "updated_at": r["updated_at"]})
+    return jsonify(out)
+
+
+@admin_bp.delete("/api/admin/sites/<name>")
+@require_admin
+def admin_take_down_site(name: str):
+    database = get_db()
+    row = _site_row(database, name)
+    if row is None:
+        abort(404, description="No such site")
+    owner = database.execute("SELECT id, username FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+    _delete_site(database, row)
+    if owner is not None:
+        log_admin_action(database, g.user, owner, f"took down the site {name}")
+        database.commit()
+    return ("", 204)
 
 
 @admin_bp.post("/api/admin/users/<int:user_id>/end-sessions")
@@ -24498,18 +25063,17 @@ def create_app(test_config: dict | None = None) -> Flask:
             # run_due_tasks keeps them from starting the same task twice.
             start_scheduler(app)
 
+    # Intercept wildcard subdomains (phase 9): static sites and deployed apps.
+    # First, so an app's own paths are its own (an app may have an /agent page).
+    @app.before_request
+    def intercept_subdomains():
+        return handle_subdomain_proxy(app)
+
     # On the public server, what can reach this PC is not there (see public_mode).
     @app.before_request
     def public_off():
         if public_mode() and public_path_off(request.path):
             abort(404)
-
-    # Intercept wildcard subdomains (phase 9). The public server deploys nothing.
-    @app.before_request
-    def intercept_subdomains():
-        if public_mode():
-            return None
-        return handle_subdomain_proxy(app)
 
     # A deployed app's lasting link, /a/<name>/ (see app_link)
     app.add_url_rule("/a/<name>/", "app_link", app_link, defaults={"rest": ""}, methods=("GET", "HEAD"))
@@ -24584,6 +25148,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         if g.user is None or session.get("epoch", 0) != g.user["session_epoch"]:
             g.user = None
             session.clear()
+
+    # Deployed apps' pages on the public server: builders only, apps on (user_can_build).
+    @app.before_request
+    def public_builders_only():
+        if public_mode() and public_builder_path(request.path):
+            user = g.get("user")
+            if user is None or not public_apps_on() or not user_can_build(get_db(), user["id"]):
+                abort(404)
 
     # Register blueprints
     app.register_blueprint(auth_bp)
