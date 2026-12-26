@@ -89,3 +89,6 @@ docs/VORMIR_AUDIT.md
 
 # AGY provider per-chat scratch workspaces (Phase G)
 agy_workspaces/
+
+# wrangler (Cloudflare) keeps the account it used here
+.wrangler/
