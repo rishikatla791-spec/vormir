@@ -303,12 +303,12 @@ class Sites(Base):
             about = self.visit("priya.vormir.space", "/about")
             css = self.visit("priya.vormir.space", "/css/site.css")
         self.assertEqual((home.status_code, home.data), (200, b"<h1>Hello</h1>"))
-        self.assertEqual(home.mimetype, "text/html")
+        self.assertEqual(home.headers["Content-Type"], "text/html; charset=utf-8")   # once
         self.assertEqual(home.headers["X-Content-Type-Options"], "nosniff")
         self.assertNotIn("Set-Cookie", home.headers)
         self.assertNotIn("frame-ancestors", home.headers.get("Content-Security-Policy", ""))
         self.assertEqual(about.data, b"<p>About</p>")
-        self.assertEqual(css.mimetype, "text/css")
+        self.assertEqual(css.headers["Content-Type"], "text/css; charset=utf-8")
 
     def test_missing_pages_and_wrong_methods(self):
         with patch.dict(os.environ, PUBLIC):

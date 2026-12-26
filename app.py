@@ -16697,7 +16697,8 @@ def serve_static_site(row, path: str):
         if not missing.is_file():
             return "Not found.", 404, plain
         found, status = missing, 404
-    resp = send_file(found, mimetype=SITE_FILE_TYPES[found.suffix.lower()], conditional=True,
+    # The bare type: Werkzeug adds the charset to text types itself.
+    resp = send_file(found, mimetype=SITE_FILE_TYPES[found.suffix.lower()].split(";")[0], conditional=True,
                      max_age=SITE_CACHE_SECONDS)
     resp.status_code = status if status != 200 else resp.status_code
     resp.headers["X-Content-Type-Options"] = "nosniff"
