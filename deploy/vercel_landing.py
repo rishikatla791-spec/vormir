@@ -1,4 +1,4 @@
-"""Export the two landing pages as two static sites for Vercel.
+"""Export the two landing pages as two static sites (Cloudflare or Vercel).
 
     python deploy/vercel_landing.py      -> deploy/vercel/petrova/  (the crimson
                                             Petrova-lines page, /welcome)
@@ -7,11 +7,12 @@
 
 Neither page needs a server: each is one HTML file plus its scripts,
 styles, font and images (everything moving on them is drawn by WebGL in
-the browser). This renders each once, as an anonymous visitor sees it, but
-without the links into the app (sign up, sign in, and the cosmos page's
-link to the other edition, which is its own site); copies only the files
-it uses (tracked in git, so nothing stray goes out); and writes each a
-vercel.json with the security headers the app sends.
+the browser). This renders each once, as an anonymous visitor sees it, with
+its links into the app (Get started, sign in, the other edition) pointing at
+the app itself, APP_URL (https://app.vormir.space unless VORMIR_APP_URL says
+otherwise); copies only the files it uses (tracked in git, so nothing stray
+goes out); and writes the security headers the app sends, both as
+vercel.json (Vercel) and as _headers (Cloudflare).
 
 Run it again after changing a page, then commit deploy/vercel/. Each folder
 is its own Vercel project: Root Directory deploy/vercel/petrova or
@@ -27,6 +28,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP_URL = (os.environ.get("VORMIR_APP_URL", "").strip() or "https://app.vormir.space").rstrip("/")
+APP_LINK = re.compile(r'href="(/(?!static/)[^"]*)"')
 OUT = os.path.join(ROOT, "deploy", "vercel")
 
 # site folder -> (template, what it loads: folders and single files)
@@ -53,8 +56,23 @@ def render_pages():
         with application.test_request_context("/"):
             application.preprocess_request()
             g.user = None
-            pages[site] = render_template(template, static_export=True)
+            pages[site] = to_app(render_template(template, static_export=False))
     return pages, A.APP_CSP
+
+
+def to_app(html: str, app_url: str = "") -> str:
+    """Links into the app (/auth/register, /welcome, ...) go to the app's own address."""
+    base = (app_url or APP_URL).rstrip("/")
+    return APP_LINK.sub(lambda m: f'href="{base}{m.group(1)}"', html)
+
+
+def cloudflare_headers(headers: list) -> str:
+    """The same headers in Cloudflare's _headers format."""
+    out = []
+    for rule in headers:
+        out.append("/*" if rule["source"] == "/(.*)" else rule["source"])
+        out.extend(f"  {h['key']}: {h['value']}" for h in rule["headers"])
+    return "\n".join(out) + "\n"
 
 
 def tracked(paths):
@@ -80,7 +98,7 @@ def check(site_dir, html):
                         continue
                     if not os.path.isfile(os.path.normpath(os.path.join(dirpath, ref))):
                         problems.append(f"missing {ref} (from {name})")
-    for link in re.findall(r'href="(/(?!static/)[^"]*)"', html):
+    for link in APP_LINK.findall(html):
         problems.append("app link left: " + link)
     return problems
 
@@ -113,6 +131,8 @@ def main():
         with open(os.path.join(site_dir, "vercel.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"cleanUrls": True, "headers": headers}, f, indent=2)
             f.write("\n")
+        with open(os.path.join(site_dir, "_headers"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(cloudflare_headers(headers))
         problems = check(site_dir, pages[site])
         size = sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(site_dir) for n in ns)
         status = "ok" if not problems else "PROBLEMS: " + "; ".join(problems)
