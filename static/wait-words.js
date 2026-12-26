@@ -26,11 +26,22 @@
     "“Genius, billionaire, playboy, philanthropist.” Tony",
   ];
   const SPIRIT = [
-    "Assembling the answer", "Bargaining for more time", "Searching 14,000,605 futures",
-    "Snapping it into place", "Calling down the Bifrost", "Charging the arc reactor",
-    "Asking the Infinity Stones", "Opening a portal", "Suiting up", "Checking every timeline",
-    "Powering the repulsors", "Forging it in Nidavellir", "Polishing the shield",
-    "Tuning the vibranium", "Climbing to Vormir", "Jumping to hyperspace",
+    // the stones and Vormir
+    "Climbing to Vormir", "Trading for the Soul Stone", "Lining up all six stones", "Reading the Mind Stone",
+    "Bending time a little", "Folding space for a shortcut", "Asking the Infinity Stones",
+    // tech and suits
+    "Charging the arc reactor", "Calibrating the nanotech", "Asking J.A.R.V.I.S. to check",
+    "Rebooting the Mark 85", "Spinning up the Quinjet", "Printing a new suit", "Powering the repulsors",
+    // magic and realms
+    "Opening a portal", "Checking the Eye of Agamotto", "Rewinding the timeline",
+    "Stepping into the mirror dimension", "Shrinking to the quantum realm", "Calling down the Bifrost",
+    "Checking every timeline", "Jumping to hyperspace",
+    // the team
+    "Assembling the answer", "Suiting up", "Polishing the shield", "Lifting Mjolnir",
+    "Forging it in Nidavellir", "Tuning the vibranium", "Waking the Hulk, gently", "Bargaining for more time",
+    // fun ones
+    "Searching 14,000,605 futures", "Finding the one that works", "Snapping it into place",
+    "Asking Groot (he said Groot)", "Waiting for the post-credits scene",
   ];
   const desktop = Boolean(window.vormirDesktop);
   const text = (word) => (/[.!?…”]$|” \S+$/.test(word) ? word : `${word}…`);
