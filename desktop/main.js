@@ -671,7 +671,7 @@ function watchSource() {
   watch(path.join(ROOT, "static"), () => "page");
   watch(path.join(ROOT, "templates"), () => "page");       // serve.py turns template caching off
   watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-[a-z-]+\.(?:cs|ps1)$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
-    : f === "serve.py" ? "server" : null));
+    : /^(serve|inproc_redis)\.py$/.test(f) ? "server" : null));
   fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "") && changed(path.join(ROOT, file))) mark("server"); });
 }
 
