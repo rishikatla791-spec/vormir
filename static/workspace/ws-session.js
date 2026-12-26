@@ -5,7 +5,9 @@
   "use strict";
   const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const ICONS = document.getElementById("ws")?.dataset.icons || "";
-  const VERBS = (window.LN && window.LN.VERBS) || ["Working"];
+  const WAIT = window.VORMIR_WAIT;
+  const VERBS = (WAIT && WAIT.words) || (window.LN && window.LN.VERBS) || ["Working"];
+  const verbText = (v) => (WAIT ? WAIT.text(v) : v + "…");
   const POLL_MS = 1000, POLL_HIDDEN_MS = 4000;
 
   /* ------------------------------------------------------------ small helpers */
@@ -212,12 +214,12 @@
       }
       parts.push(card);
     }
-    if (!this.verb) { this.verb = el("div", "ws-verb"); this.verb.append(el("span", "ws-spin"), el("span", "", VERBS[0] + "…")); }
+    if (!this.verb) { this.verb = el("div", "ws-verb"); this.verb.append(el("span", "ws-spin"), el("span", "", verbText(VERBS[0]))); }
     parts.push(this.verb);
     this.live.replaceChildren(...parts);
     if (!this._verbTimer) {
       let i = Math.floor(Math.random() * VERBS.length);
-      this._verbTimer = setInterval(() => { i = (i + 1) % VERBS.length; this.verb.lastChild.textContent = VERBS[i] + "…"; }, 3200);
+      this._verbTimer = setInterval(() => { i = (i + 1) % VERBS.length; this.verb.lastChild.textContent = verbText(VERBS[i]); }, 3200);
     }
   };
   /* After the turn: its state, the result card (a page it built) and Vormir's own checks. */

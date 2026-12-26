@@ -54,8 +54,10 @@
     const spin = el("span", "ln-spin");
     spin.setAttribute("aria-hidden", "true");
     for (let i = 0; i < 8; i++) spin.appendChild(el("i"));
-    const words = (window.LN && window.LN.VERBS) || ["Gathering the light"];
-    n.append(spin, el("span", "ln-verb-word", `${words[Math.floor(Math.random() * words.length)]}…`));
+    const wait = window.VORMIR_WAIT;
+    const words = (wait && wait.words) || (window.LN && window.LN.VERBS) || ["Gathering the light"];
+    const word = words[Math.floor(Math.random() * words.length)];
+    n.append(spin, el("span", "ln-verb-word", wait ? wait.text(word) : `${word}…`));
     return n;
   }
 

@@ -1286,8 +1286,9 @@ function connectionLost(turn) {
   });
 }
 
-/* While a reply is on its way: the identity's eight-dot spinner and its own calm
-   words (brand.js LN.VERBS, plus Vormir's below), never "Loading…". General
+/* While a reply is on its way: the identity's eight-dot spinner and Vormir's
+   waiting lines (wait-words.js: film quotes on the desktop, lines in the same
+   spirit on the web; else brand.js LN.VERBS plus Vormir's below), never "Loading…". General
    states ("Thinking…", "Switching model…") rotate through the words; a tool's
    own line ("Searching the web for …") stays as written, because it says what
    is really happening. */
@@ -1299,7 +1300,12 @@ const VORMIR_VERBS = [
 const GENERAL_STATUS = /^(thinking|working|switching model|loading|one moment)/i;
 
 function statusWords() {
+  if (window.VORMIR_WAIT && window.VORMIR_WAIT.words.length) return [...window.VORMIR_WAIT.words];
   return [...((window.LN && window.LN.VERBS) || []), ...VORMIR_VERBS];
+}
+
+function waitText(word) {
+  return window.VORMIR_WAIT ? window.VORMIR_WAIT.text(word) : `${word}…`;
 }
 
 function ensureStatus(turn) {
@@ -1326,13 +1332,13 @@ function setStatus(turn, text) {
   if (!GENERAL_STATUS.test(text || "")) { word.textContent = text || ""; return; }
   const words = statusWords();
   let i = Math.floor(Math.random() * words.length);
-  word.textContent = `${words[i]}…`;
+  word.textContent = waitText(words[i]);
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   turn.statusTimer = setInterval(() => {
     word.classList.add("is-out");
     setTimeout(() => {
       i = (i + 1) % words.length;
-      word.textContent = `${words[i]}…`;
+      word.textContent = waitText(words[i]);
       word.classList.remove("is-out");
       word.classList.add("is-in");
       void word.offsetWidth;
