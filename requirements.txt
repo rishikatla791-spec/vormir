@@ -86,6 +86,12 @@ pillow==12.3.0
 # --- Production server (Linux only; Gunicorn does not run on Windows) ---
 gunicorn==23.0.0; sys_platform != "win32"
 
+# --- Servers on a PC (desktop/serve.py, deploy/public_serve.py) ---------
+# Redis inside the one process (desktop/inproc_redis.py), and Waitress, the
+# web server that runs on Windows too.
+fakeredis==2.41.0
+waitress==3.0.2
+
 # The exact version of every package, direct and transitive, for Windows
 # and Linux alike, is in requirements.lock. Install from that:
 #     uv pip sync requirements.lock
