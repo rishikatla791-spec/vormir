@@ -139,7 +139,8 @@ class Routes(unittest.TestCase):
             self.assertFalse(A.public_path_off("/agents-guide"))
             self.assertFalse(A.public_path_off("/api/projectsx"))
             self.assertTrue(A.public_path_off("/agent"))
-            self.assertTrue(A.public_path_off("/api/projects/1"))
+            self.assertTrue(A.public_builder_path("/api/projects/1"))   # builders only (test_public_apps)
+            self.assertFalse(A.public_builder_path("/api/projectsx"))
 
     def test_a_visitors_forwarded_host_is_not_taken(self):
         with patch.dict(os.environ, dict(PUBLIC, TRUST_PROXY="1")):
@@ -162,10 +163,12 @@ class Routes(unittest.TestCase):
             self.assertEqual(self.client.get("/api/chats").status_code, 200)
             self.assertEqual(self.client.post("/api/chats", json={}).status_code, 201)
 
-    def test_a_subdomain_is_never_proxied(self):
+    def test_the_apps_own_address_is_vormir_and_others_are_sites_or_apps(self):
         with patch.dict(os.environ, dict(PUBLIC, VORMIR_DOMAIN="vormir.space")):
-            res = self.client.get("/healthz", headers={"Host": "someapp.vormir.space"})
-        self.assertEqual(res.status_code, 200)
+            mine = self.client.get("/healthz", headers={"Host": "app.vormir.space"})
+            other = self.client.get("/healthz", headers={"Host": "someapp.vormir.space"})
+        self.assertEqual(mine.status_code, 200)
+        self.assertEqual(other.status_code, 404)      # no site or app of that name
 
     def test_the_private_server_is_unchanged(self):
         with patch.dict(os.environ, PRIVATE):
