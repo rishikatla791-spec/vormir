@@ -71,6 +71,31 @@
     </div>
   </section>
 
+  {% if public %}
+  <section class="admin-section" aria-labelledby="sites-heading">
+    <div class="admin-section-head">
+      <h2 id="sites-heading">Static sites</h2>
+      <button type="button" class="btn-ghost" id="sites-refresh">Refresh</button>
+    </div>
+    <p id="sites-status" class="admin-status" role="status">Loading sites…</p>
+    <div class="admin-table-wrap">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th scope="col">Site</th>
+            <th scope="col">Owner</th>
+            <th scope="col">Files</th>
+            <th scope="col">Updated</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="sites-body"></tbody>
+      </table>
+    </div>
+    <p class="admin-note">Every approved account can publish plain-file sites under this domain. Take down anything that pretends to be someone else or asks for passwords.</p>
+  </section>
+  {% endif %}
+
   <section class="admin-section" aria-labelledby="keys-heading">
     <div class="admin-section-head">
       <h2 id="keys-heading">Shared Gemini keys</h2>
@@ -161,14 +186,14 @@
 (function () {
   const CSRF = document.querySelector('meta[name="csrf-token"]').content;
   const ME = {{ g.user["id"] | tojson }};
+  const PUBLIC = {{ public | tojson }};
   let accounts = [];
   let filter = "pending";
 
-  async function call(path, method = "GET") {
-    const res = await fetch(path, {
-      method,
-      headers: { Accept: "application/json", "X-CSRF-Token": CSRF },
-    });
+  async function call(path, method = "GET", body = null) {
+    const headers = { Accept: "application/json", "X-CSRF-Token": CSRF };
+    if (body) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (res.status === 401) { location.href = "/auth/login?next=/admin"; throw new Error("Signed out"); }
     const body = res.status === 204 ? null : await res.json().catch(() => null);
     if (!res.ok) throw new Error((body && body.error) || `The server answered ${res.status}.`);
@@ -213,7 +238,14 @@
       verify: [`/api/admin/users/${user.id}/verify-email`, "POST"],
       sessions: [`/api/admin/users/${user.id}/end-sessions`, "POST"],
       remove: [`/api/admin/users/${user.id}`, "DELETE"],
+      builder: [`/api/admin/users/${user.id}/builder`, "POST", { builder: true }],
+      unbuilder: [`/api/admin/users/${user.id}/builder`, "POST", { builder: false }],
     };
+    if (action === "builder" && !(await confirmAction(
+        `Let ${name} build apps?`,
+        "They can run code and deploy apps on this server, in Docker on this computer. " +
+        "Apps reach the internet but nothing on this computer or its network. Only do this for people you trust.",
+        "Let them build"))) return;
     if (action === "revoke" && !(await confirmAction(
         `Remove ${name}'s access?`,
         "They are signed out everywhere, any reply or terminal they have running stops, " +
@@ -228,7 +260,8 @@
     try {
       await call(...routes[action]);
       const done = { approve: "approved", revoke: "no longer has access", verify: "has a verified email",
-                     sessions: "is signed out everywhere", remove: "was deleted" }[action];
+                     sessions: "is signed out everywhere", remove: "was deleted",
+                     builder: "can build apps", unbuilder: "can no longer build apps" }[action];
       status.classList.remove("error");
       status.textContent = `${name} ${done}.`;
       await load();
@@ -258,6 +291,7 @@
       const who = el("td", { class: "who" }, el("strong", {}, u.name || u.email), el("span", {}, u.email));
       const state = el("td", {}, el("span", { class: `pill ${u.status}` }, STATUS[u.status]));
       if (u.is_admin) state.append(el("span", { class: "pill admin" }, "Admin"));
+      if (PUBLIC && u.is_builder && !u.is_admin) state.append(el("span", { class: "pill admin" }, "Builder"));
       const signin = (u.sign_in === "google" ? "Google" : "Password") +
                      (u.email_verified ? "" : " · email unverified");
       const actions = el("div", { class: "actions" });
@@ -274,6 +308,9 @@
         if (u.status === "approved") add("Remove access", "revoke", "danger");
         if (!u.email_verified) add("Verify email", "verify");
         if (u.status === "approved") add("Sign out everywhere", "sessions");
+        if (PUBLIC && u.status === "approved" && !u.is_admin) {
+          add(u.is_builder ? "Stop building" : "Let them build", u.is_builder ? "unbuilder" : "builder");
+        }
         add("Delete", "remove", "danger");
       }
       body.append(el("tr", {}, who, state, el("td", {}, signin), el("td", {}, String(u.chats ?? 0)),
@@ -331,9 +368,45 @@
     document.querySelectorAll(".admin-filter button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     render();
   }));
+  async function loadSites() {
+    const status = document.getElementById("sites-status");
+    const body = document.getElementById("sites-body");
+    try {
+      const sites = await call("/api/admin/sites");
+      body.replaceChildren();
+      if (!sites.length) body.append(el("tr", { class: "empty-row" }, el("td", { colspan: "5" }, "No sites yet.")));
+      for (const site of sites) {
+        const link = el("a", { href: site.url, target: "_blank", rel: "noopener noreferrer" }, site.name);
+        const down = el("button", { type: "button", class: "btn-sm danger", onclick: async (e) => {
+          if (!(await confirmAction(`Take down ${site.name}?`,
+              `This deletes the site and all of its files (owner: ${site.owner}). It cannot be undone.`,
+              "Take down"))) return;
+          e.currentTarget.disabled = true;
+          try {
+            await call(`/api/admin/sites/${encodeURIComponent(site.name)}`, "DELETE");
+            status.textContent = `${site.name} was taken down.`;
+            loadSites();
+            loadLog();
+          } catch (err) {
+            status.textContent = err.message;
+          }
+        } }, "Take down");
+        const size = site.bytes < 1048576 ? `${Math.ceil(site.bytes / 1024)} KB` : `${(site.bytes / 1048576).toFixed(1)} MB`;
+        body.append(el("tr", {}, el("td", {}, link), el("td", {}, site.owner),
+                       el("td", {}, `${site.files} (${size})`), el("td", {}, when(site.updated_at)),
+                       el("td", {}, el("div", { class: "actions" }, down))));
+      }
+      if (status.textContent === "Loading sites…") status.textContent = "";
+    } catch (err) {
+      status.textContent = "Could not load sites: " + err.message;
+    }
+  }
+
   document.getElementById("keys-refresh").addEventListener("click", loadKeys);
+  if (PUBLIC) document.getElementById("sites-refresh").addEventListener("click", loadSites);
   load();
   loadKeys();
+  if (PUBLIC) loadSites();
 })();
 </script>
 {% endblock %}
