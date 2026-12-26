@@ -6,9 +6,16 @@
 
 It is a separate Vormir from the one the desktop app runs: its own database,
 uploads and secret key (in VORMIR_PUBLIC_DATA), and public mode on (see
-app.public_mode), so nothing a visitor says can reach this PC: no code runs,
-terminals, Helios, deploys, connectors or email. New accounts wait for an
-admin's approval before they can chat.
+app.public_mode), so nothing a visitor says can reach this PC: no terminals,
+Helios, connectors or email. New accounts wait for an admin's approval
+before they can chat.
+
+Every approved account can publish static sites at <name>.<domain>
+(static_site: plain files, no code runs here). Admins, and the accounts an
+admin makes builders, can also run code and deploy apps, in Docker, inside
+the firewall of deploy/sandbox_firewall.py: apps reach the internet and
+nothing on this PC or its network. Without Docker, or while that firewall is
+not in place, apps are off and everything else works.
 
 Visitors come through a named Cloudflare tunnel (cloudflared, signed in once
 with `cloudflared tunnel login`): Cloudflare's edge -> the tunnel -> this
@@ -20,8 +27,14 @@ Environment (all optional):
   VORMIR_PUBLIC_DATA   data folder              (default ~/.vormir/public)
   VORMIR_PUBLIC_PORT   port on 127.0.0.1        (default 5100)
   VORMIR_PUBLIC_THREADS  request threads        (default 32; each open chat stream holds one)
+  VORMIR_PUBLIC_DOMAIN the domain of sites and apps (default vormir.space)
   VORMIR_TUNNEL        the tunnel's name        (default vormir)
   VORMIR_CLOUDFLARED   path to cloudflared      (default: found on PATH)
+  VORMIR_PUBLIC_APPS   0 keeps apps off even with Docker running (default 1)
+  VORMIR_APP_DAYS      days a builder's app runs before it ends (default 0: no limit; admins' never end)
+  VORMIR_EVERYONE_BUILDS  1 lets every approved account build (for a server of its own, not this PC)
+  VORMIR_LAB_MEMORY, VORMIR_LAB_CPUS, VORMIR_LAB_MAX_RUNNING, VORMIR_DEPLOY_MAX_RUNNING
+                       each container's size, and how many run per person (defaults below)
 """
 from __future__ import annotations
 
@@ -36,10 +49,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "deploy"))
+import sandbox_firewall  # noqa: E402  (next to this file)
 DEFAULT_PORT = 5100
 DEFAULT_THREADS = 32
 DEFAULT_TUNNEL = "vormir"
+DEFAULT_DOMAIN = "vormir.space"
 CONTAINER_PREFIX = "vormirpublic"   # never the owner's Vormir's containers (its prefix is "stellar")
+SANDBOX_POOL = "10.214.0.0/16"      # the owner's Vormir uses 10.213.0.0/16
+# Smaller than the owner's Vormir's, for a laptop shared with its owner.
+LIMITS = {"VORMIR_LAB_MEMORY": "1g", "VORMIR_LAB_CPUS": "1", "VORMIR_LAB_MAX_RUNNING": "2",
+          "VORMIR_DEPLOY_MAX_RUNNING": "3"}
 
 
 def public_environment() -> None:
@@ -51,6 +71,17 @@ def public_environment() -> None:
     # User and chat ids start again at 1 here, so a shared prefix would let this
     # server stop or remove the owner's own lab containers.
     os.environ["VORMIR_CONTAINER_PREFIX"] = CONTAINER_PREFIX
+    # Its own bridges, which the firewall matches (sandbox_firewall.IFACE), and addresses.
+    os.environ["VORMIR_SANDBOX_BRIDGE_PREFIX"] = sandbox_firewall.BRIDGE_PREFIX
+    os.environ["VORMIR_SANDBOX_POOL"] = SANDBOX_POOL
+    os.environ["VORMIR_DOMAIN"] = public_domain()
+    os.environ.pop("VORMIR_APP_LINKS", None)    # apps and sites at <name>.<domain>
+    for name, value in LIMITS.items():
+        os.environ.setdefault(name, value)
+
+
+def public_domain() -> str:
+    return (os.environ.get("VORMIR_PUBLIC_DOMAIN", "").strip() or DEFAULT_DOMAIN).lower()
 
 
 def data_dir() -> Path:
@@ -88,12 +119,43 @@ def app_config(data: Path) -> dict:
         "DEPLOYMENTS_DIR": str(data / "deploy"),
         "SANDBOX_DIR": str(data / "sandbox"),
         "UPLOADS_DIR": str(data / "uploads"),
+        "SITES_DIR": str(data / "sites"),
         "AGY_WORKSPACES_DIR": str(data / "helios"),
+        "VORMIR_DOMAIN": public_domain(),
         "BACKGROUND_THREADS": True,
     }
 
 
-def build_app():
+def start_apps(A) -> bool:
+    """Turn apps on, if Docker runs and the firewall around them is proven in place.
+
+    The keeper container keeps the rules while Docker runs; the check handed to
+    the app asks again (every few seconds at most) before tools are offered or
+    a container starts, so apps go off the moment the rules are gone.
+    """
+    if os.environ.get("VORMIR_PUBLIC_APPS", "1").strip() == "0":
+        print("public_serve.py: apps are off (VORMIR_PUBLIC_APPS=0)", flush=True)
+        return False
+    try:
+        client = sandbox_firewall._docker()
+        client.ping()
+    except Exception as exc:
+        print(f"public_serve.py: apps are off: Docker is not running ({type(exc).__name__})", flush=True)
+        return False
+    try:
+        ready = sandbox_firewall.ensure(client, CONTAINER_PREFIX)
+    except Exception as exc:
+        print(f"public_serve.py: apps are off: the firewall could not start ({exc})", flush=True)
+        return False
+    if not ready:
+        print("public_serve.py: apps are off: the firewall rules did not take hold", flush=True)
+        return False
+    A.set_public_apps_check(sandbox_firewall.FirewallCheck(CONTAINER_PREFIX))
+    print("public_serve.py: apps are on, inside the firewall (internet only, nothing on this PC)", flush=True)
+    return True
+
+
+def build_app(apps: bool = False):
     """The public app. Imports app.py, so call public_environment() first."""
     sys.path.insert(0, str(ROOT))
     sys.path.insert(0, str(ROOT / "desktop"))
@@ -108,6 +170,8 @@ def build_app():
         sys.exit("public_serve.py: public mode did not turn on; refusing to serve")
     data = data_dir()
     data.mkdir(parents=True, exist_ok=True)
+    if apps:
+        start_apps(A)        # before create_app, which starts the reaper only when apps are on
     return A, A.create_app(app_config(data))
 
 
@@ -171,7 +235,7 @@ def serve(with_tunnel: bool) -> None:
     threads = setting_int("VORMIR_PUBLIC_THREADS", DEFAULT_THREADS, 4, 256)
     if not port_free(port):
         sys.exit(f"public_serve.py: port {port} on 127.0.0.1 is in use (another copy running?)")
-    _, flask_app = build_app()
+    _, flask_app = build_app(apps=True)
     from waitress import serve as waitress_serve
 
     if with_tunnel:
