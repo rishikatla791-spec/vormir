@@ -11,171 +11,468 @@
 #}
 
 {% block body %}
-<main class="admin" id="main">
-  <header class="admin-head">
-    <div>
-      <h1>Administration</h1>
-      <p class="admin-sub">Health, available features, accounts and provider limits.</p>
+<main class="adm" id="main">
+  <header class="adm-hero">
+    <div class="adm-hero-inner">
+      <div class="adm-hero-text">
+        <span class="adm-eyebrow">ADMIN CONSOLE</span>
+        <h1>Administration</h1>
+        <p class="adm-hero-sub">Health, capabilities, accounts and provider limits.</p>
+      </div>
+      <a class="adm-btn adm-btn--outline" href="{{ url_for('index') }}">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"/></svg>
+        Back to chats
+      </a>
     </div>
-    <a class="btn-secondary" href="{{ url_for('index') }}">Back to chats</a>
   </header>
 
-  <section id="operations-dashboard" class="admin-section operations" aria-labelledby="operations-heading">
-    <div class="admin-section-head"><div><p class="ops-eyebrow">OPERATIONS</p><h2 id="operations-heading">System health</h2></div><button type="button" class="btn-secondary" id="operations-refresh">Refresh health</button></div>
-    <p id="operations-status" role="status">Checking services and capabilities…</p>
-    <div id="operations-checks" class="ops-grid"></div>
-    <div id="operations-features" class="ops-grid ops-features"></div>
-    <div class="ops-detail"><h3>Configuration and limits</h3><p id="operations-provider"></p><p id="operations-storage"></p><ul id="operations-issues"></ul></div>
-    <div class="ops-detail"><h3>Tool reliability</h3><p id="operations-tools"></p><ul id="operations-failures"></ul><p class="admin-note">Last 20 recorded failures. Arguments, results and credentials are excluded. Side-effecting tool calls are not automatically replayed.</p></div>
-    <div class="ops-detail ops-doctor"><h3>Doctor</h3>
-      <p id="operations-doctor-summary"></p>
-      <ul id="operations-incidents"></ul>
-      <h4>What Vormir fixed by itself</h4>
-      <ul id="operations-actions"></ul>
-      <h4>Recently back to normal</h4>
-      <ul id="operations-resolved"></ul>
-      <p class="admin-note">Vormir checks itself every minute. For known problems it tries a safe fix first (clean up disk by the retention rules, make a backup, stop a stuck reply, pause scheduled tasks while every model is out of quota), at most three times an hour each, and never touches users' data. Anything it cannot fix is alerted to admins once when confirmed and once when it is over.</p></div>
-    <div class="ops-detail ops-doctor" id="repairs"><h3>Self-repair</h3>
-      <p class="admin-note">When the same crash in Vormir's code happens three times, Vormir writes a test that reproduces it and the smallest fix, and proves both in a locked-down container. The fix waits here for you. Approve pushes its branch for review; nothing is merged or deployed until you merge it. It never touches sign-in, keys, sessions, permissions or the sandbox walls.</p>
-      <ul id="repairs-jobs"></ul>
-      <h4>Crashes it has noticed</h4>
-      <ul id="repairs-crashes"></ul></div>
-    <p class="admin-note" id="operations-checked"></p>
-  </section>
+  <nav class="adm-tabs" role="tablist" aria-label="Admin sections">
+    <button role="tab" aria-selected="true" data-tab="health">Health</button>
+    <button role="tab" aria-selected="false" data-tab="accounts">Accounts</button>
+    {% if public %}<button role="tab" aria-selected="false" data-tab="sites">Sites</button>{% endif %}
+    <button role="tab" aria-selected="false" data-tab="keys">Keys</button>
+    <button role="tab" aria-selected="false" data-tab="log">Log</button>
+  </nav>
 
-  <section class="admin-section" aria-labelledby="accounts-heading">
-    <div class="admin-section-head">
-      <h2 id="accounts-heading">Accounts</h2>
-      <div class="admin-filter" role="group" aria-label="Show accounts">
-        <button type="button" data-filter="pending" aria-pressed="true">Waiting <span data-count="pending"></span></button>
-        <button type="button" data-filter="approved" aria-pressed="false">Approved <span data-count="approved"></span></button>
-        <button type="button" data-filter="revoked" aria-pressed="false">Removed access <span data-count="revoked"></span></button>
-        <button type="button" data-filter="all" aria-pressed="false">All</button>
+  <div class="adm-panels">
+
+    <!-- HEALTH -->
+    <section class="adm-panel adm-panel--active" data-panel="health" id="operations-dashboard"
+             aria-labelledby="operations-heading">
+      <div class="adm-panel-head">
+        <div>
+          <p class="ops-eyebrow">OPERATIONS</p>
+          <h2 id="operations-heading">System health</h2>
+        </div>
+        <button type="button" class="adm-btn adm-btn--ghost" id="operations-refresh">Refresh</button>
       </div>
-    </div>
-    <p id="accounts-status" class="admin-status" role="status">Loading accounts…</p>
-    <div class="admin-table-wrap">
-      <table class="admin-table">
-        <thead>
-          <tr>
-            <th scope="col">Account</th>
-            <th scope="col">Status</th>
-            <th scope="col">Signs in with</th>
-            <th scope="col">Chats</th>
-            <th scope="col">Last sign-in</th>
-            <th scope="col"><span class="sr-only">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody id="accounts-body"></tbody>
-      </table>
-    </div>
-  </section>
+      <p id="operations-status" role="status" class="adm-status">Checking services and capabilities…</p>
+      <div id="operations-checks" class="ops-grid"></div>
+      <div id="operations-features" class="ops-grid ops-features"></div>
+      <div class="adm-card adm-card--detail">
+        <h3>Configuration and limits</h3>
+        <p id="operations-provider"></p>
+        <p id="operations-storage"></p>
+        <ul id="operations-issues"></ul>
+      </div>
+      <div class="adm-card adm-card--detail">
+        <h3>Tool reliability</h3>
+        <p id="operations-tools"></p>
+        <ul id="operations-failures"></ul>
+        <p class="adm-footnote">Last 20 recorded failures. Arguments, results and credentials are excluded. Side-effecting tool calls are not automatically replayed.</p>
+      </div>
+      <div class="adm-card adm-card--detail ops-doctor">
+        <h3>Doctor</h3>
+        <p id="operations-doctor-summary"></p>
+        <ul id="operations-incidents"></ul>
+        <h4>What Vormir fixed by itself</h4>
+        <ul id="operations-actions"></ul>
+        <h4>Recently back to normal</h4>
+        <ul id="operations-resolved"></ul>
+        <p class="adm-footnote">Vormir checks itself every minute. For known problems it tries a safe fix first (clean up disk by the retention rules, make a backup, stop a stuck reply, pause scheduled tasks while every model is out of quota), at most three times an hour each, and never touches users' data. Anything it cannot fix is alerted to admins once when confirmed and once when it is over.</p>
+      </div>
+      <div class="adm-card adm-card--detail ops-doctor" id="repairs">
+        <h3>Self-repair</h3>
+        <p class="adm-footnote">When the same crash in Vormir's code happens three times, Vormir writes a test that reproduces it and the smallest fix, and proves both in a locked-down container. The fix waits here for you. Approve pushes its branch for review; nothing is merged or deployed until you merge it. It never touches sign-in, keys, sessions, permissions or the sandbox walls.</p>
+        <ul id="repairs-jobs"></ul>
+        <h4>Crashes it has noticed</h4>
+        <ul id="repairs-crashes"></ul>
+      </div>
+      <p class="adm-footnote" id="operations-checked"></p>
+    </section>
 
-  {% if public %}
-  <section class="admin-section" aria-labelledby="sites-heading">
-    <div class="admin-section-head">
-      <h2 id="sites-heading">Static sites</h2>
-      <button type="button" class="btn-ghost" id="sites-refresh">Refresh</button>
-    </div>
-    <p id="sites-status" class="admin-status" role="status">Loading sites…</p>
-    <div class="admin-table-wrap">
-      <table class="admin-table">
-        <thead>
-          <tr>
-            <th scope="col">Site</th>
-            <th scope="col">Owner</th>
-            <th scope="col">Files</th>
-            <th scope="col">Updated</th>
-            <th scope="col"><span class="sr-only">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody id="sites-body"></tbody>
-      </table>
-    </div>
-    <p class="admin-note">Every approved account can publish plain-file sites under this domain. Take down anything that pretends to be someone else or asks for passwords.</p>
-  </section>
-  {% endif %}
+    <!-- ACCOUNTS -->
+    <section class="adm-panel" data-panel="accounts" aria-labelledby="accounts-heading">
+      <div class="adm-panel-head">
+        <h2 id="accounts-heading">Accounts</h2>
+        <div class="adm-seg" role="group" aria-label="Show accounts">
+          <button type="button" data-filter="pending" aria-pressed="true">Waiting <span data-count="pending"></span></button>
+          <button type="button" data-filter="approved" aria-pressed="false">Approved <span data-count="approved"></span></button>
+          <button type="button" data-filter="revoked" aria-pressed="false">Removed <span data-count="revoked"></span></button>
+          <button type="button" data-filter="all" aria-pressed="false">All</button>
+        </div>
+      </div>
+      <p id="accounts-status" class="adm-status" role="status">Loading accounts…</p>
+      <div class="adm-table-wrap">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th scope="col">Account</th>
+              <th scope="col">Status</th>
+              <th scope="col">Signs in with</th>
+              <th scope="col">Chats</th>
+              <th scope="col">Last sign-in</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="accounts-body"></tbody>
+        </table>
+      </div>
+    </section>
 
-  <section class="admin-section" aria-labelledby="keys-heading">
-    <div class="admin-section-head">
-      <h2 id="keys-heading">Shared Gemini keys</h2>
-      <button type="button" class="btn-ghost" id="keys-refresh">Refresh</button>
-    </div>
-    <p id="keys-status" class="admin-status" role="status">Loading keys…</p>
-    <div class="admin-table-wrap">
-      <table class="admin-table">
-        <thead>
-          <tr>
-            <th scope="col">Key</th>
-            <th scope="col">State</th>
-            <th scope="col">Used today</th>
-          </tr>
-        </thead>
-        <tbody id="keys-body"></tbody>
-      </table>
-    </div>
-    <p class="admin-note">This is the server's shared key pool. Personal key availability is shown in System health. Shared keys are shown by fingerprint only; credentials are never sent back.</p>
-  </section>
+    <!-- STATIC SITES -->
+    {% if public %}
+    <section class="adm-panel" data-panel="sites" aria-labelledby="sites-heading">
+      <div class="adm-panel-head">
+        <h2 id="sites-heading">Static sites</h2>
+        <button type="button" class="adm-btn adm-btn--ghost" id="sites-refresh">Refresh</button>
+      </div>
+      <p id="sites-status" class="adm-status" role="status">Loading sites…</p>
+      <div class="adm-table-wrap">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th scope="col">Site</th>
+              <th scope="col">Owner</th>
+              <th scope="col">Files</th>
+              <th scope="col">Updated</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="sites-body"></tbody>
+        </table>
+      </div>
+      <p class="adm-footnote">Every approved account can publish plain-file sites under this domain. Take down anything that pretends to be someone else or asks for passwords.</p>
+    </section>
+    {% endif %}
 
-  <section class="admin-section" aria-labelledby="log-heading">
-    <div class="admin-section-head"><h2 id="log-heading">Recent changes</h2></div>
-    <ul id="log-list" class="admin-log"></ul>
-  </section>
+    <!-- KEYS -->
+    <section class="adm-panel" data-panel="keys" aria-labelledby="keys-heading">
+      <div class="adm-panel-head">
+        <h2 id="keys-heading">Shared Gemini keys</h2>
+        <button type="button" class="adm-btn adm-btn--ghost" id="keys-refresh">Refresh</button>
+      </div>
+      <p id="keys-status" class="adm-status" role="status">Loading keys…</p>
+      <div class="adm-table-wrap">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th scope="col">Key</th>
+              <th scope="col">State</th>
+              <th scope="col">Used today</th>
+            </tr>
+          </thead>
+          <tbody id="keys-body"></tbody>
+        </table>
+      </div>
+      <p class="adm-footnote">This is the server's shared key pool. Personal key availability is shown in System health. Shared keys are shown by fingerprint only; credentials are never sent back.</p>
+    </section>
+
+    <!-- LOG -->
+    <section class="adm-panel" data-panel="log" aria-labelledby="log-heading">
+      <div class="adm-panel-head"><h2 id="log-heading">Recent changes</h2></div>
+      <ul id="log-list" class="adm-log"></ul>
+    </section>
+  </div>
 </main>
 
-<dialog id="confirm-dialog" class="admin-dialog" aria-labelledby="confirm-title">
+<dialog id="confirm-dialog" class="adm-dialog" aria-labelledby="confirm-title">
   <form method="dialog">
     <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
-    <div class="admin-dialog-actions">
-      <button value="cancel" class="btn-secondary" type="submit">Cancel</button>
-      <button value="ok" class="btn-danger" type="submit" id="confirm-ok"></button>
+    <div class="adm-dialog-actions">
+      <button value="cancel" class="adm-btn adm-btn--outline" type="submit">Cancel</button>
+      <button value="ok" class="adm-btn adm-btn--danger" type="submit" id="confirm-ok"></button>
     </div>
   </form>
 </dialog>
 
 <style>
-  .admin { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 28px; }
-  .admin-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; }
-  .admin-head h1 { margin: 0; font-size: 24px; }
-  .admin-sub { margin: 4px 0 0; color: var(--text-dim); font-size: 14px; }
-  .admin-head .btn-secondary { text-decoration: none; }
-  .admin-section { display: grid; gap: 12px; }
-  .admin-section-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
-  .admin-section h2 { margin: 0; font-size: 17px; }
-  .admin-filter { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .admin-filter button { font: inherit; font-size: 13px; padding: 6px 12px; background: transparent; color: var(--text-dim); border: 0; border-right: 1px solid var(--border); cursor: pointer; }
-  .admin-filter button:last-child { border-right: 0; }
-  .admin-filter button[aria-pressed="true"] { background: var(--bg-raised); color: var(--text); font-weight: 600; }
-  .admin-status { margin: 0; font-size: 13px; color: var(--text-dim); min-height: 1em; }
-  .admin-status.error { color: var(--danger); }
-  .admin-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); }
-  .admin-table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 640px; }
-  .admin-table th, .admin-table td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-  .admin-table tbody tr:last-child td { border-bottom: 0; }
-  .admin-table th { font-size: 12px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
-  .admin-table .who strong { display: block; font-weight: 600; }
-  .admin-table .who span { color: var(--text-dim); font-size: 13px; overflow-wrap: anywhere; }
-  .admin-table .actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-  .admin-table .empty-row td { color: var(--text-dim); text-align: center; padding: 24px; }
-  .pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
-  .pill.pending { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-  .pill.approved { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
-  .pill.revoked { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
-  .pill.admin { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); margin-left: 6px; }
-  .btn-sm { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
-  .btn-sm:hover { border-color: var(--text-dim); }
-  .btn-sm.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
-  .btn-sm.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
-  .btn-sm:disabled { opacity: .5; cursor: wait; }
-  .admin-note { margin: 0; color: var(--text-dim); font-size: 13px; }
-  .admin-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--text-dim); }
-  .admin-log strong { color: var(--text); font-weight: 500; }
-  .admin-dialog { border: 1px solid var(--border); border-radius: 14px; background: var(--bg-raised); color: var(--text); padding: 22px; max-width: 440px; width: calc(100% - 32px); }
-  .admin-dialog::backdrop { background: rgba(5, 6, 10, 0.6); }
-  .admin-dialog h2 { margin: 0 0 8px; font-size: 18px; }
-  .admin-dialog p { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: var(--text-dim); }
-  .admin-dialog-actions { display: flex; gap: 10px; justify-content: flex-end; }
+:root {
+  --adm-bg: #0a0a14;
+  --adm-surface: #12121e;
+  --adm-raised: #191928;
+  --adm-glass: rgba(25, 25, 40, .65);
+  --adm-border: rgba(255, 255, 255, .06);
+  --adm-border-hover: rgba(255, 255, 255, .12);
+  --adm-text: #e8e8ed;
+  --adm-dim: #8b8ba0;
+  --adm-accent: #7359db;
+  --adm-accent-soft: rgba(115, 89, 219, .12);
+  --adm-green: #5fe0a0;
+  --adm-green-soft: rgba(95, 224, 160, .1);
+  --adm-amber: #eab040;
+  --adm-amber-soft: rgba(234, 176, 64, .1);
+  --adm-red: #ef6060;
+  --adm-red-soft: rgba(239, 96, 96, .1);
+  --adm-radius: 14px;
+  --adm-ease: cubic-bezier(.22, 1, .36, 1);
+}
+.adm {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px 80px;
+  display: grid;
+  gap: 0;
+  color: var(--adm-text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.adm-hero {
+  padding: 48px 0 24px;
+  border-bottom: 1px solid var(--adm-border);
+}
+.adm-hero-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.adm-eyebrow {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .18em;
+  color: var(--adm-accent);
+  margin-bottom: 8px;
+}
+.adm-hero h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+.adm-hero-sub {
+  margin: 6px 0 0;
+  color: var(--adm-dim);
+  font-size: 15px;
+}
+
+/* ---- Buttons ---- */
+.adm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 10px;
+  border: 1px solid var(--adm-border);
+  background: transparent;
+  color: var(--adm-text);
+  cursor: pointer;
+  text-decoration: none;
+  transition: all .2s var(--adm-ease);
+  white-space: nowrap;
+}
+.adm-btn:hover { border-color: var(--adm-border-hover); background: var(--adm-raised); }
+.adm-btn--ghost { border-color: transparent; }
+.adm-btn--ghost:hover { border-color: var(--adm-border); }
+.adm-btn--outline { border-color: var(--adm-border); }
+.adm-btn--accent {
+  background: var(--adm-accent);
+  color: #fff;
+  border-color: var(--adm-accent);
+  font-weight: 600;
+}
+.adm-btn--accent:hover { opacity: .9; }
+.adm-btn--danger { color: var(--adm-red); border-color: rgba(239, 96, 96, .3); }
+.adm-btn--danger:hover { background: var(--adm-red-soft); }
+.adm-btn:disabled { opacity: .4; cursor: wait; }
+.adm-btn--sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+/* ---- Tabs ---- */
+.adm-tabs {
+  display: flex;
+  gap: 0;
+  padding: 16px 0 0;
+  border-bottom: 1px solid var(--adm-border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--adm-bg, var(--bg));
+}
+.adm-tabs button {
+  padding: 10px 20px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--adm-dim);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: all .2s var(--adm-ease);
+  position: relative;
+}
+.adm-tabs button:hover { color: var(--adm-text); }
+.adm-tabs button[aria-selected="true"] {
+  color: var(--adm-text);
+  border-bottom-color: var(--adm-accent);
+}
+
+/* ---- Panels ---- */
+.adm-panel { display: none; padding-top: 24px; }
+.adm-panel--active { display: grid; gap: 16px; }
+.adm-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.adm-panel h2 { margin: 0; font-size: 18px; font-weight: 600; }
+
+/* ---- Segmented control ---- */
+.adm-seg {
+  display: inline-flex;
+  border: 1px solid var(--adm-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--adm-surface);
+}
+.adm-seg button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--adm-dim);
+  border: none;
+  border-right: 1px solid var(--adm-border);
+  cursor: pointer;
+  transition: all .2s var(--adm-ease);
+}
+.adm-seg button:last-child { border-right: none; }
+.adm-seg button:hover { color: var(--adm-text); }
+.adm-seg button[aria-pressed="true"] {
+  background: var(--adm-accent-soft);
+  color: var(--adm-accent);
+  font-weight: 600;
+}
+
+/* ---- Tables ---- */
+.adm-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-radius);
+  background: var(--adm-surface);
+}
+.adm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 640px;
+}
+.adm-table th, .adm-table td {
+  text-align: left;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--adm-border);
+  vertical-align: middle;
+}
+.adm-table tbody tr:last-child td { border-bottom: 0; }
+.adm-table tbody tr {
+  transition: background .15s;
+}
+.adm-table tbody tr:hover { background: rgba(255, 255, 255, .02); }
+.adm-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--adm-dim);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.adm-table .who strong { display: block; font-weight: 600; }
+.adm-table .who span { color: var(--adm-dim); font-size: 12px; overflow-wrap: anywhere; }
+.adm-table .actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.adm-table .empty-row td { color: var(--adm-dim); text-align: center; padding: 32px; }
+
+/* ---- Pills ---- */
+.pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  letter-spacing: .02em;
+}
+.pill.pending { color: var(--adm-amber); background: var(--adm-amber-soft); }
+.pill.approved { color: var(--adm-green); background: var(--adm-green-soft); }
+.pill.revoked { color: var(--adm-red); background: var(--adm-red-soft); }
+.pill.admin { color: var(--adm-accent); background: var(--adm-accent-soft); margin-left: 6px; }
+
+/* ---- Cards / detail ---- */
+.adm-card--detail {
+  border: 1px solid var(--adm-border);
+  border-radius: var(--adm-radius);
+  padding: 20px;
+  background: var(--adm-surface);
+}
+.adm-card--detail h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.adm-card--detail h4 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--adm-text);
+}
+.adm-card--detail p, .adm-card--detail li {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--adm-dim);
+}
+.adm-card--detail ul { padding-left: 18px; }
+
+/* ---- Status ---- */
+.adm-status { margin: 0; font-size: 13px; color: var(--adm-dim); min-height: 1em; }
+.adm-status.error { color: var(--adm-red); }
+
+/* ---- Footnote ---- */
+.adm-footnote { margin: 0; color: var(--adm-dim); font-size: 12px; line-height: 1.6; }
+
+/* ---- Log ---- */
+.adm-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.adm-log li {
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--adm-dim);
+  border-radius: 10px;
+  transition: background .15s;
+}
+.adm-log li:hover { background: var(--adm-surface); }
+.adm-log strong { color: var(--adm-text); font-weight: 500; }
+
+/* ---- Dialog ---- */
+.adm-dialog {
+  border: 1px solid var(--adm-border);
+  border-radius: 18px;
+  background: var(--adm-raised);
+  color: var(--adm-text);
+  padding: 28px;
+  max-width: 440px;
+  width: calc(100% - 32px);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .6);
+}
+.adm-dialog::backdrop {
+  background: rgba(5, 6, 10, 0.7);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.adm-dialog h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+.adm-dialog p { margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: var(--adm-dim); }
+.adm-dialog-actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* ---- Mobile ---- */
+@media (max-width: 640px) {
+  .adm { padding: 0 16px 64px; }
+  .adm-hero { padding: 32px 0 20px; }
+  .adm-hero h1 { font-size: 22px; }
+  .adm-tabs { overflow-x: auto; }
+  .adm-seg { flex-wrap: wrap; }
+  .adm-table-wrap { margin-left: -16px; margin-right: -16px; border-radius: 0; border-left: 0; border-right: 0; }
+}
 </style>
 {% endblock %}
 
@@ -184,222 +481,252 @@
 <script src="{{ url_for('static', filename='repairs.js') }}"></script>
 <script>
 (function () {
-  const CSRF = document.querySelector('meta[name="csrf-token"]').content;
-  const ME = {{ g.user["id"] | tojson }};
-  const PUBLIC = {{ public | tojson }};
-  let accounts = [];
-  let filter = "pending";
+  "use strict";
 
-  async function call(path, method = "GET", body = null) {
-    const headers = { Accept: "application/json", "X-CSRF-Token": CSRF };
-    if (body) headers["Content-Type"] = "application/json";
-    const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    if (res.status === 401) { location.href = "/auth/login?next=/admin"; throw new Error("Signed out"); }
-    const body = res.status === 204 ? null : await res.json().catch(() => null);
-    if (!res.ok) throw new Error((body && body.error) || `The server answered ${res.status}.`);
-    return body;
+  /* ---- Tab switching ---- */
+  var tabs = document.querySelectorAll(".adm-tabs button");
+  var panels = document.querySelectorAll(".adm-panel");
+  tabs.forEach(function(tab) {
+    tab.addEventListener("click", function() {
+      var target = tab.dataset.tab;
+      tabs.forEach(function(t) { t.setAttribute("aria-selected", String(t === tab)); });
+      panels.forEach(function(p) {
+        p.classList.toggle("adm-panel--active", p.dataset.panel === target);
+      });
+    });
+  });
+
+  var CSRF = document.querySelector('meta[name="csrf-token"]').content;
+  var ME = {{ g.user["id"] | tojson }};
+  var PUBLIC = {{ public | tojson }};
+  var accounts = [];
+  var filter = "pending";
+
+  function call(path, method, payload) {
+    method = method || "GET";
+    var headers = { Accept: "application/json", "X-CSRF-Token": CSRF };
+    if (payload) headers["Content-Type"] = "application/json";
+    return fetch(path, { method: method, headers: headers, body: payload ? JSON.stringify(payload) : undefined })
+      .then(function(res) {
+        if (res.status === 401) { location.href = "/auth/login?next=/admin"; return Promise.reject(new Error("Signed out")); }
+        var p = res.status === 204 ? Promise.resolve(null) : res.json().catch(function() { return null; });
+        return p.then(function(data) {
+          if (!res.ok) return Promise.reject(new Error((data && data.error) || "The server answered " + res.status + "."));
+          return data;
+        });
+      });
   }
 
   function when(stamp) {
     if (!stamp) return "never";
-    const d = new Date(stamp.replace(" ", "T") + "Z");
+    var d = new Date(stamp.replace(" ", "T") + "Z");
     return isNaN(d) ? stamp : d.toLocaleString();
   }
 
-  function el(tag, attrs = {}, ...children) {
-    const node = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
+  function el(tag, attrs) {
+    var node = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      var v = attrs[k];
       if (k === "class") node.className = v;
       else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
       else node.setAttribute(k, v);
     }
-    for (const c of children) node.append(c);
+    for (var i = 2; i < arguments.length; i++) node.append(arguments[i]);
     return node;
   }
 
-  const STATUS = { pending: "Waiting", approved: "Approved", revoked: "Access removed" };
+  var STATUS = { pending: "Waiting", approved: "Approved", revoked: "Access removed" };
 
   function confirmAction(title, text, okLabel) {
-    const dlg = document.getElementById("confirm-dialog");
+    var dlg = document.getElementById("confirm-dialog");
     document.getElementById("confirm-title").textContent = title;
     document.getElementById("confirm-text").textContent = text;
     document.getElementById("confirm-ok").textContent = okLabel;
-    return new Promise((resolve) => {
-      dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok"), { once: true });
+    return new Promise(function(resolve) {
+      dlg.addEventListener("close", function() { resolve(dlg.returnValue === "ok"); }, { once: true });
       dlg.showModal();
     });
   }
 
-  async function act(user, action, button) {
-    const name = user.name || user.email;
-    const routes = {
-      approve: [`/api/admin/users/${user.id}/approve`, "POST"],
-      revoke: [`/api/admin/users/${user.id}/revoke`, "POST"],
-      verify: [`/api/admin/users/${user.id}/verify-email`, "POST"],
-      sessions: [`/api/admin/users/${user.id}/end-sessions`, "POST"],
-      remove: [`/api/admin/users/${user.id}`, "DELETE"],
-      builder: [`/api/admin/users/${user.id}/builder`, "POST", { builder: true }],
-      unbuilder: [`/api/admin/users/${user.id}/builder`, "POST", { builder: false }],
+  function act(user, action, button) {
+    var name = user.name || user.email;
+    var routes = {
+      approve:   ["/api/admin/users/" + user.id + "/approve", "POST"],
+      revoke:    ["/api/admin/users/" + user.id + "/revoke", "POST"],
+      verify:    ["/api/admin/users/" + user.id + "/verify-email", "POST"],
+      sessions:  ["/api/admin/users/" + user.id + "/end-sessions", "POST"],
+      remove:    ["/api/admin/users/" + user.id, "DELETE"],
+      builder:   ["/api/admin/users/" + user.id + "/builder", "POST", { builder: true }],
+      unbuilder: ["/api/admin/users/" + user.id + "/builder", "POST", { builder: false }],
     };
-    if (action === "builder" && !(await confirmAction(
-        `Let ${name} build apps?`,
+    var chain = Promise.resolve();
+    if (action === "builder") chain = confirmAction(
+        "Let " + name + " build apps?",
         "They can run code and deploy apps on this server, in Docker on this computer. " +
         "Apps reach the internet but nothing on this computer or its network. Only do this for people you trust.",
-        "Let them build"))) return;
-    if (action === "revoke" && !(await confirmAction(
-        `Remove ${name}'s access?`,
+        "Let them build").then(function(ok) { if (!ok) return Promise.reject("cancelled"); });
+    if (action === "revoke") chain = confirmAction(
+        "Remove " + name + "'s access?",
         "They are signed out everywhere, any reply or terminal they have running stops, " +
         "and their scheduled tasks wait. Their chats and files are kept, so you can approve them again later.",
-        "Remove access"))) return;
-    if (action === "remove" && !(await confirmAction(
-        `Delete ${name}'s account?`,
+        "Remove access").then(function(ok) { if (!ok) return Promise.reject("cancelled"); });
+    if (action === "remove") chain = confirmAction(
+        "Delete " + name + "'s account?",
         "This deletes the account with all of its chats, files, sandboxes and deployed apps. It cannot be undone.",
-        "Delete account"))) return;
+        "Delete account").then(function(ok) { if (!ok) return Promise.reject("cancelled"); });
     button.disabled = true;
-    const status = document.getElementById("accounts-status");
-    try {
-      await call(...routes[action]);
-      const done = { approve: "approved", revoke: "no longer has access", verify: "has a verified email",
-                     sessions: "is signed out everywhere", remove: "was deleted",
-                     builder: "can build apps", unbuilder: "can no longer build apps" }[action];
-      status.classList.remove("error");
-      status.textContent = `${name} ${done}.`;
-      await load();
-    } catch (err) {
-      status.classList.add("error");
-      status.textContent = err.message;
+    var statusEl = document.getElementById("accounts-status");
+    return chain.then(function() {
+      var r = routes[action];
+      return call(r[0], r[1], r[2]);
+    }).then(function() {
+      var done = { approve: "approved", revoke: "no longer has access", verify: "has a verified email",
+                   sessions: "is signed out everywhere", remove: "was deleted",
+                   builder: "can build apps", unbuilder: "can no longer build apps" }[action];
+      statusEl.classList.remove("error");
+      statusEl.textContent = name + " " + done + ".";
+      return load();
+    }).catch(function(err) {
+      if (err === "cancelled") { button.disabled = false; return; }
+      statusEl.classList.add("error");
+      statusEl.textContent = err.message || String(err);
       button.disabled = false;
-    }
+    });
   }
 
   function render() {
-    const counts = { pending: 0, approved: 0, revoked: 0 };
-    accounts.forEach((u) => counts[u.status]++);
-    for (const [k, n] of Object.entries(counts)) {
-      document.querySelector(`[data-count="${k}"]`).textContent = n ? `(${n})` : "";
+    var counts = { pending: 0, approved: 0, revoked: 0 };
+    accounts.forEach(function(u) { counts[u.status]++; });
+    for (var k in counts) {
+      var n = counts[k];
+      var span = document.querySelector('[data-count="' + k + '"]');
+      if (span) span.textContent = n ? "(" + n + ")" : "";
     }
-    const body = document.getElementById("accounts-body");
+    var body = document.getElementById("accounts-body");
     body.replaceChildren();
-    const rows = accounts.filter((u) => filter === "all" || u.status === filter);
+    var rows = accounts.filter(function(u) { return filter === "all" || u.status === filter; });
     if (!rows.length) {
-      const msg = { pending: "Nobody is waiting for approval.", approved: "No approved accounts.",
-                    revoked: "No accounts have had access removed.", all: "No accounts yet." }[filter];
+      var msg = { pending: "Nobody is waiting for approval.", approved: "No approved accounts.",
+                  revoked: "No accounts have had access removed.", all: "No accounts yet." }[filter];
       body.append(el("tr", { class: "empty-row" }, el("td", { colspan: "6" }, msg)));
       return;
     }
-    for (const u of rows) {
-      const who = el("td", { class: "who" }, el("strong", {}, u.name || u.email), el("span", {}, u.email));
-      const state = el("td", {}, el("span", { class: `pill ${u.status}` }, STATUS[u.status]));
+    rows.forEach(function(u) {
+      var who = el("td", { class: "who" }, el("strong", {}, u.name || u.email), el("span", {}, u.email));
+      var state = el("td", {}, el("span", { class: "pill " + u.status }, STATUS[u.status]));
       if (u.is_admin) state.append(el("span", { class: "pill admin" }, "Admin"));
       if (PUBLIC && u.is_builder && !u.is_admin) state.append(el("span", { class: "pill admin" }, "Builder"));
-      const signin = (u.sign_in === "google" ? "Google" : "Password") +
-                     (u.email_verified ? "" : " · email unverified");
-      const actions = el("div", { class: "actions" });
-      const add = (label, action, cls = "") =>
-        actions.append(el("button", { type: "button", class: `btn-sm ${cls}`,
-          onclick: (e) => act(u, action, e.currentTarget) }, label));
-      if (u.id === ME) {
-        // Your own access is changed only from the server's command line,
-        // but vouching for your own address is harmless.
-        actions.append(el("span", { class: "admin-note" }, "You"));
-        if (!u.email_verified) add("Verify email", "verify");
-      } else {
-        if (u.status !== "approved") add(u.status === "revoked" ? "Restore access" : "Approve", "approve", "primary");
-        if (u.status === "approved") add("Remove access", "revoke", "danger");
-        if (!u.email_verified) add("Verify email", "verify");
-        if (u.status === "approved") add("Sign out everywhere", "sessions");
-        if (PUBLIC && u.status === "approved" && !u.is_admin) {
-          add(u.is_builder ? "Stop building" : "Let them build", u.is_builder ? "unbuilder" : "builder");
-        }
-        add("Delete", "remove", "danger");
+      var signin = (u.sign_in === "google" ? "Google" : "Password") +
+                   (u.email_verified ? "" : " · email unverified");
+      var actions = el("div", { class: "actions" });
+      function addBtn(label, action, cls) {
+        actions.append(el("button", { type: "button", class: "adm-btn adm-btn--sm " + (cls || ""),
+          onclick: function(e) { act(u, action, e.currentTarget); } }, label));
       }
-      body.append(el("tr", {}, who, state, el("td", {}, signin), el("td", {}, String(u.chats ?? 0)),
+      if (u.id === ME) {
+        actions.append(el("span", { class: "adm-footnote" }, "You"));
+        if (!u.email_verified) addBtn("Verify email", "verify");
+      } else {
+        if (u.status !== "approved") addBtn(u.status === "revoked" ? "Restore access" : "Approve", "approve", "adm-btn--accent");
+        if (u.status === "approved") addBtn("Remove access", "revoke", "adm-btn--danger");
+        if (!u.email_verified) addBtn("Verify email", "verify");
+        if (u.status === "approved") addBtn("Sign out everywhere", "sessions");
+        if (PUBLIC && u.status === "approved" && !u.is_admin) {
+          addBtn(u.is_builder ? "Stop building" : "Let them build", u.is_builder ? "unbuilder" : "builder");
+        }
+        addBtn("Delete", "remove", "adm-btn--danger");
+      }
+      body.append(el("tr", {}, who, state, el("td", {}, signin), el("td", {}, String(u.chats || 0)),
                      el("td", {}, when(u.last_login_at)), el("td", {}, actions)));
-    }
+    });
   }
 
-  async function load() {
-    const status = document.getElementById("accounts-status");
-    try {
-      accounts = await call("/api/admin/users");
-      if (!status.classList.contains("error") && status.textContent === "Loading accounts…") status.textContent = "";
+  function load() {
+    var statusEl = document.getElementById("accounts-status");
+    return call("/api/admin/users").then(function(data) {
+      accounts = data;
+      if (!statusEl.classList.contains("error") && statusEl.textContent === "Loading accounts…") statusEl.textContent = "";
       render();
-    } catch (err) {
-      status.classList.add("error");
-      status.textContent = "Could not load accounts: " + err.message;
-    }
-    loadLog();
+    }).catch(function(err) {
+      statusEl.classList.add("error");
+      statusEl.textContent = "Could not load accounts: " + err.message;
+    }).then(loadLog);
   }
 
-  async function loadLog() {
-    try {
-      const rows = await call("/api/admin/actions");
-      const list = document.getElementById("log-list");
+  function loadLog() {
+    return call("/api/admin/actions").then(function(rows) {
+      var list = document.getElementById("log-list");
       list.replaceChildren();
       if (!rows.length) list.append(el("li", {}, "No changes yet."));
-      for (const r of rows.slice(0, 20)) {
-        list.append(el("li", {}, el("strong", {}, r.target_name), ` ${r.action} by ${r.admin_name}, ${when(r.created_at)}`));
+      for (var i = 0; i < Math.min(rows.length, 20); i++) {
+        var r = rows[i];
+        list.append(el("li", {}, el("strong", {}, r.target_name), " " + r.action + " by " + r.admin_name + ", " + when(r.created_at)));
       }
-    } catch (err) { /* the accounts table already shows any error */ }
+    }).catch(function() {});
   }
 
-  async function loadKeys() {
-    const status = document.getElementById("keys-status");
-    const body = document.getElementById("keys-body");
-    status.textContent = "Loading keys…";
-    try {
-      const data = await call("/api/admin/keys");
+  function loadKeys() {
+    var statusEl = document.getElementById("keys-status");
+    var body = document.getElementById("keys-body");
+    statusEl.textContent = "Loading keys…";
+    return call("/api/admin/keys").then(function(data) {
       body.replaceChildren();
-      for (const k of data.keys) {
-        const blocked = Object.entries(k.blocked_on || {});
-        const state = k.usable ? (blocked.length ? "Usable (one model resting)" : "Usable") : "Resting";
-        const used = Object.entries(k.usage || {})
-          .map(([m, u]) => `${m}: ${u.rpd_used}/${u.rpd_limit}`).join(" · ");
+      data.keys.forEach(function(k) {
+        var blocked = Object.entries(k.blocked_on || {});
+        var state = k.usable ? (blocked.length ? "Usable (one model resting)" : "Usable") : "Resting";
+        var used = Object.entries(k.usage || {})
+          .map(function(pair) { return pair[0] + ": " + pair[1].rpd_used + "/" + pair[1].rpd_limit; }).join(" · ");
         body.append(el("tr", {}, el("td", {}, el("code", {}, k.fingerprint)), el("td", {}, state), el("td", {}, used)));
-      }
-      status.textContent = `${data.usable} of ${data.total} keys usable; about ${data.requests_remaining_today} requests left today.`;
-    } catch (err) {
-      status.textContent = "Could not load keys: " + err.message;
-    }
+      });
+      statusEl.textContent = data.usable + " of " + data.total + " keys usable; about " + data.requests_remaining_today + " requests left today.";
+    }).catch(function(err) {
+      statusEl.textContent = "Could not load keys: " + err.message;
+    });
   }
 
-  document.querySelectorAll(".admin-filter button").forEach((b) => b.addEventListener("click", () => {
-    filter = b.dataset.filter;
-    document.querySelectorAll(".admin-filter button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    render();
-  }));
-  async function loadSites() {
-    const status = document.getElementById("sites-status");
-    const body = document.getElementById("sites-body");
-    try {
-      const sites = await call("/api/admin/sites");
+  document.querySelectorAll(".adm-seg button").forEach(function(b) {
+    b.addEventListener("click", function() {
+      filter = b.dataset.filter;
+      document.querySelectorAll(".adm-seg button").forEach(function(x) {
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+      render();
+    });
+  });
+
+  function loadSites() {
+    var statusEl = document.getElementById("sites-status");
+    var body = document.getElementById("sites-body");
+    return call("/api/admin/sites").then(function(sites) {
       body.replaceChildren();
       if (!sites.length) body.append(el("tr", { class: "empty-row" }, el("td", { colspan: "5" }, "No sites yet.")));
-      for (const site of sites) {
-        const link = el("a", { href: site.url, target: "_blank", rel: "noopener noreferrer" }, site.name);
-        const down = el("button", { type: "button", class: "btn-sm danger", onclick: async (e) => {
-          if (!(await confirmAction(`Take down ${site.name}?`,
-              `This deletes the site and all of its files (owner: ${site.owner}). It cannot be undone.`,
-              "Take down"))) return;
-          e.currentTarget.disabled = true;
-          try {
-            await call(`/api/admin/sites/${encodeURIComponent(site.name)}`, "DELETE");
-            status.textContent = `${site.name} was taken down.`;
-            loadSites();
-            loadLog();
-          } catch (err) {
-            status.textContent = err.message;
-          }
-        } }, "Take down");
-        const size = site.bytes < 1048576 ? `${Math.ceil(site.bytes / 1024)} KB` : `${(site.bytes / 1048576).toFixed(1)} MB`;
+      sites.forEach(function(site) {
+        var link = el("a", { href: site.url, target: "_blank", rel: "noopener noreferrer" }, site.name);
+        var down = el("button", { type: "button", class: "adm-btn adm-btn--sm adm-btn--danger",
+          onclick: function(e) {
+            confirmAction("Take down " + site.name + "?",
+                "This deletes the site and all of its files (owner: " + site.owner + "). It cannot be undone.",
+                "Take down").then(function(ok) {
+              if (!ok) return;
+              e.currentTarget.disabled = true;
+              call("/api/admin/sites/" + encodeURIComponent(site.name), "DELETE").then(function() {
+                statusEl.textContent = site.name + " was taken down.";
+                loadSites();
+                loadLog();
+              }).catch(function(err) { statusEl.textContent = err.message; });
+            });
+          } }, "Take down");
+        var size = site.bytes < 1048576
+          ? Math.ceil(site.bytes / 1024) + " KB"
+          : (site.bytes / 1048576).toFixed(1) + " MB";
         body.append(el("tr", {}, el("td", {}, link), el("td", {}, site.owner),
-                       el("td", {}, `${site.files} (${size})`), el("td", {}, when(site.updated_at)),
+                       el("td", {}, site.files + " (" + size + ")"), el("td", {}, when(site.updated_at)),
                        el("td", {}, el("div", { class: "actions" }, down))));
-      }
-      if (status.textContent === "Loading sites…") status.textContent = "";
-    } catch (err) {
-      status.textContent = "Could not load sites: " + err.message;
-    }
+      });
+      if (statusEl.textContent === "Loading sites…") statusEl.textContent = "";
+    }).catch(function(err) {
+      statusEl.textContent = "Could not load sites: " + err.message;
+    });
   }
 
   document.getElementById("keys-refresh").addEventListener("click", loadKeys);
