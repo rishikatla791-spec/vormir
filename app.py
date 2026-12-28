@@ -16558,7 +16558,7 @@ def _delete_site(database, row) -> None:
 
 
 def static_site(action: str, status: str, name: str = "", path: str = "", content: str = "",
-                file: str = "") -> str:
+                file: str = "", source: str = "") -> str:
     """Publish a static website (HTML, CSS, JavaScript, pictures) at its own public address.
 
     The files are served exactly as they are, at https://<name>.<domain>/, with no server
@@ -16573,6 +16573,11 @@ def static_site(action: str, status: str, name: str = "", path: str = "", conten
                 it is new.
             'copy' - copy a file from this chat's files (file, see manage_files) into the
                 site at path: for pictures and other non-text files.
+            'deploy' - publish an entire folder from this workspace to the site. Use this
+                after building a project (e.g. 'npm run build'): give the build output
+                folder in source (e.g. 'dist' or 'build'). Every file in it with a known
+                type is copied, the rest are skipped. The site is created if it doesn't
+                exist. Existing files in the site are replaced.
             'remove' - delete one file (path).
             'list' - the site's files and address; with no name, the user's sites.
             'delete' - take the whole site down.
@@ -16583,6 +16588,8 @@ def static_site(action: str, status: str, name: str = "", path: str = "", conten
         path: The file's path inside the site, for example 'index.html' or 'img/logo.png'.
         content: For 'write', the file's full text.
         file: For 'copy', the name of a file in this chat's files.
+        source: For 'deploy', the folder inside this workspace that holds the built files,
+            for example 'dist' or 'my-project/build'.
 
     Returns:
         What was done and the site's address, or why not.
@@ -16599,6 +16606,57 @@ def static_site(action: str, status: str, name: str = "", path: str = "", conten
             return "You have no static sites yet."
         return "\n".join(f"- {r['name']}: {deployment_url(r['name'])} (updated {r['updated_at']} UTC)"
                          for r in rows)
+    if action == "deploy":
+        if not isinstance(source, str) or not source:
+            return ToolFailure("Give the build output folder in source, like 'dist' or 'build'.")
+        workspace = _lab_workspace(user_id, chat_id)
+        src_root = workspace / source.replace("\\", "/")
+        if not src_root.is_dir():
+            return ToolFailure(f"'{source}' is not a folder in this workspace.")
+        try:
+            src_root = src_root.resolve()
+            if workspace.resolve() not in src_root.parents and src_root != workspace.resolve():
+                return ToolFailure("Source must be inside this workspace.")
+        except (OSError, ValueError):
+            return ToolFailure("Cannot resolve source path.")
+        entries = list(sandbox_walk(src_root))
+        if not entries:
+            return ToolFailure(f"'{source}' is empty.")
+        kept = [(p, sz) for p, sz in entries if Path(p).suffix.lower() in SITE_FILE_TYPES]
+        if not kept:
+            return ToolFailure("No deployable files found (need .html, .css, .js, images, etc.).")
+        if len(kept) > SITE_MAX_FILES:
+            return ToolFailure(f"Too many files ({len(kept)}); limit is {SITE_MAX_FILES}.")
+        total = sum(sz for _, sz in kept)
+        if total > SITE_MAX_BYTES:
+            return ToolFailure(f"Total size {total // 1024} KB exceeds the {SITE_MAX_BYTES // (1024 * 1024)} MB limit.")
+        row = _claim_site(database, user_id, name)
+        if isinstance(row, ToolFailure):
+            return row
+        deployed, errors = 0, 0
+        for rel, sz in kept:
+            problem = site_path_problem(rel)
+            if problem:
+                errors += 1
+                continue
+            try:
+                data = (src_root / rel).read_bytes()
+            except OSError:
+                errors += 1
+                continue
+            failed = _write_site_file(database, row, rel, data)
+            if failed:
+                errors += 1
+            else:
+                deployed += 1
+        url = deployment_url(name)
+        has_index = (_site_dir(row) / "index.html").is_file()
+        parts = [f"Deployed {deployed} files to {url}"]
+        if errors:
+            parts.append(f"({errors} skipped)")
+        if not has_index:
+            parts.append("— add an index.html for it to show something")
+        return ". ".join(parts) + "."
     if action in ("remove", "list", "delete"):
         row = _site_row(database, name) if isinstance(name, str) else None
         if row is None or row["user_id"] != user_id:
@@ -16617,7 +16675,7 @@ def static_site(action: str, status: str, name: str = "", path: str = "", conten
         target.unlink()
         return f"Removed {path} from {deployment_url(name)}"
     if action not in ("write", "copy"):
-        return ToolFailure("action must be write, copy, remove, list or delete.")
+        return ToolFailure("action must be write, copy, deploy, remove, list or delete.")
     problem = site_path_problem(path)
     if problem:
         return ToolFailure(problem)
