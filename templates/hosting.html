@@ -1,0 +1,365 @@
+{% extends "base.html" %}
+{% block title %}Hosting · Vormir{% endblock %}
+{% block head %}
+<style>
+.hosting{max-width:1120px;margin:0 auto;padding:32px 24px 80px}
+.hosting h1{font-size:1.75rem;font-weight:700;margin:0 0 8px;color:var(--text-1,#e8e8ea)}
+.hosting .subtitle{color:var(--text-3,#8b8b92);font-size:.875rem;margin:0 0 32px}
+.hosting-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border,#222230);margin-bottom:28px}
+.hosting-tab{padding:10px 18px;font-size:.8125rem;font-weight:600;color:var(--text-3,#8b8b92);background:none;border:none;cursor:pointer;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+.hosting-tab:hover{color:var(--text-2,#b0b0b8)}
+.hosting-tab.active{color:var(--text-1,#e8e8ea);border-bottom-color:var(--accent,#7359db)}
+.hosting-section{display:none}
+.hosting-section.active{display:block}
+.hosting-empty{text-align:center;padding:64px 24px;color:var(--text-3,#8b8b92)}
+.hosting-empty svg{width:48px;height:48px;opacity:.4;margin-bottom:16px}
+.hosting-empty p{margin:0 0 20px;font-size:.9375rem}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.site-card,.app-card{background:var(--surface-1,#13131f);border:1px solid var(--border,#222230);border-radius:14px;padding:20px;transition:border-color .15s}
+.site-card:hover,.app-card:hover{border-color:var(--border-hover,#333340)}
+.card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.card-name{font-size:1rem;font-weight:600;color:var(--text-1,#e8e8ea);text-decoration:none}
+.card-name:hover{text-decoration:underline}
+.card-state{display:inline-flex;align-items:center;gap:5px;font-size:.75rem;font-weight:600;padding:3px 10px;border-radius:20px}
+.state-live{background:rgba(52,199,89,.12);color:#34c759}
+.state-sleeping{background:rgba(255,159,10,.12);color:#ff9f0a}
+.state-stopped{background:rgba(255,69,58,.12);color:#ff453a}
+.state-waking{background:rgba(100,210,255,.12);color:#64d2ff}
+.card-url{font-size:.8125rem;color:var(--accent,#7359db);text-decoration:none;word-break:break-all}
+.card-url:hover{text-decoration:underline}
+.card-meta{display:flex;gap:16px;margin-top:12px;font-size:.75rem;color:var(--text-3,#8b8b92)}
+.card-actions{display:flex;gap:8px;margin-top:14px}
+.btn-host{padding:7px 14px;font-size:.75rem;font-weight:600;border-radius:8px;border:1px solid var(--border,#222230);background:var(--surface-2,#1a1a28);color:var(--text-2,#b0b0b8);cursor:pointer;transition:background .15s,color .15s}
+.btn-host:hover{background:var(--surface-3,#242434);color:var(--text-1,#e8e8ea)}
+.btn-host.danger{color:#ff453a;border-color:rgba(255,69,58,.25)}
+.btn-host.danger:hover{background:rgba(255,69,58,.1)}
+.btn-host.primary{background:var(--accent,#7359db);color:#fff;border-color:var(--accent,#7359db)}
+.btn-host.primary:hover{opacity:.9}
+.create-bar{display:flex;gap:10px;margin-bottom:24px}
+.create-bar input{flex:1;padding:10px 14px;font-size:.875rem;border-radius:10px;border:1px solid var(--border,#222230);background:var(--surface-1,#13131f);color:var(--text-1,#e8e8ea);outline:none}
+.create-bar input:focus{border-color:var(--accent,#7359db)}
+.create-bar input::placeholder{color:var(--text-3,#8b8b92)}
+.dialog-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:100;opacity:0;pointer-events:none;transition:opacity .2s}
+.dialog-overlay.open{opacity:1;pointer-events:auto}
+.dialog-box{background:var(--surface-1,#13131f);border:1px solid var(--border,#222230);border-radius:16px;padding:28px;max-width:420px;width:90%}
+.dialog-box h3{margin:0 0 10px;font-size:1.125rem;color:var(--text-1,#e8e8ea)}
+.dialog-box p{margin:0 0 20px;font-size:.875rem;color:var(--text-3,#8b8b92)}
+.dialog-actions{display:flex;gap:8px;justify-content:flex-end}
+.upload-zone{border:2px dashed var(--border,#222230);border-radius:12px;padding:40px 24px;text-align:center;cursor:pointer;transition:border-color .2s,background .2s;margin-bottom:16px}
+.upload-zone:hover,.upload-zone.dragover{border-color:var(--accent,#7359db);background:rgba(115,89,219,.04)}
+.upload-zone p{margin:0;color:var(--text-3,#8b8b92);font-size:.875rem}
+.file-list{margin-top:12px}
+.file-row{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--border,#222230);font-size:.8125rem;color:var(--text-2,#b0b0b8)}
+.file-row:last-child{border-bottom:none}
+.file-size{color:var(--text-3,#8b8b92)}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--surface-1,#13131f);border:1px solid var(--border,#222230);padding:12px 24px;border-radius:12px;font-size:.875rem;color:var(--text-1,#e8e8ea);z-index:200;transition:transform .3s cubic-bezier(.16,1,.3,1),opacity .3s;opacity:0;pointer-events:none}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+.toast.error{border-color:rgba(255,69,58,.4);color:#ff453a}
+</style>
+{% endblock %}
+{% block content %}
+<div class="hosting">
+  <h1>Hosting</h1>
+  <p class="subtitle">Deploy static sites and dynamic apps to {{ domain }}</p>
+
+  <div class="hosting-tabs">
+    <button class="hosting-tab active" data-tab="sites">Static Sites</button>
+    <button class="hosting-tab" data-tab="apps">Apps</button>
+  </div>
+
+  <div id="tab-sites" class="hosting-section active">
+    <div class="create-bar">
+      <input id="site-name" type="text" placeholder="my-portfolio" maxlength="40"
+             pattern="[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?" autocomplete="off">
+      <button class="btn-host primary" id="create-site-btn">Create Site</button>
+    </div>
+    <div id="sites-grid" class="card-grid"></div>
+    <div id="sites-empty" class="hosting-empty" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 21a9 9 0 100-18 9 9 0 000 18z"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a15.3 15.3 0 014 9 15.3 15.3 0 01-4 9 15.3 15.3 0 01-4-9 15.3 15.3 0 014-9z"/></svg>
+      <p>No sites yet. Name one above to get started.</p>
+    </div>
+  </div>
+
+  <div id="tab-apps" class="hosting-section">
+    <div id="apps-grid" class="card-grid"></div>
+    <div id="apps-empty" class="hosting-empty" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <p>No apps deployed yet. Ask Helios to deploy one, or use the API.</p>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-overlay" id="confirm-dialog">
+  <div class="dialog-box">
+    <h3 id="dialog-title">Confirm</h3>
+    <p id="dialog-msg"></p>
+    <div class="dialog-actions">
+      <button class="btn-host" onclick="closeDialog()">Cancel</button>
+      <button class="btn-host danger" id="dialog-ok">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-overlay" id="detail-dialog">
+  <div class="dialog-box" style="max-width:520px">
+    <h3 id="detail-title">Site Files</h3>
+    <div class="upload-zone" id="upload-zone">
+      <p>Drop files here or click to upload</p>
+      <input type="file" id="file-input" multiple style="display:none">
+    </div>
+    <div class="file-list" id="file-list"></div>
+    <div class="dialog-actions" style="margin-top:16px">
+      <button class="btn-host" onclick="closeDetail()">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const H = {"X-CSRF-Token": csrf};
+  let _dialogCb = null, _detailSite = null;
+
+  async function api(path, opts = {}) {
+    const res = await fetch("/api/" + path, {
+      ...opts,
+      headers: {...H, ...(opts.headers || {})},
+      credentials: "same-origin"
+    });
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || res.statusText);
+    return data;
+  }
+
+  function toast(msg, err) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (err ? " error" : "");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.className = "toast", 3000);
+  }
+
+  function fmtSize(b) {
+    if (b < 1024) return b + " B";
+    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+    return (b / 1048576).toFixed(1) + " MB";
+  }
+
+  function ago(iso) {
+    if (!iso) return "";
+    const d = new Date(iso), s = Math.floor((Date.now() - d) / 1000);
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 86400) return Math.floor(s / 3600) + "h ago";
+    return Math.floor(s / 86400) + "d ago";
+  }
+
+  /* --- tabs --- */
+  document.querySelectorAll(".hosting-tab").forEach(tab => {
+    tab.onclick = () => {
+      document.querySelectorAll(".hosting-tab").forEach(t => t.classList.remove("active"));
+      document.querySelectorAll(".hosting-section").forEach(s => s.classList.remove("active"));
+      tab.classList.add("active");
+      document.getElementById("tab-" + tab.dataset.tab).classList.add("active");
+    };
+  });
+
+  /* --- sites --- */
+  async function loadSites() {
+    try {
+      const sites = await api("sites");
+      const grid = document.getElementById("sites-grid");
+      const empty = document.getElementById("sites-empty");
+      grid.innerHTML = "";
+      if (!sites.length) { empty.style.display = ""; return; }
+      empty.style.display = "none";
+      for (const s of sites) {
+        const card = document.createElement("div");
+        card.className = "site-card";
+        card.innerHTML = `
+          <div class="card-head">
+            <a class="card-name" href="${s.url}" target="_blank" rel="noopener">${s.name}</a>
+            <span class="card-state state-live">Live</span>
+          </div>
+          <a class="card-url" href="${s.url}" target="_blank" rel="noopener">${s.url}</a>
+          <div class="card-meta">
+            <span>${s.files} file${s.files !== 1 ? "s" : ""}</span>
+            <span>${fmtSize(s.bytes)}</span>
+            <span>Updated ${ago(s.updated_at)}</span>
+          </div>
+          <div class="card-actions">
+            <button class="btn-host" onclick="openDetail('${s.name}')">Files</button>
+            <button class="btn-host danger" onclick="confirmDelete('${s.name}')">Delete</button>
+          </div>`;
+        grid.appendChild(card);
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  document.getElementById("create-site-btn").onclick = async () => {
+    const inp = document.getElementById("site-name");
+    const name = inp.value.trim().toLowerCase();
+    if (!name) return;
+    try {
+      await api("sites", {method: "POST", headers: {"Content-Type": "application/json"},
+                          body: JSON.stringify({name})});
+      inp.value = "";
+      toast(name + " created");
+      loadSites();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  window.confirmDelete = function(name) {
+    document.getElementById("dialog-title").textContent = "Delete " + name + "?";
+    document.getElementById("dialog-msg").textContent =
+      "This will permanently remove the site and all its files. This cannot be undone.";
+    const ok = document.getElementById("dialog-ok");
+    ok.textContent = "Delete";
+    ok.onclick = async () => {
+      closeDialog();
+      try {
+        await api("sites/" + name, {method: "DELETE"});
+        toast(name + " deleted");
+        loadSites();
+      } catch (e) { toast(e.message, true); }
+    };
+    document.getElementById("confirm-dialog").classList.add("open");
+  };
+
+  window.closeDialog = function() {
+    document.getElementById("confirm-dialog").classList.remove("open");
+  };
+
+  /* --- site detail + upload --- */
+  window.openDetail = async function(name) {
+    _detailSite = name;
+    document.getElementById("detail-title").textContent = name + " — Files";
+    document.getElementById("detail-dialog").classList.add("open");
+    await loadFiles(name);
+  };
+
+  window.closeDetail = function() {
+    document.getElementById("detail-dialog").classList.remove("open");
+    _detailSite = null;
+  };
+
+  async function loadFiles(name) {
+    const list = document.getElementById("file-list");
+    list.innerHTML = "";
+    try {
+      const site = await api("sites/" + name);
+      for (const f of site.files) {
+        const row = document.createElement("div");
+        row.className = "file-row";
+        row.innerHTML = `<span>${f.path}</span>
+          <span class="file-size">${fmtSize(f.size)}</span>`;
+        list.appendChild(row);
+      }
+      if (!site.files.length) list.innerHTML = '<div class="file-row">No files yet</div>';
+    } catch (e) { toast(e.message, true); }
+  }
+
+  const zone = document.getElementById("upload-zone");
+  const fileInput = document.getElementById("file-input");
+  zone.onclick = () => fileInput.click();
+  zone.ondragover = e => { e.preventDefault(); zone.classList.add("dragover"); };
+  zone.ondragleave = () => zone.classList.remove("dragover");
+  zone.ondrop = e => { e.preventDefault(); zone.classList.remove("dragover"); uploadFiles(e.dataTransfer.files); };
+  fileInput.onchange = () => uploadFiles(fileInput.files);
+
+  async function uploadFiles(files) {
+    if (!_detailSite) return;
+    for (const f of files) {
+      const form = new FormData();
+      form.append("file", f);
+      form.append("path", f.name);
+      try {
+        await fetch("/api/sites/" + _detailSite + "/upload", {
+          method: "POST", headers: {"X-CSRF-Token": csrf}, body: form, credentials: "same-origin"
+        });
+      } catch (e) { toast("Upload failed: " + e.message, true); return; }
+    }
+    toast(files.length + " file(s) uploaded");
+    loadFiles(_detailSite);
+    loadSites();
+  }
+
+  /* --- apps --- */
+  async function loadApps() {
+    try {
+      const apps = await api("projects");
+      const grid = document.getElementById("apps-grid");
+      const empty = document.getElementById("apps-empty");
+      grid.innerHTML = "";
+      if (!apps.length) { empty.style.display = ""; return; }
+      empty.style.display = "none";
+      for (const a of apps) {
+        const stCls = a.state === "running" ? "state-live"
+          : a.state === "sleeping" ? "state-sleeping"
+          : a.state === "waking" ? "state-waking" : "state-stopped";
+        const stLabel = a.state.charAt(0).toUpperCase() + a.state.slice(1);
+        const card = document.createElement("div");
+        card.className = "app-card";
+        card.innerHTML = `
+          <div class="card-head">
+            <a class="card-name" href="${a.url}" target="_blank" rel="noopener">${a.name}</a>
+            <span class="card-state ${stCls}">${stLabel}</span>
+          </div>
+          <a class="card-url" href="${a.url}" target="_blank" rel="noopener">${a.url}</a>
+          <div class="card-meta">
+            <span>Port ${a.port}</span>
+            <span>${a.start_command || "—"}</span>
+            <span>Sleeps after ${a.sleeps_after_hours}h</span>
+          </div>
+          <div class="card-actions">
+            ${a.state !== "running" ? `<button class="btn-host primary" onclick="wakeApp('${a.id}')">Wake</button>` : ""}
+            ${a.state === "running" ? `<button class="btn-host" onclick="sleepApp('${a.id}')">Sleep</button>` : ""}
+            <button class="btn-host danger" onclick="deleteApp('${a.id}','${a.name}')">Delete</button>
+          </div>`;
+        grid.appendChild(card);
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  window.wakeApp = async function(id) {
+    try {
+      await api("projects/" + id + "/wake", {method: "POST"});
+      toast("Waking…");
+      setTimeout(loadApps, 2000);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  window.sleepApp = async function(id) {
+    try {
+      await api("projects/" + id + "/sleep", {method: "POST"});
+      toast("Sleeping…");
+      setTimeout(loadApps, 2000);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  window.deleteApp = function(id, name) {
+    document.getElementById("dialog-title").textContent = "Delete " + name + "?";
+    document.getElementById("dialog-msg").textContent =
+      "This will permanently remove the app, its container, and its address. This cannot be undone.";
+    const ok = document.getElementById("dialog-ok");
+    ok.textContent = "Delete";
+    ok.onclick = async () => {
+      closeDialog();
+      try {
+        await api("projects/" + id, {method: "DELETE"});
+        toast(name + " deleted");
+        loadApps();
+      } catch (e) { toast(e.message, true); }
+    };
+    document.getElementById("confirm-dialog").classList.add("open");
+  };
+
+  /* init */
+  loadSites();
+  loadApps();
+})();
+</script>
+{% endblock %}
