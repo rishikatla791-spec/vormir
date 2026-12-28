@@ -186,5 +186,68 @@ class TestHostingPage(_Base):
         self.assertIn(rv.status_code, (401, 403))
 
 
+class TestDeployAction(_Base):
+    """Test the static_site deploy action (Helios tool)."""
+
+    def _deploy(self, name, source, user_id=1, chat_id=1):
+        with self.app.app_context():
+            from flask import g
+            g.lab_user_id = user_id
+            g.lab_chat_id = chat_id
+            return A.static_site(
+                action="deploy", status="Deploying", name=name, source=source
+            )
+
+    def _make_workspace(self, user_id=1, chat_id=1):
+        ws = pathlib.Path(self.tmp) / "s" / f"u{user_id}_c{chat_id}"
+        ws.mkdir(parents=True, exist_ok=True)
+        return ws
+
+    def test_deploy_basic(self):
+        ws = self._make_workspace()
+        dist = ws / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text("<h1>Hi</h1>")
+        (dist / "style.css").write_text("body{}")
+        result = self._deploy("test-deploy", "dist")
+        self.assertNotIsInstance(result, A.ToolFailure)
+        self.assertIn("Deployed 2 files", result)
+        self.assertIn("test-deploy", result)
+
+    def test_deploy_skips_unknown_types(self):
+        ws = self._make_workspace()
+        dist = ws / "build"
+        dist.mkdir()
+        (dist / "index.html").write_text("<h1>Hi</h1>")
+        (dist / "data.bin").write_bytes(b"\x00" * 10)
+        result = self._deploy("skip-test", "build")
+        self.assertNotIsInstance(result, A.ToolFailure)
+        self.assertIn("Deployed 1 files", result)
+
+    def test_deploy_empty_folder(self):
+        ws = self._make_workspace()
+        (ws / "empty").mkdir()
+        result = self._deploy("empty-site", "empty")
+        self.assertIsInstance(result, A.ToolFailure)
+
+    def test_deploy_no_folder(self):
+        self._make_workspace()
+        result = self._deploy("no-folder", "nope")
+        self.assertIsInstance(result, A.ToolFailure)
+
+    def test_deploy_creates_site(self):
+        ws = self._make_workspace()
+        dist = ws / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text("<h1>New</h1>")
+        result = self._deploy("brand-new", "dist")
+        self.assertNotIsInstance(result, A.ToolFailure)
+        with self.app.app_context():
+            db = A.get_db()
+            row = db.execute("SELECT * FROM static_sites WHERE name = 'brand-new'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["user_id"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
