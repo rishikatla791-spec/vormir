@@ -22130,6 +22130,154 @@ def delete_project(process_id: str):
     return jsonify({"deleted": process_id})
 
 
+# --- user-facing hosting: sites + apps dashboard --------------------------
+# The admin panel (/admin) manages everyone's sites and accounts. This panel
+# lets each approved user manage their OWN static sites and deployed apps
+# from a single /hosting page, accessible from both the web UI and the
+# desktop app (which loads it in a BrowserView or the sidebar).
+
+@chat_bp.get("/sites")
+@require_approval
+def user_sites():
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM static_sites WHERE user_id = ? ORDER BY name", (g.user["id"],)
+    ).fetchall()
+    out = []
+    for r in rows:
+        files = _site_files(_site_dir(r))
+        out.append({
+            "name": r["name"],
+            "url": deployment_url(r["name"]),
+            "files": len(files),
+            "bytes": sum(size for _, size in files),
+            "updated_at": r["updated_at"],
+        })
+    return jsonify(out)
+
+
+@chat_bp.get("/sites/<name>")
+@require_approval
+def user_site_detail(name: str):
+    db = get_db()
+    row = _site_row(db, name)
+    if row is None or row["user_id"] != g.user["id"]:
+        return jsonify({"error": f"You have no site called '{name}'."}), 404
+    files = _site_files(_site_dir(row))
+    return jsonify({
+        "name": row["name"],
+        "url": deployment_url(row["name"]),
+        "files": [{"path": f, "size": size} for f, size in files],
+        "bytes": sum(size for _, size in files),
+        "updated_at": row["updated_at"],
+    })
+
+
+@chat_bp.post("/sites")
+@require_approval
+def user_create_site():
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name", "")).strip().lower()
+    if not name or not SITE_NAME_RX.fullmatch(name):
+        return jsonify({"error": "Name must be lowercase letters, digits and hyphens (2-40 chars)."}), 400
+    db = get_db()
+    row = _claim_site(db, g.user["id"], name)
+    if isinstance(row, ToolFailure):
+        return jsonify({"error": str(row)}), 409
+    return jsonify({"name": name, "url": deployment_url(name)}), 201
+
+
+@chat_bp.post("/sites/<name>/upload")
+@require_approval
+def user_upload_site_file(name: str):
+    db = get_db()
+    row = _site_row(db, name)
+    if row is None or row["user_id"] != g.user["id"]:
+        return jsonify({"error": f"You have no site called '{name}'."}), 404
+    f = request.files.get("file")
+    path = request.form.get("path", "").strip()
+    if not f or not path:
+        return jsonify({"error": "Send a file and a path."}), 400
+    problem = site_path_problem(path)
+    if problem:
+        return jsonify({"error": problem}), 400
+    ext = Path(path).suffix.lower()
+    if ext not in SITE_FILE_TYPES:
+        return jsonify({"error": f"'{ext}' files are not allowed."}), 400
+    data = f.read(SITE_FILE_MAX + 1)
+    if len(data) > SITE_FILE_MAX:
+        return jsonify({"error": f"File is larger than {SITE_FILE_MAX // (1024 * 1024)} MB."}), 400
+    failed = _write_site_file(db, row, path, data)
+    if failed:
+        return jsonify({"error": str(failed)}), 400
+    return jsonify({"path": path, "size": len(data)}), 201
+
+
+@chat_bp.post("/sites/<name>/write")
+@require_approval
+def user_write_site_file(name: str):
+    db = get_db()
+    row = _site_row(db, name)
+    if row is None or row["user_id"] != g.user["id"]:
+        return jsonify({"error": f"You have no site called '{name}'."}), 404
+    body = request.get_json(silent=True) or {}
+    path = str(body.get("path", "")).strip()
+    content = body.get("content", "")
+    if not path or not isinstance(content, str):
+        return jsonify({"error": "Send path and content."}), 400
+    problem = site_path_problem(path)
+    if problem:
+        return jsonify({"error": problem}), 400
+    ext = Path(path).suffix.lower()
+    if ext not in SITE_TEXT_TYPES:
+        return jsonify({"error": f"'{ext}' is not a text file type."}), 400
+    data = content.encode("utf-8")
+    if len(data) > SITE_FILE_MAX:
+        return jsonify({"error": f"File is larger than {SITE_FILE_MAX // (1024 * 1024)} MB."}), 400
+    failed = _write_site_file(db, row, path, data)
+    if failed:
+        return jsonify({"error": str(failed)}), 400
+    return jsonify({"path": path, "size": len(data)}), 201
+
+
+@chat_bp.delete("/sites/<name>/files/<path:path>")
+@require_approval
+def user_delete_site_file(name: str, path: str):
+    db = get_db()
+    row = _site_row(db, name)
+    if row is None or row["user_id"] != g.user["id"]:
+        return jsonify({"error": f"You have no site called '{name}'."}), 404
+    target = _site_dir(row) / path
+    if not target.is_file():
+        return jsonify({"error": f"No file '{path}' in this site."}), 404
+    target.unlink()
+    return ("", 204)
+
+
+@chat_bp.delete("/sites/<name>")
+@require_approval
+def user_delete_site(name: str):
+    db = get_db()
+    row = _site_row(db, name)
+    if row is None or row["user_id"] != g.user["id"]:
+        return jsonify({"error": f"You have no site called '{name}'."}), 404
+    _delete_site(db, row)
+    return ("", 204)
+
+
+@admin_bp.get("/hosting")
+@require_approval
+def hosting_page():
+    try:
+        domain = vormir_domain()
+    except Exception:
+        domain = "vormir.space"
+    return render_template("hosting.html",
+                           public=public_mode(),
+                           can_build=user_can_build(get_db(), g.user["id"]),
+                           domain=domain)
+
+
 # The longest message a chat takes: about 25,000 words. Longer goes in as a file, which is read in parts.
 MESSAGE_MAX_CHARS = 100_000
 
