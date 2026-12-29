@@ -79,6 +79,24 @@ function slow(msg) {
 
 function write(obj) { if (obj) process.stdout.write(JSON.stringify(obj) + "\n"); }
 
+/* Helios asks for several lookups at once, and they may run at once. Only tools of the user's MCP servers whose name says
+   they look something up and change nothing: clicks, typing, sending and any name this doesn't know keep their order. This
+   decides only the order. What may be sent or deleted is decided in mcp_rules.py. */
+const AT_ONCE = 8;
+const LOOKS = new Set("ask search find get list read fetch lookup query describe view browse trends".split(" "));
+const CHANGES = new Set(("send post reply publish share forward notify invite message comment email delete remove clear reset cancel create add update edit set make move start run execute open close write "
+  + "save insert patch put upload replace click type fill navigate press take install merge transfer pay buy book order").split(" "));
+function onlyLooks(line) {
+  try {
+    const { method, params } = JSON.parse(line);
+    if (method !== "tools/call" || params.name !== "mcp") return false;
+    const { action, tool } = params.arguments;
+    if (action !== "call") return action === "find" || action === "servers";
+    const words = String(tool).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+    return words.some((w) => LOOKS.has(w)) && !words.some((w) => CHANGES.has(w));
+  } catch (e) { return false; }          // not a call it understands: handle() answers it, in its turn
+}
+
 async function handle(line) {
   let msg;
   try { msg = JSON.parse(line); } catch (e) { write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }); return; }
@@ -99,6 +117,13 @@ async function handle(line) {
 }
 
 const rl = readline.createInterface({ input: process.stdin });
-let queue = Promise.resolve();
-rl.on("line", (line) => { if (line.trim()) queue = queue.then(() => handle(line)); });
-rl.on("close", () => queue.then(() => process.exit(0)));
+let turn = Promise.resolve();       // done when everything that had to come first has ended
+let together = [];                  // the lookups running since then
+const close = () => { turn = Promise.all([turn, ...together]); together = []; };
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  if (!onlyLooks(line)) { close(); turn = turn.then(() => handle(line)); return; }
+  if (together.length >= AT_ONCE) close();
+  together.push(turn.then(() => handle(line)));
+});
+rl.on("close", () => { close(); turn.then(() => process.exit(0)); });
