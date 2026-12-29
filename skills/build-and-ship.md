@@ -8,6 +8,8 @@ when: the user wants a website, app, tool, game or anything that should run and 
    real content, clear hierarchy, readable type, good spacing, working on phones.
 3. Build it in the sandbox as a real project, not as code pasted into the chat.
 4. Test it for real: run its tests, start it, open it in the browser check, look for errors in the console.
+   Give every promise in your design (fast, moves only what changed, works offline) its own test: one that fails if
+   the promise isn't kept, measured with numbers. A promise the code doesn't keep is built, or named as left out.
 5. Deploy it and open the live address yourself before you share it.
 6. Hand over: the live link the deploy returned, what it does, how to change it, and anything not yet done.
 7. Never say it is live or finished until the checks above passed.

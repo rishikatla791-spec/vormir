@@ -356,6 +356,8 @@ class AgyConnectors(unittest.TestCase):
         self.assertIn(str(A.SKILLS_DIR / "paint-draw" / "SKILL.md"), prompt)
         self.assertIn("- web-work: ", prompt)
         self.assertIn("read the web-work skill first", prompt)
+        self.assertIn("ask them all in one go", prompt)
+        self.assertIn("give each promise in its design", prompt)
         _, prompt = self.turn_prompt({"VORMIR_MCP_URL": ""})
         self.assertNotIn("paint-draw", prompt)
 

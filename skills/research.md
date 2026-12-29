@@ -4,6 +4,8 @@ when: the user wants facts, a comparison, a recommendation, news or anything cur
 ---
 1. Search before you answer. Use several sources (at least three for a comparison), and read the strongest
    pages rather than trusting search snippets.
+   For a comparison, ask every source the same exact question, all in one go: they are looked up together. Then ask
+   each what its main weakness is, so that the recommendation rests on more than what each is good at.
 2. Prefer primary sources: official docs, release notes, the project's own repository, the original study.
 3. Note dates. Say how recent each key fact is; flag anything older than a year for fast-moving topics.
 4. When sources disagree, say so and say which you trust more and why.
