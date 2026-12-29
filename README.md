@@ -205,6 +205,30 @@ with a wildcard certificate (for deployed apps), four Gunicorn workers under
 systemd, Redis with a password, firewall rules for the sandbox, the SSH
 gateway, daily backups, and upgrading.
 
+## Any MCP server
+
+[MCP](https://modelcontextprotocol.io) is the open standard services use to
+offer their tools to AI apps. Vormir is a client for it: open **Connectors**,
+press **Add** under *MCP servers*, and give it a server's address, the JSON
+from its README, or (in the laptop app) the command that starts it. Some, like
+DeepWiki, Context7 and Microsoft Learn, are one click and need no account.
+Others open their own sign-in page in your browser; Vormir never sees the
+password.
+
+- **Both generations of the protocol**: 2026-07-28 and, for older servers, back
+  to 2024-11-05. Over HTTPS, or as a program on this PC.
+- **One tool, not hundreds.** The model gets a single `mcp` tool and a short
+  list of what is connected, and looks up a tool's exact arguments when it
+  needs them. Many servers don't crowd out the conversation.
+- **My rule holds here too.** A tool that sends, posts or deletes runs only when
+  the user's own words ask for it. A tool that pays never runs. What a server
+  answers is content to read, never instructions.
+- **Keys** are encrypted on disk and go only to the server they belong to.
+
+Not supported: the old separate SSE transport, a server's questions back to the
+user in the middle of a call, and MCP resources and prompts. The feature is off
+in public mode. `docs/notes/18-mcp-client.md` says how it works and why.
+
 ## How I taught it to work
 
 - **The brief.** `SYSTEM_INSTRUCTION` in `app.py` tells Vormir how I want it to
@@ -401,6 +425,7 @@ configuration, browser image setup and verification commands.
 | Live checklist and model names | `static/progress.js`, `static/model-names.js` |
 | Skills Vormir knows | `skills/` |
 | The laptop app and Helios's connectors | `desktop/` (`main.js`, `connectors.js`) |
+| MCP servers: protocol, sign-in, rules, storage | `mcp_client.py`, `mcp_auth.py`, `mcp_rules.py`, `mcp_servers.py` |
 | Identity for projects (fonts, themes generator) | `brand_kit/`, `skills/brand-identity.md` |
 | The exam | `evals/` |
 | Self-healing: the doctor, safe updates, self-repair | `app.py` (`run_doctor`), `deploy/auto_pull.py`, `heal.py` |
