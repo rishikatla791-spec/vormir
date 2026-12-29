@@ -12,7 +12,7 @@
      - GitHub: the existing GitHub App sign-in.
      - WhatsApp: WhatsApp Desktop when installed; otherwise WhatsApp Web's QR code opens in the Browser pane.
      - Docker, npm, System: nothing to sign in to.
-   Server: app.py (/api/connectors...), service_connectors.py. */
+   Server: app.py (/api/connectors...), service_connectors.py. Below them: the MCP servers (vormir-mcp.js). */
 (function () {
   "use strict";
 
@@ -29,6 +29,7 @@
   let rows = [];
   let openForm = "";       // the service whose form is showing
   let watching = 0;        // a timer while an OAuth sign-in is in progress
+  let more = 0;            // MCP servers that are ready (vormir-mcp.js), for the count on the plug
 
   async function api(path, body) {
     const opts = body === undefined
@@ -65,7 +66,7 @@
 
   /* --- drawing ------------------------------------------------------------ */
   function render() {
-    const on = rows.filter((r) => r.connected && r.available).length;
+    const on = rows.filter((r) => r.connected && r.available).length + more;
     if (count) { count.hidden = on === 0; count.textContent = String(on); }
     btn.title = on ? `Connectors: ${on} connected` : "Connectors";
     list.textContent = "";
@@ -251,7 +252,10 @@
     btn.setAttribute("aria-expanded", String(next));
     if (next) load();
     else openForm = "";
+    document.dispatchEvent(new CustomEvent("vormir:connectors", { detail: { open: next } }));
   }
+  // For the panel's second part, the MCP servers (vormir-mcp.js).
+  window.vormirConnectors = { api, el, openPage, toast, extra(n) { if (n !== more) { more = n; if (!openForm) render(); } } };
   btn.addEventListener("click", (e) => { e.stopPropagation(); setOpen(panel.hidden); });
   $("#vx-sc-refresh").addEventListener("click", () => load(true));
   document.addEventListener("pointerdown", (e) => {

@@ -93,7 +93,10 @@
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13.2 6.4A5.3 5.3 0 0 0 3.3 5M2.8 9.6a5.3 5.3 0 0 0 9.9 1.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M3.1 2.4v2.9H6M12.9 13.6v-2.9H10" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </header>
-        <ul class="vx-sc-list" id="vx-sc-list"></ul>
+        <div class="vx-sc-body">
+          <ul class="vx-sc-list" id="vx-sc-list"></ul>
+          <section class="vx-mcp" id="vx-mcp" aria-label="MCP servers" hidden></section>
+        </div>
       </div>
     </div>
     <button type="button" id="vx-status" class="vx-tb vx-tb-label vx-status" hidden title="Check for updates">
@@ -529,6 +532,7 @@
 <script src="{{ url_for('static', filename='vormir-desktops.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-own.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-connectors.js') }}"></script>
+<script src="{{ url_for('static', filename='vormir-mcp.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-voice.js') }}"></script>
 <script src="{{ url_for('static', filename='vormir-desktop-settings.js') }}"></script>
 <script src="{{ url_for('static', filename='progress.js') }}"></script>

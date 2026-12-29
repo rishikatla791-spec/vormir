@@ -801,7 +801,7 @@ html.vx .vx-sc-count {
   box-shadow: 0 0 0 1.5px #000;
 }
 html.vx .vx-sc-panel {
-  position: absolute; top: calc(100% + 6px); right: -6px; z-index: 60; width: 252px; max-height: min(72vh, 560px);
+  position: absolute; top: calc(100% + 6px); right: -6px; z-index: 60; width: min(300px, calc(100vw - 24px)); max-height: min(80vh, 660px);
   display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
   background: rgb(14 13 20 / .97); box-shadow: 0 0 0 1px var(--vx-line-2), 0 18px 48px rgb(0 0 0 / .6), 0 0 40px rgb(var(--vx-glow) / .08);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); cursor: default; -webkit-app-region: no-drag; app-region: no-drag;
@@ -813,7 +813,8 @@ html.vx .vx-sc-head b { flex: 1; font: 650 13px/1 var(--vx-font); color: #fff; }
 html.vx .vx-sc-refresh { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--vx-stone); }
 html.vx .vx-sc-refresh:hover { background: rgb(255 255 255 / .08); color: #fff; }
 html.vx .vx-sc-panel.is-loading .vx-sc-refresh svg { animation: vx-spin .9s linear infinite; }
-html.vx .vx-sc-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .18) transparent; }
+html.vx .vx-sc-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .18) transparent; }
+html.vx .vx-sc-list { list-style: none; margin: 0; padding: 6px; }
 html.vx .vx-sc-row { border-radius: 8px; }
 html.vx .vx-sc-row:hover { background: rgb(255 255 255 / .04); }
 html.vx .vx-sc-main { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 6px 0 8px; }
@@ -852,6 +853,35 @@ html.vx .vx-sc-form input {
 html.vx .vx-sc-form input:focus { outline: none; box-shadow: inset 0 0 0 1px rgb(var(--vx-glow) / .8); }
 html.vx .vx-sc-form .vx-sc-err { color: #FF9A8A; }
 html.vx .vx-sc-form-row { display: flex; gap: 6px; justify-content: flex-end; }
+/* the MCP servers below them (vormir-mcp.js) */
+html.vx .vx-mcp { padding: 0 6px 8px; border-top: 1px solid var(--vx-line); }
+html.vx .vx-mcp-head { display: flex; align-items: center; height: 40px; padding: 0 6px 0 8px; }
+html.vx .vx-mcp-head b { flex: 1; font: 650 12.5px/1 var(--vx-font); color: #fff; }
+html.vx .vx-mcp-none { margin: 0; padding: 0 8px 6px; font: 400 11.5px/1.45 var(--vx-font); color: var(--vx-stone); }
+html.vx .vx-mcp-list, html.vx .vx-mcp-tools { list-style: none; margin: 0; padding: 0; }
+html.vx .vx-mcp-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+html.vx .vx-mcp-logo { font: 700 12px/1 var(--vx-font); color: var(--vx-lilac); }
+html.vx .vx-mcp-bad { flex: none; font: 500 11px/1 var(--vx-font); color: #FFB48A; }
+html.vx .vx-mcp-row.is-on .vx-sc-act.is-quiet, html.vx .vx-mcp-row.is-on:hover .vx-sc-act.is-quiet { display: inline-block; }
+html.vx .vx-mcp-row.is-on:hover .vx-sc-state { display: inline-flex; }
+html.vx .vx-mcp-tools { display: flex; flex-wrap: wrap; gap: 4px; max-height: 132px; overflow-y: auto; scrollbar-width: thin; }
+html.vx .vx-mcp-tools li { max-width: 100%; padding: 3px 6px; border-radius: 5px; background: rgb(255 255 255 / .06); color: #D5D5DF; font: 10.5px/1.3 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+html.vx .vx-sc-form textarea {
+  min-height: 60px; padding: 7px 9px; border: 0; border-radius: 6px; resize: vertical; background: rgb(0 0 0 / .45); color: #fff;
+  box-shadow: inset 0 0 0 1px var(--vx-line-2); font: 12px/1.45 ui-monospace, Consolas, monospace;
+}
+html.vx .vx-sc-form textarea:focus { outline: none; box-shadow: inset 0 0 0 1px rgb(var(--vx-glow) / .8); }
+html.vx .vx-sc-form input { min-width: 0; }
+html.vx .vx-mcp-token { display: flex; flex-wrap: wrap; gap: 6px; }
+html.vx .vx-mcp-token input { flex: 1; }
+html.vx .vx-mcp-token p { flex-basis: 100%; }
+html.vx .vx-mcp-submit { display: grid; gap: 7px; }
+html.vx .vx-mcp-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+html.vx .vx-mcp-chip { height: 26px; padding: 0 9px; border: 0; border-radius: 13px; background: rgb(255 255 255 / .07); color: #E6E6EB; font: 500 11.5px/26px var(--vx-font); cursor: pointer; }
+html.vx .vx-mcp-chip:hover { background: rgb(255 255 255 / .14); color: #fff; }
+html.vx .vx-mcp-chip:disabled { opacity: .5; cursor: default; }
+html.vx .vx-mcp button:focus-visible { outline: 2px solid rgb(var(--vx-glow) / .9); outline-offset: 1px; }
+@media (pointer: coarse) { html.vx .vx-mcp .vx-sc-act, html.vx .vx-mcp-chip { height: 36px; line-height: 36px; } html.vx .vx-mcp input, html.vx .vx-mcp textarea { font-size: 16px; min-height: 40px; } }
 
 /* Settings, Voice (vormir-voice.js) */
 .vx-voice .settings-list { margin: 12px 0 0; }
