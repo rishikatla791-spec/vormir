@@ -23,6 +23,7 @@ Nothing here calls a paid API.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -118,6 +119,20 @@ def pkce_pair() -> tuple[str, str]:
 
 
 # --------------------------------------------------------------------------- storage
+LOCK_S = 60
+
+
+def _patiently(work, tries: int = 50):
+    """On Windows a file can't be replaced while another thread reads it, nor read while it is replaced: wait a moment."""
+    for left in range(tries, -1, -1):
+        try:
+            return work()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.01)
+
+
 class Store:
     """Encrypted per-user files: <root>/<user id>/<name>.json."""
 
@@ -134,15 +149,52 @@ class Store:
         path = self._path(user_id, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         blob = self.fernet.encrypt(json.dumps(data).encode("utf-8"))
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(blob)
-        os.replace(tmp, path)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+        try:
+            tmp.write_bytes(blob)
+            _patiently(lambda: os.replace(tmp, path))
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
 
-    def load(self, user_id: int, name: str) -> dict | None:
+    @contextlib.contextmanager
+    def lock(self, user_id: int, name: str):
+        """Around reading, changing and saving a file: one at a time, also between the website's worker processes."""
+        path = self._path(user_id, name).with_suffix(".lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a+b") as fh:
+            if os.name == "nt":
+                import msvcrt
+                until = time.monotonic() + LOCK_S
+                while True:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() > until:
+                            raise
+                        time.sleep(0.01)
+                try:
+                    yield
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)     # let go when the file is closed
+                yield
+
+    def load(self, user_id: int, name: str, strict: bool = False) -> dict | None:
+        """strict: a file that is there but can't be read is an error, so nobody saves over it as if it were empty."""
         path = self._path(user_id, name)
         try:
-            blob = path.read_bytes()
+            blob = _patiently(path.read_bytes)
+        except FileNotFoundError:
+            return None
         except OSError:
+            if strict:
+                raise
             return None
         try:
             return json.loads(self.fernet.decrypt(blob).decode("utf-8"))
