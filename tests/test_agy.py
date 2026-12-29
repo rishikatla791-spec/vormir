@@ -750,7 +750,7 @@ class OwnWindowsTasks(AgyProvider):
     def test_an_ordinary_chat_is_as_before(self):
         _, notified = self.turn(self.GOOD, own=False)
         command, env = self.started[0]
-        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:1/mcp", "user"))
+        self.assertEqual((env["VORMIR_MCP_URL"], env["VORMIR_MCP_TOKEN"]), ("http://127.0.0.1:1/mcp", "user" + format(1, "016x")))
         self.assertNotIn(A.AGY_OWN_NOTE, command[1])
         self.assertEqual((self.told, notified), ([], True))
 

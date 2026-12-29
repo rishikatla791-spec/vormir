@@ -119,6 +119,12 @@ def build_app():
         body = body if isinstance(body, dict) else {}
         args = body.get("args")
         user = A.get_db().execute("SELECT id FROM users WHERE username = ?", (owner,)).fetchone()
+        if body.get("service") == "mcp":
+            turn = body.get("turn") if isinstance(body.get("turn"), dict) else {}
+            chat = turn.get("chat")
+            reply = A.mcp_run(user["id"], chat if type(chat) is int else None, args if isinstance(args, dict) else {},
+                              overheard=bool(turn.get("overheard")))
+            return jsonify(text=A.redact_secrets(reply.text), error=reply.is_error, images=reply.images)
         try:
             text = service_tools.run(str(body.get("service") or ""), args if isinstance(args, dict) else {},
                                      lambda name: SC.access_token(A._sc_store(), user["id"], name))
