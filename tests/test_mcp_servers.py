@@ -268,6 +268,64 @@ class Using(Base):
         self.assertFalse(live.alive)
 
 
+class SeveralAtOnce(Base):
+    """AGY sends its calls one after another (five questions to DeepWiki took 119 s, 2026-12-30), so one call carries several."""
+
+    def setUp(self):
+        super().setUp()
+        self.server = self.fake()
+        self.add(self.server.url, name="Docs")
+
+    @staticmethod
+    def ask(question, **kw):
+        return {"server": "docs", "tool": "ask_slowly", "arguments": {"question": question}, **kw}
+
+    def sent(self):
+        return [q for q in self.server.requests if "tools/call" in str(q)]
+
+    def test_they_run_together_and_come_back_in_order(self):
+        self.run_tool("call", **self.ask("warm up"))
+        started = time.monotonic()
+        out = self.run_tool("call", calls=[self.ask(q) for q in "ABCDEF"])
+        self.assertLess(time.monotonic() - started, 1.8, "one after another is 3 s")
+        self.assertFalse(out.is_error)
+        places = [out.text.index(f"about {q}") for q in "ABCDEF"]
+        self.assertEqual(places, sorted(places))
+
+    def test_as_json_too_and_the_server_and_tool_said_once(self):
+        out = self.run_tool("call", server="docs", tool="ask_slowly", calls='[{"arguments": {"question": "A"}}, {"arguments": "{\\"question\\": \\"B\\"}"}]')
+        self.assertIn("about A", out.text)
+        self.assertIn("about B", out.text)
+
+    def test_one_that_fails_leaves_the_others(self):
+        out = self.run_tool("call", calls=[self.ask("A"), self.ask("B", arguments={}), self.ask("C", tool="ask_nobody")])
+        self.assertFalse(out.is_error)
+        self.assertIn("about A", out.text)
+        self.assertIn("Missing: question", out.text)
+        self.assertIn('no tool "ask_nobody"', out.text)
+        self.assertTrue(self.run_tool("call", calls=[self.ask("B", arguments={}), self.ask("C", tool="ask_nobody")]).is_error)
+
+    def test_only_lookups_even_when_the_user_asked_to_send(self):
+        """What sends, deletes or changes something, and any tool not known to only look, is called by itself; nothing is sent."""
+        for tool, args in (("send_message", {"to": "sam", "text": "hi"}), ("echo", {"text": "hi"})):
+            out = self.run_tool("call", said="send sam hi", calls=[self.ask("A"), {"server": "docs", "tool": tool, "arguments": args}])
+            self.assertTrue(out.is_error)
+            self.assertIn(tool, out.text)
+            self.assertIn("by itself", out.text)
+        self.assertEqual(self.sent(), [])
+
+    def test_what_makes_no_sense_is_said(self):
+        for calls in ("[", "{}", [1], [self.ask("A")] * 9):
+            self.assertTrue(self.run_tool("call", calls=calls).is_error, calls)
+        self.assertEqual(self.sent(), [])
+
+    def test_all_answers_together_stay_readable(self):
+        with patch.object(MS, "RESULT_CHARS", 300):
+            out = self.run_tool("call", calls=[self.ask(q * 1000) for q in "ABCD"])
+        self.assertLess(len(out.text), 2000)
+        self.assertEqual(out.text.count("Cut here"), 4)
+
+
 class Trouble(Base):
     def test_one_of_several_that_fails_is_named_and_the_others_stay(self):
         good, bad = self.fake(), self.fake()

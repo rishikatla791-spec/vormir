@@ -161,6 +161,12 @@ def deed(tool: str, arguments: dict) -> tuple[str | None, str]:
     return what
 
 
+def only_looks(tool: str, arguments: dict) -> bool:
+    """Its name says that it looks something up, and nothing says it does more. What isn't known, isn't."""
+    said = {_one(w) for w in words(tool)}
+    return bool(said & (READS | {"ask"})) and not said & (SENDS | REMOVES | CHANGES | DOINGS | PAY_FIRST | PAYS) and not deed(tool, arguments)[0]
+
+
 # --------------------------------------------------------------------------- what the user asked for
 # Where a request stands: at the start of a sentence or clause, or after a word like "please" or "you".
 AT = (r"(?:^(?:do\s+)?|[,;:]\s*|\"\"\s*|\b(?:and|then|please|pls|plz|kindly|also|just|now|you|u|yes|yeah|ok|okay|sure|ahead|let's|vormir|helios|help me|"

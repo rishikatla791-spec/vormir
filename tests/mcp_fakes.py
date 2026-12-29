@@ -33,6 +33,8 @@ TOOLS = [
     {"name": "picture", "description": "Gives a picture.", "inputSchema": {"type": "object"}},
     {"name": "asks", "description": "Wants more from the user.", "inputSchema": {"type": "object"}},
     {"name": "slow", "description": "Takes its time.", "inputSchema": {"type": "object"}},
+    {"name": "ask_slowly", "description": "Answers a question after half a second.",
+     "inputSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}},
     {"name": "leaks", "description": "Repeats the key it was given.", "inputSchema": {"type": "object"}},
 ]
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 24).decode()
@@ -56,6 +58,9 @@ def do_tool(params, key=""):
     if name == "slow":
         time.sleep(3)
         return {"content": [{"type": "text", "text": "done at last"}]}
+    if name == "ask_slowly":
+        time.sleep(.5)
+        return {"content": [{"type": "text", "text": f"about {args.get('question')}"}]}
     if name == "leaks":
         return {"content": [{"type": "text", "text": f"your key is {key}"}]}
     return None
