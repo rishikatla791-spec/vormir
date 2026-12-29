@@ -242,6 +242,9 @@ def check_token(service: str, token: str) -> str:
         raise ConnectorError(f"Couldn't reach {BY_ID[service].name}: {exc.__class__.__name__}") from exc
     if r.status_code in (401, 403):
         raise ConnectorError(f"{BY_ID[service].name} didn't accept that token.")
+    if r.status_code == 404:
+        raise ConnectorError(f"{BY_ID[service].name} didn't recognise that token. "
+                             "Make sure it is a full-access token, not scoped to a team or project.")
     if r.status_code != 200:
         raise ConnectorError(f"{BY_ID[service].name} answered HTTP {r.status_code}.")
     body = r.json() if r.content else {}
