@@ -55,6 +55,21 @@ Two independent reviews read this before it went live. Each finding is now fixed
 - **Whoever starts a sign-in must finish it**, on the website. Otherwise a link sent to someone else would connect
   their account to yours. The older connectors had the same gap.
 
+## Lookups run together (2026-12-30)
+
+Helios and Claude got the same task: compare how React, Vue, Svelte, Angular and Solid update the screen, using
+DeepWiki, then build a framework from the best of each. Claude's five questions took 21 seconds. Helios' five took
+119, one after another with no pause between them: `desktop/mcp-bridge.js` put every call in one queue.
+
+Now up to eight lookups run at once. A tool counts as a lookup only if a word in its name says so (search, get, ask)
+and none says it changes something. Everything else keeps its order: clicks, typing, sending, and any name the bridge
+doesn't know. This decides only the order. What may be sent is still decided in `mcp_rules.py`.
+
+The second difference was in the checking. Helios' demo worked, but its design promised two things its code didn't do:
+moving one row of 1,000 moved 999, and a click waited for all the background work. Its own test covered only what
+worked. Claude's first version had a bug too, and a test found it. So Helios' instructions (`AGY_CONNECTOR_NOTE` in
+`app.py`) and `skills/build-and-ship.md`, which the other engines read, now ask for one test per promise.
+
 ## Left out on purpose
 
 - The old separate SSE transport, Client ID Metadata Documents, resources and prompts.
