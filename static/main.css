@@ -358,6 +358,25 @@ html.app-page body {
 .tok-number  { color: #f78c6c; }
 .tok-comment { color: #8a93a6; font-style: italic; }
 
+/* --- highlight.js: override its theme to match our code-block bg --- */
+.bubble.md pre code.hljs { background: transparent; padding: 0; }
+
+/* --- code-block copy button (pipeline) ----------------------------- */
+.code-head .copy-btn {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: 5px; background: none; color: var(--text-dim); cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.code-head .copy-btn svg { width: 15px; height: 15px; }
+.code-head .copy-btn:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+.code-head .copy-btn.is-done { color: var(--accent); }
+
+/* --- KaTeX: dark-theme overrides ----------------------------------- */
+.katex { font-size: 1.05em; color: inherit; }
+.katex-display { margin: 12px 0; overflow-x: auto; overflow-y: hidden; }
+.katex-display > .katex { text-align: center; }
+.md-math-err { color: var(--text-dim); font-family: var(--mono); font-size: 13px; }
+
 .table-wrap { overflow-x: auto; margin: 0 0 10px; border: 1px solid var(--border); border-radius: 8px; }
 .table-wrap table { border-collapse: collapse; width: 100%; font-size: var(--fs-sm); }
 .table-wrap th, .table-wrap td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }

@@ -19,6 +19,9 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='identity/palette.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='identity/brand.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='vormir.css') }}">
+  {# Markdown pipeline: KaTeX math + highlight.js code highlighting. #}
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/katex.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/highlight-dark.css') }}">
 {% endblock %}
 
 {% block body %}
@@ -506,6 +509,12 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/xterm-addon-fit.js') }}"></script>
+{# Markdown pipeline: marked → DOMPurify → KaTeX → highlight.js (before main.js). #}
+<script src="{{ url_for('static', filename='vendor/marked.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/purify.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/katex.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/highlight.min.js') }}"></script>
+<script src="{{ url_for('static', filename='md-pipeline.js') }}"></script>
 <script src="{{ url_for('static', filename='model-names.js') }}"></script>
 <script src="{{ url_for('static', filename='wait-words.js') }}"></script>
 <script src="{{ url_for('static', filename='main.js') }}"></script>

@@ -724,8 +724,16 @@ function renderMarkdown(text) {
    complete: re-parsing on every token would flicker on half-written syntax.
    Tokens stream as plain text; the bubble is upgraded when the turn ends. */
 function renderBubble(bubble, text) {
-  // Something in a reply that can't be drawn shows it as plain text, never a chat that won't open.
-  try { bubble.replaceChildren(renderMarkdown(text)); } catch (err) {
+  // The pipeline (marked → DOMPurify → KaTeX → highlight.js) renders rich
+  // Markdown including math and syntax highlighting.  Falls back to the
+  // hand-written renderer when the vendor scripts haven't loaded yet.
+  try {
+    if (window.mdPipeline) {
+      bubble.replaceChildren(window.mdPipeline.render(text));
+    } else {
+      bubble.replaceChildren(renderMarkdown(text));
+    }
+  } catch (err) {
     console.error("A reply couldn't be drawn, so it is shown as plain text:", err);
     bubble.replaceChildren(document.createTextNode(String(text || "")));
   }

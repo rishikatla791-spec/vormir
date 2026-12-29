@@ -286,6 +286,17 @@ html.vx .bubble.md pre code { font-family: "Geist Mono", "Cascadia Mono", ui-mon
 html.vx .table-wrap { margin: 10px 0; border-color: var(--vx-line-2); border-radius: 8px; }
 html.vx .table-wrap th { background: rgb(255 255 255 / .04); color: #fff; font-weight: 600; }
 html.vx .table-wrap th, html.vx .table-wrap td { padding: 6px 10px; border-bottom-color: var(--vx-line); font-size: 12.5px; }
+/* highlight.js: match Vormir code-block background */
+html.vx .bubble.md pre code.hljs { background: transparent; padding: 0; }
+/* code-block copy button from the pipeline */
+html.vx .code-head .copy-btn { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: #9B98AE; cursor: pointer; }
+html.vx .code-head .copy-btn svg { width: 14px; height: 14px; }
+html.vx .code-head .copy-btn:hover { background: rgb(255 255 255 / .07); color: #fff; }
+html.vx .code-head .copy-btn.is-done { color: var(--vx-ok); }
+/* KaTeX math: inherit Vormir's white text on dark */
+html.vx .katex { color: #E2E1EE; }
+html.vx .katex-display { margin: 10px 0; overflow-x: auto; overflow-y: hidden; }
+html.vx .md-math-err { color: var(--vx-faint); font: 12px "Geist Mono", monospace; }
 
 /* the small icons under a reply */
 html.vx .reply-actions { display: flex; align-items: center; gap: 2px; margin: 10px 0 0 -4px; }
