@@ -184,6 +184,7 @@ class Tool(Base):
         with self.app.app_context():
             self.assertIn("docs", A.mcp_prompt(1))
             self.assertIn("send_message", A.mcp_prompt(1))
+            self.assertIn("in calls", A.mcp_prompt(1))
             self.assertEqual(A.mcp_prompt(2), "")
             self.assertEqual(A.mcp_prompt(None), "")
         self.assertIn("mcp", A.turn_tool_names("develop"))
@@ -193,6 +194,16 @@ class Tool(Base):
 
 class FromTheDesktopApp(Base):
     """/desktop/service: how AGY's calls arrive, through the app's own tool server (desktop/connectors.js)."""
+
+    def test_several_lookups_in_one_call(self):
+        self.post("", {"text": self.fake().url, "name": "Docs"})
+        calls = [{"server": "docs", "tool": "ask_slowly", "arguments": {"question": q}} for q in ("one", "two")]
+        with self.app.app_context():
+            for given in (calls, json.dumps(calls)):
+                out = A.mcp_run(1, None, {"action": "call", "calls": given})
+                self.assertFalse(out.is_error, out.text)
+                self.assertIn("about one", out.text)
+                self.assertIn("about two", out.text)
 
     def test_a_call_with_the_chat_it_came_from(self):
         server = self.fake()
