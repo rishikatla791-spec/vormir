@@ -140,4 +140,6 @@ def build_app():
 
 if __name__ == "__main__":
     port = int(_required("PORT"))
-    build_app().run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)
+    flask_app = build_app()
+    A.warm_brand_cache()                # Rishi's design studio, for Helios' studio skill
+    flask_app.run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)

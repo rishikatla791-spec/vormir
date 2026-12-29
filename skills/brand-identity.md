@@ -2,7 +2,7 @@
 name: Design in the identity
 when: building or restyling any website, web app, landing page, dashboard or interface
 ---
-Source: Rishi's brandidentity repository. repo_control(action='brand_kit') fetches its latest into the project's
+Source: Rishi's studio repository. repo_control(action='brand_kit') fetches its latest into the project's
 brand/ folder, with the font files and themes.css added. The repo's README.md and docs/identity-rishi.md (the
 rulebook, with markup for every piece) are the authority; read the sections you need before you design.
 

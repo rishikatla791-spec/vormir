@@ -2876,7 +2876,7 @@ def _ability(fn) -> str:
 # there reaches the next project. Vormir adds only what the repo leaves out: the fonts as files (the repo loads
 # them from Google Fonts) and themes.css (the soft families, generated from the repo's own palette.css).
 import subprocess as _subprocess  # noqa: E402
-BRAND_REPO = os.environ.get("VORMIR_BRAND_REPO", "https://github.com/rishikatla791-spec/brandidentity.git")
+BRAND_REPO = os.environ.get("VORMIR_BRAND_REPO", "https://github.com/rishikatla791-spec/studio.git")
 BRAND_KIT_DIR = PROJECT_ROOT / "brand_kit"
 BRAND_REPO_SKIP = {".git", ".gitattributes", ".gitignore", "tools"}     # the palette scripts stay in the repo
 
@@ -2885,12 +2885,56 @@ BRAND_REPO_SKIP = {".git", ".gitattributes", ".gitignore", "tools"}     # the pa
 # per project took about 35 seconds, so a workspace turn waited that long before the agent could start).
 BRAND_CACHE_DIR = PROJECT_ROOT / ".brand_cache" / "brandidentity"
 BRAND_CACHE_TTL = 600
+BRAND_FETCH_S = 600            # it is 47 MB with its photos: 60 seconds cut the fetch off half-way (2026-12-15)
 _BRAND_LOCK = threading.RLock()
 _BRAND_STATE = {"checked": 0.0}
 
 
 def _brand_git(*args: str, timeout: int = 120):
-    return _subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout)
+    try:
+        return _subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout)
+    except _subprocess.TimeoutExpired:
+        return _subprocess.CompletedProcess(args, 124, "", f"it took longer than {timeout} seconds")
+
+
+def _brand_unlock(cache: Path) -> None:
+    """A fetch that was cut off leaves its locks behind, and every later one then fails: the copy stayed at November
+    for two weeks. A lock older than any fetch may take belongs to nobody."""
+    for left in [*(cache / ".git").glob("*.lock"), *(cache / ".git" / "objects" / "pack").glob("tmp_pack_*")]:
+        try:
+            if time.time() - left.stat().st_mtime > BRAND_FETCH_S:
+                left.unlink()
+        except OSError as exc:
+            logger.warning("brand kit: %s couldn't be removed: %s", left.name, exc)
+
+
+def _brand_clone(cache: Path) -> None:
+    """A new copy, put in place only once it is whole: without GitHub the old one stays."""
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    for left in [*cache.parent.glob(cache.name + ".new-*"), *cache.parent.glob(cache.name + ".old-*")]:
+        if time.time() - left.stat().st_mtime > 2 * BRAND_FETCH_S:
+            _brand_remove(left)
+    # The desktop app and the public site share this folder, so each process has a name of its own.
+    fresh, old = (cache.with_name(f"{cache.name}.{kind}-{os.getpid()}") for kind in ("new", "old"))
+    _brand_remove(fresh)
+    cloned = _brand_git("clone", "-q", "--depth", "1", BRAND_REPO, str(fresh), timeout=BRAND_FETCH_S)
+    if cloned.returncode:
+        _brand_remove(fresh)
+        raise RuntimeError(f"could not fetch the brand identity repo: {cloned.stderr.strip()[-200:]}")
+    if cache.exists():
+        _brand_remove(old)
+        cache.replace(old)
+    fresh.replace(cache)
+    _brand_remove(old)
+
+
+def _brand_remove(folder: Path) -> None:
+    """git's files are read-only, and Windows then refuses to delete them."""
+    def writable(func, path, _exc):
+        os.chmod(path, 0o700)
+        func(path)
+    if folder.exists():
+        shutil.rmtree(folder, onerror=writable)
 
 
 def refresh_brand_cache(force: bool = False) -> str:
@@ -2898,18 +2942,18 @@ def refresh_brand_cache(force: bool = False) -> str:
     copy it already has is used; with no copy at all it raises."""
     with _BRAND_LOCK:
         cache = BRAND_CACHE_DIR
-        if (cache / ".git").exists() and _brand_git("-C", str(cache), "remote", "get-url", "origin").stdout.strip() != BRAND_REPO:
-            shutil.rmtree(cache, ignore_errors=True)          # VORMIR_BRAND_REPO changed: start again from it
-        if not (cache / ".git").exists():
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            shutil.rmtree(cache, ignore_errors=True)
-            cloned = _brand_git("clone", "-q", "--depth", "1", BRAND_REPO, str(cache))
-            if cloned.returncode:
-                shutil.rmtree(cache, ignore_errors=True)
-                raise RuntimeError(f"could not fetch the brand identity repo: {cloned.stderr.strip()[-200:]}")
+        there = (cache / ".git").exists()
+        if not there or _brand_git("-C", str(cache), "remote", "get-url", "origin").stdout.strip() != BRAND_REPO:
+            try:
+                _brand_clone(cache)                           # the first time, or VORMIR_BRAND_REPO changed
+            except (RuntimeError, OSError) as exc:
+                if not there:
+                    raise
+                logger.warning("brand kit: %s; using the copy from before", exc)
             _BRAND_STATE["checked"] = time.time()
         elif force or time.time() - _BRAND_STATE["checked"] > BRAND_CACHE_TTL:
-            fetched = _brand_git("-C", str(cache), "fetch", "-q", "--depth", "1", "origin", timeout=60)
+            _brand_unlock(cache)
+            fetched = _brand_git("-C", str(cache), "fetch", "-q", "--depth", "1", "origin", timeout=BRAND_FETCH_S)
             if fetched.returncode == 0:
                 _brand_git("-C", str(cache), "reset", "-q", "--hard", "FETCH_HEAD")
                 _brand_git("-C", str(cache), "clean", "-qfdx")
@@ -2942,8 +2986,10 @@ def fetch_brand_repo(dest: Path) -> str:
 
 
 def _brand_files(root: Path, skip: set) -> list[tuple[str, Path]]:
+    """Without the studio's own rooms and the photos' PNG originals (40 MB; each has a small .webp beside it)."""
     return [(src.relative_to(root).as_posix(), src) for src in sorted(root.rglob("*"))
-            if src.is_file() and not (set(src.relative_to(root).parts) & (skip | {"__pycache__"}))]
+            if src.is_file() and not (set(src.relative_to(root).parts) & (skip | {"__pycache__", "previews"}))
+            and not (src.suffix == ".png" and src.with_suffix(".webp").is_file())]
 
 
 def install_brand_kit(project_dir: Path, fetch=None) -> tuple[list[str], list[str], str, str]:
@@ -2968,13 +3014,20 @@ def install_brand_kit(project_dir: Path, fetch=None) -> tuple[list[str], list[st
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "brandidentity"
         commit = (fetch or fetch_brand_repo)(repo)
-        for rel, src in _brand_files(repo, BRAND_REPO_SKIP):
+        # The studio has files of these names too (2026-12-15): its fonts.css is for its own page about fonts, so Vormir's
+        # is the one a project needs; its themes.css (data-palette) goes together with the soft families (data-soft).
+        ours = _brand_files(BRAND_KIT_DIR, {"tools"})
+        for rel, src in ours:
             put(rel, src.read_bytes())
-        for rel, src in _brand_files(BRAND_KIT_DIR, {"tools"}):
-            put(rel, src.read_bytes())
-        palette = repo / "palette.css"
+        looks, palette = repo / "themes.css", repo / "palette.css"
+        css = [looks.read_text(encoding="utf-8")] if looks.exists() else []
         if palette.exists():
-            put("themes.css", themes.themes_css(palette.read_text(encoding="utf-8"))[0].encode("utf-8"))
+            css.append(themes.themes_css(palette.read_text(encoding="utf-8"))[0])
+        if css:
+            put("themes.css", "\n\n".join(css).encode("utf-8"))
+        for rel, src in _brand_files(repo, BRAND_REPO_SKIP):
+            if rel != "themes.css" and rel not in {name for name, _ in ours}:
+                put(rel, src.read_bytes())
         readme = (repo / "README.md").read_text(encoding="utf-8", errors="replace") if (repo / "README.md").exists() else ""
     return written, kept, commit, readme
 
@@ -18869,7 +18922,8 @@ AGY_CONNECTOR_NOTE = (
     "fill, check, choose, expect. Plan the task from what you know of the app and send every step "
     "at once, with no reading first: each step waits for its part and checks itself, and a step "
     "that fails says what the window does have, so you go on from there. End with an expect on "
-    "words that are only there if it worked. For work inside a website (an online code editor, an upload, "
+    "words that are only there if it worked. Before you make anything people will look at (a page, app, demo, dashboard), read the studio skill first, also when they say "
+    "nothing about looks. For work inside a website (an online code editor, an upload, "
     "a page that must look like a picture) read the web-work skill first: code goes in with the code step, "
     "never by typing, and the result is compared with what was asked before you say it matches. A time is only right with its time zone: the site may be "
     "set to another one than this PC, so name the zone (a Google Calendar link takes &ctz=Area/City) and "

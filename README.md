@@ -255,7 +255,7 @@ in public mode. `docs/notes/18-mcp-client.md` says how it works and why.
 
 Websites and apps Vormir builds can wear the same identity as Vormir itself,
 taken from my
-[rishikatla791-spec/brandidentity](https://github.com/rishikatla791-spec/brandidentity)
+[rishikatla791-spec/studio](https://github.com/rishikatla791-spec/studio)
 repository. `repo_control(action='brand_kit')` fetches the latest of it into the
 project's `brand/` folder (never overwriting the project's own edits) and adds
 only what that repo leaves out: the fonts as files (`brand_kit/fonts/`) and
