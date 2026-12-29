@@ -1588,7 +1588,7 @@ async function sendMessage(text, files, opts = {}) {
       method: "POST",
       body: JSON.stringify({
         message: text, attachment_ids: files.map((f) => f.id), background,
-        mode: opts.mode || state.mode, command: opts.command || null, done_note: opts.note || undefined,
+        mode: opts.mode || state.mode, command: opts.command || null, done_note: opts.note || undefined, overheard: opts.overheard || undefined,
       }),
     }));
     if (own) await window.vormirOwn.began({ chatId, queryId: query_id });
@@ -1617,12 +1617,12 @@ async function sendMessage(text, files, opts = {}) {
 /* A follow-up typed while the answer runs. Cleared only once the server
  * has it; if the answer has just ended (409) it goes as a new message
  * instead, and any other failure leaves the text where it was. */
-async function sendFollowUp(text) {
+async function sendFollowUp(text, { overheard = false } = {}) {
   const chatId = state.chatId;
   if (isOwn(chatId)) await window.vormirOwn.message(chatId, text).catch(() => {}); else await tellDesktop(text);
   try {
     const res = await api(`/api/chats/${chatId}/inject`, {
-      method: "POST", body: JSON.stringify({ message: text }),
+      method: "POST", body: JSON.stringify({ message: text, overheard: overheard || undefined }),
     });
     el.input.value = "";
     autosize();
@@ -1634,7 +1634,7 @@ async function sendFollowUp(text) {
   } catch (err) {
     if (err.status === 409) {
       if (state.turn && state.turn.chatId === chatId) detachTurn();
-      return sendMessage(text, []);
+      return sendMessage(text, [], { overheard });
     }
     toast("Couldn't add that to the answer. " + err.message);
     return false;
@@ -2599,7 +2599,7 @@ async function resumeIn(chatId, text) {
   await sendMessage(text, []);
 }
 /* inChat: a request that belongs to one chat (a WhatsApp conversation held back there): it is opened first. */
-async function askFromBar(text, note = "", inChat = null) {
+async function askFromBar(text, note = "", inChat = null, overheard = false) {
   await keeping;
   if (submitting) return false;
   submitting = true;
@@ -2608,8 +2608,8 @@ async function askFromBar(text, note = "", inChat = null) {
     if (Number.isInteger(inChat) && inChat !== state.chatId) {
       if (!await leaveFor(inChat)) return false;
     }
-    if (state.turn && state.turn.chatId === state.chatId) return await sendFollowUp(text);
-    return await sendMessage(text, [], { note });
+    if (state.turn && state.turn.chatId === state.chatId) return await sendFollowUp(text, { overheard });
+    return await sendMessage(text, [], { note, overheard });
   } finally {
     submitting = false;
     if (draft && el.input.value !== draft) { el.input.value = draft; autosize(); }

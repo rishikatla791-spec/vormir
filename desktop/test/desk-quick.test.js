@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { DesktopConnector } = require("../desk-connector");
-const { chatOpened, QuickTools, QUICK_TOOLS, levelFrom, onOff } = require("../desk-quick");
+const { chatOpened, mcpContent, QuickTools, QUICK_TOOLS, levelFrom, onOff } = require("../desk-quick");
 const policy = require("../desk-policy");
 const os = require("node:os");
 const path = require("node:path");
@@ -143,4 +143,11 @@ test("desktop_run takes the quick tools as steps", async () => {
 test("every tool says what it takes, and names are unique", () => {
   assert.equal(new Set(QUICK_TOOLS.map((t) => t.name)).size, QUICK_TOOLS.length);
   for (const t of QUICK_TOOLS) { assert.ok(t.description && t.inputSchema.type === "object"); assert.ok(["desktop", "services"].includes(t.connector)); }
+});
+
+test("what an MCP server's tool gave reaches Helios with its pictures, and its mistakes as mistakes", () => {
+  assert.deepEqual(mcpContent({ text: "done", error: false, images: [{ mime: "image/png", data: "AAAA" }] }),
+    [{ type: "text", text: "done" }, { type: "image", data: "AAAA", mimeType: "image/png" }]);
+  assert.deepEqual(mcpContent({ text: "hi" }), [{ type: "text", text: "hi" }]);
+  assert.throws(() => mcpContent({ text: "Not sent: ...", error: true }), /Not sent/);
 });

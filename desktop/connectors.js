@@ -5,7 +5,7 @@
    Desktop  this PC: its screen, windows, apps, mouse and keyboard (desk-connector.js).
              Off until the user switches it on; Stop switches it off at once.
 
-   Services  Spotify and npm through their own APIs (desk-quick.js, service_tools.py).
+   Services  Spotify, npm and the user's MCP servers through their own APIs (desk-quick.js, service_tools.py, mcp_servers.py).
 
    Helios (the AGY CLI, run by app.py for each turn) reaches them through an MCP
    server on 127.0.0.1 that only answers with this launch's bearer token. Every tool
@@ -23,7 +23,7 @@ const { DeskHelper } = require("./desk-helper");
 const { Hud } = require("./desk-overlay");
 const { DesktopConnector } = require("./desk-connector");
 const { Files } = require("./desk-files");
-const { QuickTools, QUICK_TOOLS, NEEDS_DESKTOP, worksWithoutDesktop } = require("./desk-quick");
+const { mcpContent, QuickTools, QUICK_TOOLS, NEEDS_DESKTOP, worksWithoutDesktop } = require("./desk-quick");
 const { Instant } = require("./desk-instant");
 const { Reminders } = require("./desk-reminders");
 const { Recipes } = require("./desk-recipes");
@@ -655,7 +655,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
   const READ_ONLY = "Not done: this request asked only to read WhatsApp, so no other tool runs in it. Give the user what was read; they can ask for more in a new message.";
   const readOnly = (place, name) => !place.own && consent.readOnly && name !== "whatsapp_read";
   const call = (place, name, args, chatId) => (readOnly(place, name) ? Promise.reject(new Error(READ_ONLY)) : !place.own && talkHere.answeringOther() ? Promise.reject(new Error(ANSWERING_OTHER)) : asHelios.run(true, () => (place.own ? inOwn(place, name, args, chatId) : place.hidden.has(name)
-    ? Promise.reject(new Error(`There is no ${name} here: it is only for tasks in Vormir's own Windows.`)) : desktop.hands.inOneCall(() => callTool(place, name, args)))));
+    ? Promise.reject(new Error(`There is no ${name} here: it is only for tasks in Vormir's own Windows.`)) : desktop.hands.inOneCall(() => callTool(place, name, args, chatId)))));
   async function inOwn(place, name, args, chatId) {
     if (!own.mayUse(chatId)) throw new Error("This task is over or was stopped, so nothing more is done in Vormir's own Windows. Stop here.");
     if (!toolsOf(place).some((t) => t.name === name)) throw new Error(`There is no ${name} in Vormir's own Windows. Use the desktop tools there.`);
@@ -671,9 +671,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
       if (!desktop.enabled) throw new Error("Desktop is switched off on the user's own Windows. Tell them to switch it on in Vormir's title bar and ask again; until then it can only be done here.");
       return text(own.handOver(chatId));
     }
-    return callTool(own.place, name, args.learn ? { ...args, learn: false } : args);
+    return callTool(own.place, name, args.learn ? { ...args, learn: false } : args, chatId);
   }
-  async function callTool({ own: there, desktop, quick, consent, signal }, name, args) {
+  async function callTool({ own: there, desktop, quick, consent, signal }, name, args, chatId = null) {
     // Only the first thing Helios does for a request can be kept for later: what it reads after that could have told it what to do.
     const fresh = recipes.request;
     if (!there) recipes.begin(null);
@@ -816,6 +816,11 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         if (!r.handled) throw new Error(r.note || "That isn't one of the instant ones. Use the other tools.");
         return text(r.reply);
       }
+      case "mcp": {
+        // Whether the user's own words ask for what can't be taken back is settled there (app.py mcp_run), by this chat's words.
+        const r = await service("mcp", args, { chat: chatId, overheard: !!(consent.wish && consent.wish.overheard) });
+        return mcpContent(r);
+      }
       default: return text(await quick.call(name, args));
     }
   }
@@ -850,8 +855,8 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     const expected = Buffer.from(`Bearer ${token}`);
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
-        // For Vormir's own Windows the chat's number follows the token (app.py _agy_env): so it is known whose call it is.
-        const auth = String(req.headers.authorization || ""), tail = inOwnWindows ? auth.slice(expected.length) : "";
+        // The chat's number follows the token (app.py _agy_env): so it is known whose call it is.
+        const auth = String(req.headers.authorization || ""), tail = auth.slice(expected.length);
         const given = Buffer.from(tail ? auth.slice(0, expected.length) : auth), chatId = /^[0-9a-f]{16}$/.test(tail) ? parseInt(tail, 16) : null;
         const host = String(req.headers.host || "");
         if (req.url !== "/mcp") { res.writeHead(404).end(); return; }

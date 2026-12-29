@@ -41,6 +41,7 @@ const CONNECTION_FILE = process.env.VORMIR_CONNECTOR_FILE || path.join(require("
 const SERVER_START_TIMEOUT_MS = 90000;
 const UPDATE_CHECK_TIMEOUT_MS = 20000;
 const SERVICE_TIMEOUT_MS = 45000;
+const MCP_TIMEOUT_MS = 115000;           // a tool of an MCP server may work for a while; Helios's bridge waits 120 s
 
 let win = null;
 let server = null;
@@ -416,7 +417,7 @@ async function askHelios(text, { heard = false } = {}) {
   asking = { ...took, by: "Helios", from: Date.now() };
   const about = await connectors.context(text, { front: true });
   if (halts !== before) return;
-  send("desktop:ask", { text, note: [quick.note, about].filter(Boolean).join("\n") });
+  send("desktop:ask", { text, note: [quick.note, about].filter(Boolean).join("\n"), overheard: !!overheard && text === overheard });
 }
 // Heard wrong, "shut down" can't be taken back: it is shown first, for a moment, with Cancel.
 function stillSure(text) {
@@ -592,17 +593,18 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "splash.html"));
 }
 
-/* A connected service (Spotify, npm), called by the server, which holds the sign-ins. */
-async function callService(service, args) {
+/* A connected service (Spotify, npm, the user's MCP servers), called by the server, which holds the sign-ins.
+   turn: for mcp, the chat the words came from and whether they were overheard. Its answer may hold pictures. */
+async function callService(service, args, turn) {
   if (!launch) throw new Error("Vormir is still starting. Try again in a moment.");
   const res = await fetch(`http://127.0.0.1:${launch.port}/desktop/service`, {
-    method: "POST", signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
+    method: "POST", signal: AbortSignal.timeout(service === "mcp" ? MCP_TIMEOUT_MS : SERVICE_TIMEOUT_MS),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${launch.token}` },
-    body: JSON.stringify({ service, args }),
+    body: JSON.stringify({ service, args, turn }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `Vormir's server answered ${res.status}.`);
-  return body.text;
+  return service === "mcp" ? body : body.text;
 }
 
 function launchServer() {
@@ -672,7 +674,7 @@ function watchSource() {
   watch(path.join(ROOT, "templates"), () => "page");       // serve.py turns template caching off
   watch(__dirname, (f) => (/^(main|preload|connectors|hud-preload|bar-preload|browse-steps|desk-[a-z-]+|voice|voice-preload|voice-tap)\.js$|^voice\.html$|^desk-voice-files\.json$|^desk-[a-z-]+\.(?:cs|ps1)$|^(overlay|approval|bar|bar-stage|gem|gem-skins|gem-view)\.(html|css|js)$/.test(f) ? "shell"
     : /^(serve|inproc_redis)\.py$/.test(f) ? "server" : null));
-  fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors)\.py$/.test(file || "") && changed(path.join(ROOT, file))) mark("server"); });
+  fs.watch(ROOT, (event, file) => { if (/^(app|helios_session|service_tools|service_connectors|mcp_(?:client|auth|rules|servers))\.py$/.test(file || "") && changed(path.join(ROOT, file))) mark("server"); });
 }
 
 async function start() {
