@@ -46,8 +46,30 @@ function nameFor(wc, url) {
 
 /** A link, a redirect or Back led to a site that is told another name: that name from now on. WhatsApp has turned the
     first one away by then, so it is asked once more. */
-function keepName(wc) {
-  wc.on("did-stop-loading", () => { const url = wc.getURL(); if (nameFor(wc, url) && ENGINE_ONLY.test(url)) wc.reload(); });
+const STOPS_MS = 500;
+const going = new Map();       // pages on their way to an address Vormir opened: their name is settled
+function keep(wc) {
+  if (wc.isDestroyed() || going.has(wc)) return;
+  const url = wc.getURL();
+  if (nameFor(wc, url) && ENGINE_ONLY.test(url)) wc.reload();
+}
+function keepName(wc) { wc.on("did-stop-loading", () => keep(wc)); }
+
+/** Opens url under the name for it. The page that is left stops loading meanwhile, and may not take its own name back. */
+async function goTo(wc, url) {
+  const trip = {};
+  going.set(wc, trip);
+  // A page that is still loading would be asked for once more, under the new name. That it was cut off is told a moment
+  // later, and would count as a failure of the next one.
+  if (wc.isLoading() && wc.getUserAgent() !== identity(url)) {
+    await new Promise((stopped) => { wc.once("did-stop-loading", stopped); setTimeout(stopped, STOPS_MS); wc.stop(); });
+    await new Promise((r) => setImmediate(r));
+    if (wc.isDestroyed()) return;
+  }
+  nameFor(wc, url);
+  try { await wc.loadURL(url); } finally {
+    if (going.get(wc) === trip) { going.delete(wc); if (!wc.isDestroyed() && !wc.isLoadingMainFrame()) keep(wc); }
+  }
 }
 
 const hostOf = (url) => { try { return new URL(url).host; } catch (err) { return ""; } };   // about:blank has none
@@ -117,4 +139,4 @@ class Popups {
   closeAll() { for (const win of [...this.open]) if (!win.isDestroyed()) win.close(); }
 }
 
-module.exports = { Popups, identity, keepName, nameFor, popupTitle, popupWindow, webSession, PARTITION, MAX_POPUPS };
+module.exports = { Popups, goTo, identity, keepName, nameFor, popupTitle, popupWindow, webSession, PARTITION, MAX_POPUPS };
