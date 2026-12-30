@@ -26,6 +26,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 const { createConnectors } = require("./connectors");
+const { ready: proxyReady } = require("./web-proxy");
 const VOICE_FILES = require("./desk-voice-files.json");
 const { shown, watched, freeKey, SPEAK } = require("./desk-voice-settings");
 const { handsFreeAsked, stopAsked } = require("./desk-voice");
@@ -713,6 +714,7 @@ async function start() {
     // would otherwise leave this copy deaf to every change.
     if (process.env.VORMIR_LIVE !== "0") watchSource();
     // A load that is cut short was replaced by another one (the page was reloaded): that is no failure to start.
+    await proxyReady(win.webContents.session);
     await win.loadURL(`${origin}/desktop/enter?token=${token}`).catch((err) => { if (!/ERR_ABORTED/.test(err.message)) throw err; });
   } catch (err) {
     if (app.isQuitting || !win || win.isDestroyed()) return;       // closed while it was starting: nothing to show
