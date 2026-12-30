@@ -66,9 +66,10 @@ function realPath(p) {
 
 class Files {
   /** places: { home, desktop, documents, downloads, ... } full paths; noRead / noWrite: folders that are off limits;
-      trash(path): to the Recycle Bin; search(args): the Windows index, or null. */
-  constructor({ places, noRead = [], noWrite = [], trash, search = null }) {
+      work: Helios's own working folders, open to it although they lie in Vormir's data; trash(path): to the Recycle Bin; search(args): the Windows index, or null. */
+  constructor({ places, noRead = [], noWrite = [], work = [], trash, search = null }) {
     this.places = places;
+    this.work = work.map(realPath);
     this.noRead = noRead.map(realPath);
     this.noWrite = noWrite.map(realPath);
     this.trash = trash;
@@ -99,11 +100,14 @@ class Files {
     return real;
   }
 
+  /** The folder of Helios's working folders that this lies in: strictly in it, so that folder itself stays off limits. */
+  _workOf(real) { return this.work.find((d) => inside(real, d) && real.length > d.length) || ""; }
+
   _secret(real) {
-    const parts = real.slice(3).split("\\").filter(Boolean);
+    const own = this._workOf(real), parts = real.slice(own ? own.length : 3).split("\\").filter(Boolean);
     if (GIT_SECRET.test(real)) return true;
     return parts.some((s) => SECRET_DIRS.has(s.toLowerCase())) || SECRET_FILE.test(parts[parts.length - 1] || "")
-      || this.noRead.some((d) => inside(real, d));
+      || (!own && this.noRead.some((d) => inside(real, d)));
   }
 
   _check(real, write) {
@@ -112,11 +116,12 @@ class Files {
     if (/^[a-z]:\\(windows|program files( \(x86\))?|programdata|recovery|boot)(\\|$)/i.test(real)
         || /\\documents\\(windows)?powershell(\\|$)/i.test(real) || /\\(\.git|site-packages)(\\|$)/i.test(real)
         || this._startup(real)
-        || [...this.noWrite, ...this.noRead].some((d) => inside(real, d) || inside(d, real))) {
+        || (!this._workOf(real) && [...this.noWrite, ...this.noRead].some((d) => inside(real, d) || inside(d, real)))) {
       throw new Error("That belongs to Windows, an installed program or Vormir itself, so Helios never changes it.");
     }
-    // A drive, the user's folder, Desktop, Documents...: things inside may change, never the folder itself.
-    if (Object.values(this.places).some((p) => inside(realPath(p), real))) throw new Error("That is one of the PC's main folders, so it can't be changed or moved as a whole.");
+    const own = this._workOf(real);
+    // A chat's working folder, a drive, the user's folder, Desktop, Documents...: things inside may change, never the folder itself.
+    if ((own && path.win32.dirname(real).length <= own.length) || Object.values(this.places).some((p) => inside(realPath(p), real))) throw new Error("That is one of the PC's main folders, so it can't be changed or moved as a whole.");
   }
 
   // ~\.gitconfig, ~\.bashrc, ~\.vscode\extensions...: settings and add-ons that programs run by themselves.
@@ -134,6 +139,12 @@ class Files {
     const loose = ext === "js" && Object.values(this.places).some((p) => realPath(p).toLowerCase() === path.win32.dirname(target).toLowerCase());
     if (from && ARCHIVES.has(ext) && ext !== extension(from)) throw new Error("A file can't be renamed into an archive.");
     if (RUNS.has(ext) || loose) throw new Error(`Helios doesn't make .${ext} files${loose ? " here" : ""}, which run when opened. Ask the user to do this step.`);
+  }
+
+  /** Throws when text may not be written into a file of this kind. */
+  mayMake(p) {
+    this._notRunnable(p);
+    if (ARCHIVES.has(extension(p))) throw new Error("An archive can't be written as text.");
   }
 
   /** Windows' own mark for a file from the internet: Office then shows it in Protected View, where nothing in it runs. */
@@ -190,8 +201,7 @@ class Files {
 
   async write(input, text, { overwrite = false, append = false } = {}) {
     const p = this.resolve(input, { write: true });
-    this._notRunnable(p);
-    if (ARCHIVES.has(extension(p))) throw new Error("An archive can't be written as text.");
+    this.mayMake(p);
     const value = String(text == null ? "" : text);
     if (Buffer.byteLength(value) > MAX_WRITE) throw new Error("That's more than 2 MB of text.");
     await fs.promises.mkdir(path.win32.dirname(p), { recursive: true });
@@ -377,4 +387,4 @@ class Files {
   }
 }
 
-module.exports = { Files, realPath, inside };
+module.exports = { Files, realPath, inside, SKIP_DIRS };
