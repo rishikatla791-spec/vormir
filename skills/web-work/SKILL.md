@@ -9,7 +9,15 @@ Vormir's browser runs beside the user's work: `browser_run` never moves their mo
 
 ## 1. Read the task before the page
 
-Write down every rule the task gives: words, sizes, colours, names, order. If it shows a picture of the result, look at it with `browser_screenshot` and say to yourself what is in it ("a grass field under a blue sky, a thin blue heading above it"). That list is what you check at the end.
+Write down every rule the task gives: words, sizes, colours, names, order. If it shows a picture of the result, take that picture itself: `{"do": "picture"}` gives it whole and in its own size, also from a small box that has to be scrolled, or from a frame. Never scroll or drag around in the page to see it piece by piece: that costs minutes, and the pieces never show the whole. Say to yourself what is in it ("a grass field under a blue sky, a thin blue heading above it"), and copy its words exactly, to the last one. That list is what you check at the end.
+
+Every call takes seconds, and every picture takes a second one to open. So ask for all you need at once, and look only when words can't tell you:
+
+```json
+{"steps": [{"do": "read"}, {"do": "picture"}, {"do": "click", "name": "Open Code Editor"}, {"do": "code"}]}
+```
+
+Then write everything in one call, run it, and end that same call with one `look`.
 
 Look at what is already there before you change it. It may be the user's work and nearly right. Change what is wrong and leave the rest.
 
@@ -42,18 +50,20 @@ An online editor (Monaco, CodeMirror, Ace) adds its own indents and closing brac
 - Use the picture the task means. A screenshot of the whole example is not the picture inside it. If you don't have the right one, say so; another picture that is "about the same" is wrong.
 - In code, use an uploaded file by its name: `url("field.jpg")`.
 
-## 4. Icons without a name
+## 4. Icons without a name, and boxes that scroll
 
-A small drawing is pressed by what it does: `{"do": "click", "name": "Save"}`. If two fit or none does, `browser_read` lists what can be pressed.
+A small drawing is pressed by what it does: `{"do": "click", "name": "Save"}`. If two fit or none does, `browser_read` lists what can be pressed. Use names wherever there are any; a place is for what has none.
+
+`{"do": "scroll", "direction": "right", "x": 640, "y": 500}` scrolls the box at that place, up, down, left or right, and says how far it went. "Didn't scroll" means that nothing there goes further that way: don't repeat it.
 
 ## 5. Prove it, twice
 
 1. **The rules**: go down your list from step 1, one by one, against the code you read back.
-2. **The look**: run it, then `browser_screenshot`. Now go part by part (each heading, each text, each picture, each box) and write down two things for each: what the task's picture shows, and what yours shows. For letters: thin or bold, upright or slanted, with or without serifs, capitals, colour, spacing. For boxes and pictures: the subject, size, place, corners round or square, border, shadow. Where the two differ, fix it and look again.
+2. **The look**: run it, close whatever covers a part of the result (a panel with the task, a menu, a message), then `look`. Half a result can't be compared: when a part of it is covered or out of sight, close, enlarge or scroll until you have seen all of it. Have the task's own picture beside it (`picture`). Now go part by part (each heading, each text, each picture, each box) and write down two things for each: what the task's picture shows, and what yours shows. For letters: thin or bold, upright or slanted, with or without serifs, capitals, colour, spacing. For boxes and pictures: the subject, size, place, corners round or square, border, shadow. Where the two differ, fix it and look again.
 
 A picture often shows what the text doesn't say. Browsers also add their own look: headings and `th` are bold, links are blue and underlined, `body` has a margin, lists have dots. If the picture shows it otherwise, say so in the CSS (`font-weight: normal`). The other way round, when the picture shows the browser's own plain font (Times) and the task names no font, leave `font-family` out: another serif such as Georgia is wider and doesn't match. When the text gives a value and the picture seems to differ (a colour), the text wins.
 
-"It ran" and "there is a picture" are not proof. A mountain where the task shows a field is a wrong answer with the right size. Say "it matches" only for what you looked at, and name what doesn't match or what you couldn't check.
+"It ran" and "there is a picture" are not proof. A mountain where the task shows a field is a wrong answer with the right size. Say "it matches" only for what you saw whole, on both sides, and name what doesn't match or what you couldn't check.
 
 Then save, and `expect` what the page says when it has saved. If it says nothing, tell the user that.
 
@@ -68,7 +78,7 @@ A square of a chessboard, a spot on a map or a drawing has no name to press. It 
 {"steps": [{"do": "click", "x": 412, "y": 530}, {"do": "click", "x": 412, "y": 402}, {"do": "look", "wait": 2000}]}
 ```
 
-`x` and `y` are places in the last picture. The picture stays good while the page keeps its address, size and scroll; after that take a new one. `drag` goes from `x`, `y` to `to_x`, `to_y`. End with a `look` and check that it did what you meant before the next step.
+`x` and `y` are places in the last `look`, whose top left holds the page; the grey is nothing. A place never comes from a `picture` of the page's own. The look stays good while the page keeps its address, size and scroll; after that take a new one. `drag` goes from `x`, `y` to `to_x`, `to_y`. End with a `look` and check that it did what you meant before the next step.
 
 For a board, note its four edges in the first picture and work out the middle of every square from them, instead of guessing each one. On a chessboard a square is an eighth of the board: with White at the bottom, a is the left column and 1 the bottom row; with Black at the bottom both are the other way round. A pawn that reaches the last row opens a small choice of pieces: look, and press the one you want.
 
