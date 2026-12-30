@@ -203,6 +203,15 @@ _FOLLOW_UP = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|do it|continue|go on|proceed|fix it|try again|"
     r"again|same|more|next|and\??|then\??|still|now)\b", re.I)
 
+# The user says the last answer was wrong, or asks for an exact match: work, however the rest is worded.
+_REDO = re.compile(
+    r"\b(must|should|has to|have to|need(s)? to) (exactly |also )?(match|be (the )?same)|\bnot (accurate|correct|right|matching|the same)\b|"
+    r"\b(is|was|it'?s|that'?s|still|all|totally|completely) wrong\b|\bdo (it|this|that) (properly|again|correctly)\b|\bredo\b|"
+    r"\bcan(no|')?t (even )?you( even)?\b|\bdid(n'?t| not) you\b|\bexactly (like|as|the same)\b", re.I)
+
+# Reading is only the start when something is made or done after it.
+_MAKES = re.compile(r"\b(write|build|create|make|code|fix|solve|complete|finish|fill|run|do) (it|this|that|the|a|an|my|all)\b|\bassignment\b", re.I)
+
 _CODE_FENCE = re.compile(r"```")
 _MATHY = re.compile(r"[=+\-*/^√∑∫≤≥≠]")
 
@@ -19468,12 +19477,14 @@ HELIOS_TIMES_MAX = 2 * 1024 * 1024        # past this the file starts again: it 
 
 def _helios_stopwatch(chat_id, model: str, how: str, asked: float, ready: float | None,
                       first: float | None, done: float, tools: int, status: str | None,
-                      sorted_as: str | None = None) -> None:
+                      sorted_as: str | None = None, no_net_s: float = 0) -> None:
     """How long a Helios turn took, step by step: in the log, and one line in helios-times.jsonl (no words)."""
     secs = lambda t: round(t - asked, 2) if t else None
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "chat": int(chat_id), "model": model, "how": how,
            "ready_s": secs(ready), "first_step_s": secs(first), "done_s": secs(done), "tools": tools,
            "status": status or "none", "thinking": "auto: " + sorted_as if sorted_as else "fixed"}
+    if no_net_s:
+        row["no_internet_s"] = round(no_net_s, 1)
     logger.info("%s took %.1f s in chat %s (%s): ready %s s, first step %s s, %d tools, %s", AGY_LABEL,
                 done - asked, chat_id, how, row["ready_s"], row["first_step_s"], tools, row["status"])
     data = os.environ.get("VORMIR_DATA_DIR", "").strip()
@@ -19620,6 +19631,75 @@ _HELIOS_LAST_LOCK = threading.Lock()
 _HELIOS_UNFINISHED = ("ERROR", "none")
 
 
+# When Helios says nothing for this long, Vormir looks whether the internet is there, and says so when it isn't.
+HELIOS_QUIET_S = 12
+HELIOS_NET_HOST = "generativelanguage.googleapis.com"
+HELIOS_NET_EVERY_S = 8
+HELIOS_NO_NET = "No internet: Helios is waiting for it to come back…"
+# Until this computer has reached it once: some networks only let programs out through a proxy that isn't seen from here.
+HELIOS_MAYBE_NO_NET = "Still waiting for Helios. This computer may be offline…"
+
+
+def _internet_there(host: str = HELIOS_NET_HOST, timeout: float = 4) -> bool:
+    """Can this computer reach where the model runs? Only a connection is opened; nothing is sent. Behind a proxy
+    that can't be told this way, and it counts as there."""
+    if urllib.request.getproxies().get("https"):
+        return True
+    try:
+        socket.create_connection((host, 443), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+class _NetWatch:
+    """Looks for the internet on a thread of its own while a reply is quiet, so that nothing waits for it.
+    say(quiet_s) -> a line for the user when it went away or came back, else None."""
+
+    reached = False                     # by any of them, since Vormir started
+
+    def __init__(self, there=None):
+        self._there = there or _internet_there
+        self._spell = 0                 # a look from before Helios spoke again says nothing about now
+        self._answer: list[tuple[int, bool]] = []
+        self._busy = False
+        self._asked = 0.0
+        self.away_since: float | None = None
+        self.away_s = 0.0
+
+    def _look(self, spell: int) -> None:
+        try:
+            self._answer.append((spell, bool(self._there())))
+        finally:
+            self._busy = False
+
+    def back(self) -> None:
+        self._spell += 1
+        if self.away_since is not None:
+            self.away_s, self.away_since = self.away_in_all(), None
+
+    def away_in_all(self) -> float:
+        return self.away_s + (time.monotonic() - self.away_since if self.away_since is not None else 0)
+
+    def say(self, quiet_s: float) -> str | None:
+        now = time.monotonic()
+        spell, there = self._answer.pop() if self._answer else (None, False)
+        if there:
+            _NetWatch.reached = True
+        if spell == self._spell:
+            if not there and self.away_since is None:
+                self.away_since = now
+                return HELIOS_NO_NET if _NetWatch.reached else HELIOS_MAYBE_NO_NET
+            if there and self.away_since is not None:
+                self.back()
+                return "The internet is back; Helios goes on…"
+        wants = quiet_s >= HELIOS_QUIET_S or self.away_since is not None
+        if wants and not self._busy and now - self._asked >= HELIOS_NET_EVERY_S:
+            self._busy, self._asked = True, now
+            threading.Thread(target=self._look, args=(self._spell,), daemon=True).start()
+        return None
+
+
 def _agy_family(model: str) -> str:
     """'gemini-4-hydrogen-high' -> 'gemini-4-hydrogen': the model without its thinking level."""
     head, _, tail = model.rpartition("-")
@@ -19652,6 +19732,11 @@ def _helios_thinks(database, user_id, chat_id, message: str, attachment_names=()
         kinds = [Path(str(n)).suffix.lstrip(".") for n in attachment_names if n]
         tier, reason = classify(message or "", kinds, prev_tier)
         effort = HELIOS_THINKING_FOR.get(tier, "medium")
+        # Never less than what it comes back to: a complaint that names a file to read isn't light reading.
+        if effort == "low" and _REDO.search(text):
+            tier, reason, effort = "core", "it has to be exactly right", HELIOS_THINKING_FOR["core"]
+        elif tier == "lunarity" and _MAKES.search(text):
+            tier, reason, effort = "core", "reading that leads to work", HELIOS_THINKING_FOR["core"]
     picked = f"{_agy_family(model)}-{effort}"
     if picked not in agy_models():
         return model, f"{reason}; {effort} thinking isn't offered", tier
@@ -19885,6 +19970,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     cancelled_turn = False
     closed = 0
     start = time.time()
+    net, heard_at, tool_busy = _NetWatch(), time.monotonic(), False
 
     try:
         while closed < 2:
@@ -19896,7 +19982,14 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                 break
             try:
                 tag, item = lines.get(timeout=0.5)
+                heard_at = time.monotonic()
+                net.back()                          # it speaks, so it is there
             except _queue.Empty:
+                # A tool that is at work is quiet too: only the model needs the internet to go on.
+                told = net.say(0 if tool_busy else time.monotonic() - heard_at)
+                if told:
+                    logger.warning("Helios in chat %s: %s", chat_id, told)
+                    yield {"type": "status", "text": told}
                 continue
             if item is helios_session.END:
                 closed += 1
@@ -19951,6 +20044,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
                             reply_parts.append(f"\n\n{result_error}")
                             yield {"type": "token", "text": reply_parts[-1]}
                         break
+                    tool_busy = state == "ACTIVE"
                     if state == "ACTIVE":
                         yield {"type": "tool_start", "name": name,
                                "status": _agy_tool_status(name, info), **summary}
@@ -19979,7 +20073,7 @@ def _generate_turn_agy(r: redis.Redis, args: dict):
     finally:
         ended = "STOPPED" if cancelled_turn else result_status
         _helios_stopwatch(chat_id, model, how, asked_at, ready_at, first_at, time.monotonic(),
-                          len(tool_row_ids), ended, sorted_as)
+                          len(tool_row_ids), ended, sorted_as, net.away_in_all())
         _helios_remember(chat_id, sorted_as, ended)
         if turn is not None:
             # The always-ready Helios stays. A command of its own that went round Vormir's rules may still run:

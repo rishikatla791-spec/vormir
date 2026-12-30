@@ -500,6 +500,54 @@ class ChatsWithAlwaysReadyHelios(unittest.TestCase):
         self.assertEqual(self.models_set(), ["gemini-4-hydrogen-medium"])     # no change, so no second set
         self.assertIn("follow-up", self.route_of(evs)["reason"])
 
+    def test_a_complaint_is_never_thought_about_less(self):
+        """Seen on 30 December: "can't you read the instructions ... must match" was sorted as light reading."""
+        self.ask("open the course page and write the code for assignment 3")
+        evs = self.ask("bro cant even you read the assignment instructions, read the file again, the output must match the actual output")
+        self.assertEqual(self.models_set(), ["gemini-4-hydrogen-medium"])
+        self.assertNotIn("light thinking", self.route_of(evs)["reason"])
+        fresh = self.ask("open the page, read the instructions and write the code in the editor")
+        self.assertIn("reading that leads to work", self.route_of(fresh)["reason"])
+        light = self.ask("please summarize this article for me: " + "words " * 30)
+        self.assertIn("light thinking", self.route_of(light)["reason"], "reading by itself stays light")
+
+    def test_a_reply_that_waits_for_the_internet_says_so(self):
+        there = iter([True, False, False, True])
+        watch = A._NetWatch(lambda: next(there))
+        said = []
+        with patch.object(A, "HELIOS_NET_EVERY_S", 0), patch.object(A._NetWatch, "reached", False):
+            self.assertIsNone(watch.say(1), "a short silence is only thinking")
+            self.assertEqual(watch._asked, 0.0)
+            for _ in range(40):
+                said.append(watch.say(A.HELIOS_QUIET_S + 1))
+                time.sleep(0.01)
+                if said[-1] and "is back" in said[-1]:
+                    break
+        self.assertEqual([s for s in said if s], [A.HELIOS_NO_NET, "The internet is back; Helios goes on…"], "said once each")
+        self.assertGreater(watch.away_in_all(), 0)
+
+    def test_a_look_from_before_helios_spoke_again_is_forgotten(self):
+        """And where nothing was ever reached from here, it may only be a proxy that isn't seen."""
+        watch = A._NetWatch(lambda: False)
+        with patch.object(A, "HELIOS_NET_EVERY_S", 0), patch.object(A._NetWatch, "reached", False):
+            watch._look(0)
+            watch.back()
+            self.assertIsNone(watch.say(1))
+            self.assertIsNone(watch.away_since)
+            watch._look(watch._spell)
+            self.assertEqual(watch.say(1), A.HELIOS_MAYBE_NO_NET)
+
+    def test_the_internet_is_looked_for_without_sending_anything(self):
+        with patch.object(A.urllib.request, "getproxies", return_value={}):
+            with patch.object(A.socket, "create_connection", side_effect=OSError("no such host")):
+                self.assertFalse(A._internet_there())
+            with patch.object(A.socket, "create_connection") as opened:
+                self.assertTrue(A._internet_there())
+            opened.return_value.close.assert_called_once_with()
+            opened.return_value.sendall.assert_not_called()
+        with patch.object(A.urllib.request, "getproxies", return_value={"https": "http://proxy:8080"}):
+            self.assertTrue(A._internet_there(), "behind a proxy it can't be told")
+
     def test_trying_again_after_an_answer_that_failed_thinks_deeply(self):
         self.ask("hi")
         self.ask("note this failure")                     # the stand-in Helios fails it; the sort says everyday work
