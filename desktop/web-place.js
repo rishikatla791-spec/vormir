@@ -18,6 +18,7 @@ const HOVER_WAIT_MS = 3000;            // a busy page notices the pointer late
 const POLL_MS = 40;
 const LEAST_DRAG = 12;                 // less is a click, and is asked about as one
 const DOUBLE = 2;
+const SETTLES_PX = 2;
 
 /** Which page the picture is of, and which part of it is in sight. */
 const VIEW = "({ url: location.href, w: innerWidth, h: innerHeight, sx: Math.round(scrollX), sy: Math.round(scrollY) })";
@@ -51,7 +52,9 @@ const HIT = (x, y) => `(() => {
   const chain = upFrom(el), around = [chain, ...frames.map(upFrom)].flat();
   if (around.some((e) => e.matches("[data-sitekey],.g-recaptcha,.h-captcha,.cf-turnstile"))) return { blocked: "robot" };
   const was = globalThis.vxScrolled;
-  if (was && around.some((e) => e !== document.documentElement && e !== document.body && String(was.get(e) || [0, 0]) !== String([e.scrollTop, e.scrollLeft]))) return { blocked: "scrolled" };
+  // A pixel or so is not another place: some boxes settle a little after they were scrolled.
+  const gone = was && around.find((e) => { const [top, left] = was.get(e) || [0, 0]; return e !== document.documentElement && e !== document.body && Math.max(Math.abs(e.scrollTop - top), Math.abs(e.scrollLeft - left)) > ${SETTLES_PX}; });
+  if (gone) return { blocked: "scrolled", why: "from " + (was.get(gone) || [0, 0]).map(Math.round).join(", ") + " to " + [gone.scrollTop, gone.scrollLeft].map(Math.round).join(", ") };
   const roles = { A: "hyperlink", BUTTON: "button", SUMMARY: "button", TEXTAREA: "edit", SELECT: "combobox" }, things = [];
   const add = (name, role) => { if (!things.some((t) => t.name === name && t.role === role)) things.push({ name, role }); };
   for (const e of chain) {
@@ -132,22 +135,25 @@ class Places {
   seen(wc, view, size) { this.shot = view && size.width ? { ...view, wc, width: size.width, height: size.height } : null; }
 
   /** A place in the last picture -> the same one on the page, if the page still stands as it did then. */
-  async _on(x, y) {
+  async _on(x, y, { scrolled = false } = {}) {
     const { shot } = this, wc = this.steps.page, look = "Take a new one (browser_screenshot, or the step look) and give the place in it.";
     const px = Number(x), py = Number(y);
     if (x == null || y == null || x === "" || y === "" || !Number.isFinite(px) || !Number.isFinite(py)) throw new Error("Give x and y: the place in the last picture of the page.");
     if (!shot || shot.wc !== wc) throw new Error(`There is no picture of this page yet. ${look}`);
     const now = await this.steps._ask(VIEW);
     if (!now) throw new Error("The page didn't answer.");
-    if (["url", "w", "h", "sx", "sy"].some((k) => now[k] !== shot[k])) { this.shot = null; throw new Error(`The page has changed, was scrolled or has another size since the last picture. ${look}`); }
-    if (px < 0 || py < 0 || px >= shot.width || py >= shot.height) throw new Error(`That is outside the picture, which is ${shot.width} by ${shot.height}.`);
+    if (["url", "w", "h", ...(scrolled ? [] : ["sx", "sy"])].some((k) => now[k] !== shot[k])) { this.shot = null; throw new Error(`The page has changed, was scrolled or has another size since the last picture. ${look}`); }
+    if (px < 0 || py < 0 || px >= shot.width || py >= shot.height) throw new Error(`That is outside the picture of the page, which is its top left ${shot.width} by ${shot.height}.`);
     return { x: Math.round((px * shot.w) / shot.width), y: Math.round((py * shot.h) / shot.height) };
   }
+
+  /** Where to scroll: only roughly a place, so the page may have been scrolled since. */
+  near(x, y) { return this._on(x, y, { scrolled: true }); }
 
   async _hit(p) {
     const it = await this.steps._ask(HIT(p.x, p.y));
     if (!it) throw new Error("The page didn't say what is at that place. Take a new picture.");
-    if (it.blocked) throw new Error(BLOCKED[it.blocked]);
+    if (it.blocked) throw new Error(BLOCKED[it.blocked] + (it.why ? ` (${it.why})` : ""));
     if (await closed(this.steps.page, p).catch(() => true)) throw new Error(BLOCKED.closed);
     return it.things;
   }
@@ -197,8 +203,8 @@ class Places {
       for (let n = 1; n <= times; n += 1) for (const type of ["mouseDown", "mouseUp"]) this._mouse(wc, type, p, { button: "left", clickCount: n });
     });
     for (const after of done) after();
-    const { name } = things[things.length - 1];
-    return `Clicked at ${x}, ${y}${name ? ` (on "${name}")` : ""}`;
+    const { name } = things[things.length - 1], plainly = things.every((t) => t.role === "image");
+    return `Clicked at ${x}, ${y}${name ? ` (on "${name}")` : ""}${plainly ? "; the page shows no button or link there, so look whether anything happened" : ""}`;
   }
 
   async drag({ x, y, to_x: toX, to_y: toY }) {

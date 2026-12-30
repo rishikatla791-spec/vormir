@@ -7,6 +7,9 @@
 const { pressable, field, choice, fit, plain } = require("./desk-match");
 const { CLICKS, NAMED, LIST_EDITORS, writeEditor, LIST_FILES, giveFile } = require("./desk-web-parts");
 const { Places } = require("./web-place");
+const { ready: proxyReady } = require("./web-proxy");
+const { goTo } = require("./web-window");
+const { LIST_PICTURES, GET_PICTURE, drawFile, SCROLL, WAYS, picturesNote } = require("./web-see");
 
 const MAX_STEPS = 30;
 const PART_MS = 8000;                  // how long a part may take to appear
@@ -22,6 +25,9 @@ const GIVE_MS = 20000;
 const FRAMES = 8;                      // frames whose text is read with the page's own
 const FRAME_MS = 800;
 const FRAME_LIMIT = 20000;
+const PICTURE_MS = 12000;
+const PICTURE_BYTES = 20 * 1024 * 1024;
+const SCROLL_PX = { least: 100, usual: 600, most: 5000 };
 
 // What is on the page, with Windows' names for the kinds, so desk-match.js knows them.
 const PARTS = `(() => {
@@ -60,10 +66,12 @@ const PARTS = `(() => {
   return parts;
 })()`;
 const part = (id, body) => `(() => { const el = (globalThis.vxParts || [])[${Number(id)}]; if (!el || !el.isConnected) return null; el.scrollIntoView({ block: "center", behavior: "instant" }); ${body} })()`;
-// Menus and some buttons listen for the press itself, not the click after it.
-const PRESS = `const at = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2, pointerType: "mouse", isPrimary: true };
-  el.dispatchEvent(new PointerEvent("pointerdown", o)); el.dispatchEvent(new MouseEvent("mousedown", o)); if (el.isConnected && el.focus) el.focus({ preventScroll: true });
-  el.dispatchEvent(new PointerEvent("pointerup", o)); el.dispatchEvent(new MouseEvent("mouseup", o)); if (el.click) el.click(); else el.dispatchEvent(new MouseEvent("click", o)); return true;`;
+// Menus and some buttons listen for the press itself, not the click after it. A line of a list may only be the wrapper of
+// the words that take the press: it lands on them, as a mouse's would, and goes up from there.
+const PRESS = `let on = el; if (!/^(A|BUTTON|INPUT|TEXTAREA|SELECT|SUMMARY|LABEL)$/.test(el.tagName)) for (let words = String(el.innerText || "").trim(), next = el; words && next;) { on = next; next = [...on.children].find((c) => String(c.innerText || "").trim() === words); }
+  const at = on.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2, pointerType: "mouse", isPrimary: true };
+  on.dispatchEvent(new PointerEvent("pointerdown", o)); on.dispatchEvent(new MouseEvent("mousedown", o)); if (el.isConnected && el.focus) el.focus({ preventScroll: true });
+  on.dispatchEvent(new PointerEvent("pointerup", o)); on.dispatchEvent(new MouseEvent("mouseup", o)); if (on.click) on.click(); else on.dispatchEvent(new MouseEvent("click", o)); return true;`;
 const FOCUS = `el.focus(); if (el.select) el.select(); else { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return true;`;
 // Enter, for a page whose window isn't in front: real keys don't reach it there. What the key would do, the page does:
 // its own listeners first, and then, unless they took it, the form is sent.
@@ -119,7 +127,7 @@ class PageSteps {
     for (;;) {
       if (signal && signal.aborted) throw new Error("The user stopped this.");
       let why = null;
-      try { const found = await look(); if (found) return found; } catch (err) { if (err.many) throw err; why = err; }
+      try { const found = await look(); if (found) return found; } catch (err) { if (err.many && !err.vague) throw err; why = err; }
       if (Date.now() >= end) throw why || new Error("The page didn't answer.");
       await pause(POLL_MS);
     }
@@ -148,13 +156,14 @@ class PageSteps {
   async open({ url }) {
     const address = this.browser.address(url), wc = this.page;
     if (!this.browser.attached) this.browser.onOpenRequest();
+    await proxyReady(wc.session);
     // Ready to use long before the last picture has loaded. What the page that is leaving still says (it was loading
     // too, or has only just finished) counts for nothing: the next step would be done on that one.
     let there = false, ready;
     const arrive = () => { there = true; }, usable = new Promise((ok) => { ready = () => { if (there) ok(); }; });
     wc.on("did-navigate", arrive); wc.on("did-navigate-in-page", arrive); wc.on("dom-ready", ready);
     const end = Date.now() + LOAD_MS;
-    const loaded = wc.loadURL(address).then(() => null, (err) => err).then(async (err) => {
+    const loaded = goTo(wc, address).then(() => null, (err) => err).then(async (err) => {
       while (!there && wc.isLoadingMainFrame() && Date.now() < end) await pause(POLL_MS);
       if (err && !there && !/ERR_ABORTED/.test(String(err.message))) throw err;
     });
@@ -184,9 +193,36 @@ class PageSteps {
       if (signal && signal.aborted) throw new Error("The user stopped this.");
       await pause(Math.min(POLL_MS, end - Date.now()));
     }
-    this.picture = await this.browser.screenshot();
+    this.pictures.push(await this.browser.screenshot());
     const { width, height } = this.places.shot || {};
-    return `Took a picture${width ? `, ${width} by ${height}` : ""}`;
+    return `Took a picture${width ? `, the page is its top left ${width} by ${height}` : ""}`;
+  }
+
+  /** The pictures on the page and in its frames, the largest first: { frame, i, name, width, height, seen }. */
+  async _pictures() {
+    const frames = this.page.mainFrame.framesInSubtree.slice(0, FRAMES + 1);
+    const all = await Promise.all(frames.map((frame) => Promise.race([frame.executeJavaScript(LIST_PICTURES).catch(() => []), pause(FRAME_MS).then(() => [])]).then((list) => (list || []).map((p) => ({ ...p, frame })))));
+    return all.flat().sort((a, b) => b.width * b.height - a.width * a.height);
+  }
+
+  /** One picture of the page whole, in its own size, however little of it the page shows. */
+  async showPicture(s, signal) {
+    const it = await this._until(async () => {
+      const all = await this._pictures(), fits = s.name ? all.filter((p) => fit(p.name, s.name)) : all;
+      if (fits.length) return fits[0];
+      throw new Error(all.length ? `No picture here is called "${s.name}". There is ${all.slice(0, 6).map((p) => `"${p.name || "no name"}" (${p.width} by ${p.height})`).join(", ")}.` : "There is no picture on this page, or it is drawn another way. Use look.");
+    }, s.wait, signal);
+    const inTime = (what) => Promise.race([what, pause(PICTURE_MS).then(() => { throw new Error("The picture didn't load in time."); })]);
+    let got = await inTime(it.frame.executeJavaScript(GET_PICTURE(it.i)));
+    if (got && !got.png) {
+      if (!/^https?:/i.test(got.src)) throw new Error("The page doesn't let that picture be read. Use look.");
+      const file = await inTime(this.page.session.fetch(got.src)), bytes = Buffer.from(await inTime(file.arrayBuffer()));
+      if (!file.ok || bytes.length > PICTURE_BYTES) throw new Error("That picture couldn't be loaded by itself. Use look.");
+      got = await inTime(drawFile(bytes, String(file.headers.get("content-type") || ""))).catch(() => { throw new Error("That picture couldn't be read by itself. Use look."); });
+    }
+    if (!got) throw new Error("The picture went away before it could be taken.");
+    this.pictures.push(got.png);
+    return `Took the page's own picture${it.name ? ` "${brief(it.name)}"` : ""} whole, ${got.width} by ${got.height}. Places for click are never in this one`;
   }
 
   async fill(s, signal) {
@@ -248,7 +284,8 @@ class PageSteps {
     const text = page.text.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim(), at = s.find ? text.toLowerCase().indexOf(String(s.find).toLowerCase()) : 0;
     if (at < 0) throw new Error(`"${s.find}" isn't on the page.`);
     const from = Math.max(0, at - 200);
-    return `${brief(page.title)} (${page.url})\n${text.slice(from, from + READ_LIMIT)}`;
+    const note = picturesNote(await this._pictures().catch(() => []));
+    return `${brief(page.title)} (${page.url})\n${text.slice(from, from + READ_LIMIT)}${note ? `\n${note}` : ""}`;
   }
 
   /** A code editor: its whole text, read, or written and read back. has: words it must hold first, so that a file that
@@ -292,17 +329,38 @@ class PageSteps {
     return `Gave "${file.name}" to ${host}. Expect its name, or what the page says when it has it`;
   }
 
-  async scroll(s) { await this.browser.scroll(s.direction, s.amount); return `Scrolled ${s.direction === "up" ? "up" : "down"}`; }
+  /** A page can't look into a frame of another site: that one is asked by itself. */
+  async _scrollIn(frame, way, px, at) {
+    const went = await Promise.race([frame.executeJavaScript(SCROLL(way, px, at)), pause(ANSWER_MS).then(() => null)]);
+    if (went && went.path) { const inner = went.path.reduce((f, i) => f && f.frames[i], frame), there = inner ? await this._scrollIn(inner, way, px, went.at) : null;
+      // As a wheel does: what the frame can't, the page around it may.
+      return there && !there.none ? there : Promise.race([frame.executeJavaScript(SCROLL(way, px, at, true)), pause(ANSWER_MS).then(() => null)]);
+    }
+    if (at || !went || !went.none || frame !== this.page.mainFrame) return went;
+    for (const f of frame.framesInSubtree.slice(1, FRAMES + 1)) { const there = await this._scrollIn(f, way, px, null).catch(() => null); if (there && !there.none) return there; }
+    return went;
+  }
+
+  /** The page, or the box at x, y in the last picture. Says how far it really went. */
+  async scroll(s) {
+    const way = String(s.direction || "down").toLowerCase();
+    if (!Object.hasOwn(WAYS, way)) throw new Error(`direction is one of ${Object.keys(WAYS).join(", ")}.`);
+    const px = Math.max(SCROLL_PX.least, Math.min(Number(s.amount) || SCROLL_PX.usual, SCROLL_PX.most));
+    const at = s.x != null || s.y != null ? await this.places.near(s.x, s.y) : null;
+    const went = await this._scrollIn(this.page.mainFrame, way, px, at);
+    if (!went) throw new Error("The page didn't answer.");
+    return went.none ? `Didn't scroll: nothing ${at ? "there" : "on this page"} goes further ${way}` : `Scrolled ${way} by ${went.by}, now at ${went.now} of ${went.most}`;
+  }
   async back() { const wc = this.page; await this._act(wc, async () => { const nav = wc.navigationHistory; if (!nav.canGoBack()) throw new Error("There is no page to go back to."); nav.goBack(); }); return "Went back"; }
 
   /** steps: [{ do, ... }] in order, stopping at the first that fails. -> { done, failed, read } */
   async run({ steps = [], read_after: readAfter = true } = {}, signal) {
     if (!Array.isArray(steps) || !steps.length) throw new Error('Give steps: a list like [{"do": "open", "url": "github.com"}, {"do": "click", "name": "Sign in"}].');
     if (steps.length > MAX_STEPS) throw new Error(`At most ${MAX_STEPS} steps at a time.`);
-    const can = { open: this.open, click: this.click, press: this.click, drag: this.drag, look: this.look, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, code: this.code, upload: this.upload, read: this.read, scroll: this.scroll, back: this.back };
+    const can = { open: this.open, click: this.click, press: this.click, drag: this.drag, look: this.look, picture: this.showPicture, fill: this.fill, check: this.check, choose: this.choose, expect: this.expect, code: this.code, upload: this.upload, read: this.read, scroll: this.scroll, back: this.back };
     const done = [];
     let failed = null;
-    this.picture = null;
+    this.pictures = [];
     for (const [i, raw] of steps.entries()) {
       const s = raw && typeof raw === "object" ? raw : {};
       try {
@@ -313,8 +371,8 @@ class PageSteps {
     }
     const last = steps[steps.length - 1] || {};
     let read = null;
-    if (!(signal && signal.aborted) && (failed || (readAfter && !["read", "look"].includes(last.do)))) read = await this.read({ wait: 2000 }, signal).catch((err) => `Couldn't read the page: ${err.message}`);
-    return { done, failed, read, picture: this.picture };
+    if (!(signal && signal.aborted) && (failed || (readAfter && !["read", "look", "picture"].includes(last.do)))) read = await this.read({ wait: 2000 }, signal).catch((err) => `Couldn't read the page: ${err.message}`);
+    return { done, failed, read, pictures: this.pictures };
   }
 }
 

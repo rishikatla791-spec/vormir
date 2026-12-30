@@ -44,7 +44,7 @@ function only(parts, want, what) {
   const top = scored.filter(([, s]) => s === best).map(([p]) => p);
   const distinct = top.filter((p, i) => !top.some((q, j) => j !== i && (j < i ? same(p, q) : false)) && !top.some((q) => q !== p && !same(p, q) && holds(p, q)));
   if (!distinct.length) return null;
-  if (distinct.length > 1) throw Object.assign(new Error(`${distinct.length} ${what} fit "${want}": ${list(distinct)}. Say which, by its full name or kind.`), { many: true });
+  if (distinct.length > 1) throw Object.assign(new Error(`${distinct.length} ${what} fit "${want}": ${list(distinct)}. Say which, by its full name or kind.`), { many: true, vague: what === "texts" && best < 2 });
   return distinct[0];
 }
 

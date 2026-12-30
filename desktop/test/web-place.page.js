@@ -48,7 +48,7 @@ app.whenReady().then(() => new Promise((r) => server.listen(0, r))).then(async (
   win.setOpacity(0); win.setIgnoreMouseEvents(true); win.showInactive(); win.setPosition(-9000, 0);
   const browser = new BrowserConnector({ getWindow: () => win, onState() {}, onOpenRequest() {} }), js = (c) => browser.run(c);
   const log = () => js("document.querySelector('#log').textContent");
-  const run = async (...steps) => { const r = await browser.steps.run({ steps, read_after: false }); return { failed: r.failed, done: r.done, picture: r.picture ? nativeImage.createFromBuffer(Buffer.from(r.picture, "base64")).getSize() : null }; };
+  const run = async (...steps) => { const r = await browser.steps.run({ steps, read_after: false }); return { failed: r.failed, done: r.done, picture: r.pictures.length ? nativeImage.createFromBuffer(Buffer.from(r.pictures.at(-1), "base64")).getSize() : null }; };
   // A place in the page -> the same one in the picture, as Helios would read it off.
   const at = (x, y) => { const s = browser.steps.places.shot; return [Math.round((x * s.width) / s.w), Math.round((y * s.height) / s.h)]; };
   const click = (x, y, more) => { const [a, b] = at(x, y); return { do: "click", x: a, y: b, ...more }; };

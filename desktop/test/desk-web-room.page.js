@@ -22,7 +22,7 @@ app.whenReady().then(() => new Promise((r) => server.listen(0, "127.0.0.1", r)))
   win.setOpacity(0); win.setIgnoreMouseEvents(true); win.showInactive(); win.setPosition(-9000, 0);
   const browser = new BrowserConnector({ getWindow: () => win, onState() {}, onOpenRequest() {} });
   const at = async (name) => {
-    const img = nativeImage.createFromBuffer(Buffer.from(await browser.screenshot().catch((e) => { out[`${name}Error`] = e.message; return ""; }), "base64")), { width, height } = img.getSize();
+    const img = nativeImage.createFromBuffer(Buffer.from(await browser.screenshot().catch((e) => { out[`${name}Error`] = e.message; return ""; }), "base64")), { width, height } = browser.steps.places.shot || { width: 0, height: 0 };
     const dot = width ? [...img.crop({ x: Math.round(width / 2), y: height - 9, width: 1, height: 1 }).toBitmap()].slice(0, 3).reverse() : null;
     const code = await browser.steps.run({ steps: [{ do: "code", text: name, wait: 500 }, { do: "code", wait: 500 }], read_after: false });
     out[name] = { size: [width, height], dot, code: code.failed || code.done[1], page: await browser.ensureView().webContents.executeJavaScript("[innerWidth, innerHeight]"), inPanel: win.contentView.children.includes(browser.ensureView()) };
