@@ -23,6 +23,7 @@ const { DeskHelper } = require("./desk-helper");
 const { Hud } = require("./desk-overlay");
 const { DesktopConnector } = require("./desk-connector");
 const { Files } = require("./desk-files");
+const { FileRun, Planning, FILES_TOOL } = require("./file-run");
 const { mcpContent, QuickTools, QUICK_TOOLS, NEEDS_DESKTOP, worksWithoutDesktop } = require("./desk-quick");
 const { Instant } = require("./desk-instant");
 const { Reminders } = require("./desk-reminders");
@@ -402,6 +403,7 @@ const TOOLS = [
       from: { type: "number", description: "First group to draw, 0 first" }, to: { type: "number", description: "Stop before this group" }, pace: { type: "number", description: "Seconds between mouse moves, default 0.001" },
       verify: { type: "boolean", description: "false: don't check colours on the canvas" } }, ["action"]) },
   ...QUICK_TOOLS,
+  FILES_TOOL,
   { name: "whatsapp_talk", connector: "services", description: "Hold a conversation on WhatsApp, which Vormir begins with a first message of its own: with the user, in their chat with themselves, where they write from their phone; or with one person the user names in their own words (contact_name): Vormir finds them by that name with WhatsApp's own search (a name is enough: never ask the user for a number), or by their number when the user wrote one (contact_phone). Vormir hands you each message and sends your answer there, until stop or bye is written there. It runs in Vormir's own browser when WhatsApp is signed in there (Desktop may be off), else in the WhatsApp app on the user's desktop; 'desktop' in their words keeps it there. Use it whenever the user wants you to chat, talk, msg, text or have a convo on WhatsApp, with them or with someone they name ('go chat with sainath' is enough), at once, without asking them first; never watch, poll or write in a chat yourself. Read the skill whatsapp-talk first.",
     inputSchema: obj({ action: { type: "string", enum: ["start", "stop"] }, phone: { type: "string", description: "The user's own number, with its country code, when they gave it" },
       contact_name: { type: "string", description: "For a conversation with another person: their name exactly as the user wrote it in Vormir. Left out, it is with the user" },
@@ -490,7 +492,7 @@ function windowsText(list) {
 const PLACES = ["home", "desktop", "documents", "downloads", "pictures", "music", "videos"];
 function createFiles(dataDir, system) {
   const places = Object.fromEntries(PLACES.map((p) => [p, app.getPath(p)]));
-  return new Files({ places, noRead: [dataDir(), app.getPath("userData")], noWrite: [path.resolve(__dirname, "..")],
+  return new Files({ places, noRead: [dataDir(), app.getPath("userData")], work: [path.join(dataDir(), "helios")], noWrite: [path.resolve(__dirname, "..")],
     trash: (p) => shell.trashItem(p), search: (args) => system.call("search", args) });
 }
 
@@ -581,7 +583,9 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
     onSaid: talk.onSaid, onStop: talk.onStop, onNote: talk.onNote, onHandsFree: talk.onHandsFree,
     onLevel: (l) => hud.bar.level(l),
     onChange: () => { const s = voice.state(); hud.bar.listen(!s.handsFree && s.phase !== "off"); desktop.heard(s); } });
-  const enabled = () => ({ browser: true, services: true, desktop: desktop.enabled });
+  const enabled = () => ({ browser: true, services: true, files: true, desktop: desktop.enabled });
+  // files_run (file-run.js): one for all, so that two replies never write at the same moment. While a reply only makes a plan, it only looks.
+  const fileRun = new FileRun({ files: createFiles(dataDir, system), dataDir }), planning = new Planning();
   const own = new OwnDesk({ second: new SecondDesktop(), rules: () => desktop.rules, system, files: createFiles(dataDir, system), service, dataDir, newConsent,
     begin: (t) => send("own:begin", t), say: (t) => send("own:say", t), halt: (queryId) => send("own:halt", { queryId }), notify: tasks.notify,
     mine: (t) => send("own:mine", t) });
@@ -829,6 +833,7 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         const r = await service("mcp", args, { chat: chatId, overheard: !!(consent.wish && consent.wish.overheard) });
         return mcpContent(r);
       }
+      case "files_run": return text(await fileRun.run(args, { stopped: () => !!(signal && signal.aborted), onlyLook: planning.why(chatId) }));
       default: return text(await quick.call(name, args));
     }
   }
@@ -852,6 +857,8 @@ function createConnectors({ getWindow, send, dataDir, onStop, bar, service, talk
         if (place().own) own.turn(Number(params.chat_id), String(params.query_id || ""), String(params.phase), String(params.text || ""));
         else talkHere.turn(Number(params.chat_id), String(params.query_id || ""), String(params.phase), String(params.text || ""));
         return ok({});
+      // Vormir's server: a reply in Plan mode began or ended.
+      case "vormir/plan": planning.tell(String(params.query_id || ""), Number(params.chat_id), params.on === true); return ok({});
       default: return { jsonrpc: "2.0", id, error: { code: -32601, message: `No method ${method}` } };
     }
   }

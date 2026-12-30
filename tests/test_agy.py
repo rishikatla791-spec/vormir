@@ -668,7 +668,7 @@ class OwnWindowsTasks(AgyProvider):
                 stack.enter_context(patch.object(A, name, return_value=value))
             notify = stack.enter_context(patch.object(A, "notify_user"))
             stack.enter_context(patch.object(subprocess, "Popen", side_effect=popen))
-            events = list(A.agy_producer(MagicMock(), {"chat_id": 1, "user_id": 1, "message": "draw a cat", "mode": "develop", "_query_id": "q", "_redis_url": "redis://x/0", **more}))
+            events = list(A.agy_producer(MagicMock(), {"chat_id": 1, "user_id": 1, "message": "draw a cat", "_query_id": "q", "_redis_url": "redis://x/0", **{"mode": "develop", **more}}))
             return events, notify.called
 
     GOOD = [init("c"), delta("c", 1, "Drawn."), _line({"event": "result", "result": {"status": "SUCCESS", "response": "Drawn.", "conversation_id": "c"}})]
@@ -748,6 +748,16 @@ class OwnWindowsTasks(AgyProvider):
         self.assertEqual((mine.full_url, mine.get_header("Authorization")), ("http://127.0.0.1:1/mcp", "Bearer user"))
         self.assertEqual((own.full_url, own.get_header("Authorization")), ("http://127.0.0.1:2/mcp", "Bearer own"))
         self.assertEqual(json.loads(mine.data)["params"], {"chat_id": 1, "query_id": "q", "phase": "done", "text": "Hi"})
+
+    def test_plan_mode_is_told_to_the_desktop_app(self):
+        """While Helios only plans, Vormir's file tool changes nothing (desktop/file-run.js)."""
+        with patch.object(A, "_call_desktop_app") as called:
+            self.turn(self.GOOD, own=False, mode="plan")
+            self.turn(self.GOOD, own=True, mode="plan")
+            self.turn(self.GOOD, own=False, mode="develop")
+        self.assertEqual([c.args for c in called.call_args_list], [
+            (server, "vormir/plan", {"chat_id": 1, "query_id": "q", "on": on})
+            for server in ("VORMIR_MCP", "VORMIR_OWN_MCP") for on in (True, False)])
 
     def test_an_ordinary_chat_is_as_before(self):
         _, notified = self.turn(self.GOOD, own=False)

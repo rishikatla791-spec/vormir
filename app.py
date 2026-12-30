@@ -18922,7 +18922,7 @@ AGY_CONNECTOR_NOTE = (
     "that does the job, in this order. 1: a tool that does it directly, with no window: "
     "mcp, spotify, npm, desktop_system (volume, brightness, Wi-Fi, Bluetooth, theme, battery, "
     "processes), desktop_media (what is playing), desktop_find_file, desktop_files, "
-    "desktop_open_file, desktop_office (a whole PowerPoint, Excel or Word file in one "
+    "files_run (code and text files: find, search, read, write, edit and undo, many steps in one call), desktop_open_file, desktop_office (a whole PowerPoint, Excel or Word file in one "
     "call), desktop_docker, whatsapp_chat, desktop_instant (reminders, timers, weather, sums, "
     "units, money, notes, Google Calendar events, web searches, sites, settings pages, arranging windows). "
     "Never open Settings, File Explorer "
@@ -18948,6 +18948,10 @@ AGY_CONNECTOR_NOTE = (
     "and would be right again whenever they say the same, send it with learn: true. "
     "Lookups that don't need each other's answers: ask them all in one go; those of the user's MCP servers are always ONE mcp call, "
     "{action: call, calls: [{server, tool, arguments}, ...]}, and run at the same time; separate mcp calls wait for each other. For a comparison, put the same exact question to each. "
+    "For work on a project's files use files_run rather than your own file tools or a command: one call finds, searches and "
+    "reads all you need, the next makes every change and searches again to check it. A rename or the same change in many files is one "
+    "edit step with files, with no reading first. It works in any folder of the user's and with Desktop off, and keeps line endings. "
+    "Your own command line is for running things (tests, git, builds). "
     "When you build something, give each promise in its design (fast, moves only what changed, works offline) a check that "
     "fails if it isn't kept, measured with numbers, and name what you left out. Don't say it does what you didn't check. "
     "When the user asks where something is or how to do something themselves, show them with "
@@ -19543,19 +19547,31 @@ def _tell_desktop(chat_id, query_id: str, phase: str, text: str = "") -> None:
     _tell_desktop_app("VORMIR_MCP", chat_id, query_id, phase, text)
 
 
+def _tell_plan(own: bool, chat_id, query_id: str, on: bool) -> None:
+    """Say to the desktop app that a reply in Plan mode began or ended: meanwhile files_run only looks at files
+    (desktop/file-run.js)."""
+    _call_desktop_app("VORMIR_OWN_MCP" if own else "VORMIR_MCP", "vormir/plan",
+                      {"chat_id": chat_id, "query_id": query_id, "on": on})
+
+
 def _tell_desktop_app(server: str, chat_id, query_id: str, phase: str, text: str = "") -> None:
     """Through the desktop app's tool server named by server (VORMIR_MCP, VORMIR_OWN_MCP): vormir/turn."""
+    _call_desktop_app(server, "vormir/turn", {"chat_id": chat_id, "query_id": query_id, "phase": phase, "text": text[:2000]})
+
+
+def _call_desktop_app(server: str, method: str, params: dict) -> None:
     import urllib.request
     url, token = os.environ.get(f"{server}_URL", "").strip(), os.environ.get(f"{server}_TOKEN", "")
     if not url:
         return
-    body = {"jsonrpc": "2.0", "id": 1, "method": "vormir/turn", "params": {"chat_id": chat_id, "query_id": query_id, "phase": phase, "text": text[:2000]}}
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     ask = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(ask, timeout=5):
             pass
     except OSError as exc:
-        logger.warning("The desktop app wasn't told that chat %s is %s: %s", chat_id, phase, exc)
+        logger.warning("The desktop app wasn't told %s of chat %s (%s): %s", method, params.get("chat_id"),
+                       params.get("phase", params.get("on")), exc)
 
 
 def _agy_start(binary: str, chat_id, model: str, agy_mode: str, workspace: Path,
@@ -20161,7 +20177,10 @@ def agy_producer(r: redis.Redis, args: dict):
     # A conversation on WhatsApp on the user's own desktop waits for its answer as such a task does.
     tell = _tell_own_windows if own else _tell_desktop if args.get("via") == "whatsapp" else None
     phase, said = "idle", ""
+    plan = _agy_mode_for(args.get("mode", "develop")) == "plan"
     try:
+        if plan:
+            _tell_plan(own, chat_id, query_id, True)
         if tell:
             tell(chat_id, query_id, "thinking")
         for event in _generate_turn_agy(r, args):
@@ -20174,6 +20193,8 @@ def agy_producer(r: redis.Redis, args: dict):
             yield event
     finally:
         release_generation(chat_id, query_id, args.get("_redis_url"))
+        if plan:
+            _tell_plan(own, chat_id, query_id, False)
         if tell:
             tell(chat_id, query_id, phase, said)
 
