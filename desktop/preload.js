@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("vormirDesktop", {
     remove: (folder) => ipcRenderer.invoke("folders:remove", String(folder)),
     reveal: (folder) => ipcRenderer.invoke("folders:reveal", String(folder)),
   },
+  files: { show: (file) => ipcRenderer.invoke("files:show", String(file)) },
   connectors: {
     state: () => ipcRenderer.invoke("connectors:state"),
     bridge: () => ipcRenderer.invoke("connectors:bridge"),

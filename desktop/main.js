@@ -33,6 +33,7 @@ const { handsFreeAsked, stopAsked } = require("./desk-voice");
 const { WAYS } = require("./desk-ways");
 const { ownTask } = require("./desk-own");
 const { realChanges } = require("./desk-follow");
+const { showFile } = require("./show-file");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.VORMIR_PYTHON || path.join(ROOT, ".venv", "Scripts", "python.exe");
@@ -529,6 +530,7 @@ function wireIpc() {
   on("folders:pick", () => pickFolder());
   on("folders:remove", (folder) => writeFolders(readFolders().filter((f) => f !== folder)));
   on("folders:reveal", (folder) => (readFolders().includes(folder) ? shell.openPath(folder) : ""));
+  on("files:show", (file) => showFile(file, shell));
   on("connectors:bridge", () => bridgeState());
   on("connectors:register", () => registerBridge());
   on("own:state", () => connectors.own.state());
