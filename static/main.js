@@ -438,15 +438,16 @@ function renderImage(alt, url, raw) {
 }
 
 function renderLink(label, url, raw) {
-  // A file on the machine Helios ran on: its name, not a link the page can't open.
-  if (/^file:\/\//i.test(url)) {
+  // A file on this PC: its name, which local-files.js makes a button in the desktop app.
+  const file = window.localFiles.pathOf(url);
+  if (file) {
     const name = document.createElement("span");
     name.className = "local-file";
     name.textContent = label;
-    const path = url.replace(/^file:\/\/\/?/i, "");
-    try { name.title = decodeURI(path); } catch (e) { name.title = path; }
+    name.title = file;
     return name;
   }
+  if (/^file:/i.test(url)) return document.createTextNode(label);      // somewhere else: only its name
   // Scheme allowlist: a javascript: or data: href would execute on click,
   // which is exactly the hole avoiding innerHTML was meant to close.
   if (!/^(https?:\/\/|mailto:|\/)/i.test(url)) return document.createTextNode(raw);
@@ -733,6 +734,7 @@ function renderBubble(bubble, text) {
     } else {
       bubble.replaceChildren(renderMarkdown(text));
     }
+    window.localFiles.wire(bubble);
   } catch (err) {
     console.error("A reply couldn't be drawn, so it is shown as plain text:", err);
     bubble.replaceChildren(document.createTextNode(String(text || "")));

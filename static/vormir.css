@@ -673,6 +673,10 @@ html.vx .preview-eyebrow, html.vx .preview-status { color: var(--vx-faint); }
 
 /* Files Helios names (file:// links): green, like the files in its steps */
 html.vx .msg .local-file { color: var(--vx-green); font-weight: 600; cursor: default; }
+/* In the desktop app a click shows the file in its folder (local-files.js) */
+html.vx .msg button.local-file { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; font-weight: 600; text-align: inherit; overflow-wrap: anywhere; cursor: pointer; }
+html.vx .msg button.local-file:hover { text-decoration: underline; text-underline-offset: 3px; }
+html.vx .msg button.local-file:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 /* The desktop app runs Helios on this PC; the server-runner notice means nothing there */
 html.vx-desktop #runtime-notice { display: none !important; }
 html.vx .vx-run-steps .vx-file { color: var(--vx-green); }

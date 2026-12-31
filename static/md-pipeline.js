@@ -5,7 +5,7 @@
  * Borrowed from Blob Browser's approach (hackathon audit, 2026-12-30),
  * adapted for Vormir's dark UI and self-hosted CSP ('self' only).
  *
- * Loaded after the four vendor scripts; exposes window.mdPipeline.render().
+ * Loaded after the four vendor scripts and local-files.js; exposes window.mdPipeline.render().
  */
 
 "use strict";
@@ -14,6 +14,7 @@ window.mdPipeline = (() => {
   // ── marked configuration ──────────────────────────────────────────
 
   const renderer = new marked.Renderer();
+  const attribute = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
   // Offset headings: # becomes h3 (the page owns h1/h2).
   renderer.heading = ({ tokens, depth }) => {
@@ -25,6 +26,9 @@ window.mdPipeline = (() => {
   // Links: block javascript:/data: schemes, open externally.
   renderer.link = ({ href, title, tokens }) => {
     const text = marked.Parser.parseInline(tokens, marked.defaults);
+    // A file on this PC: its name, which local-files.js makes a button in the desktop app.
+    const file = window.localFiles.pathOf(href);
+    if (file) return `<span class="local-file" title="${attribute(file)}">${text}</span>`;
     if (!/^(https?:\/\/|mailto:|\/)/i.test(href || "")) return text;
     const t = title ? ` title="${DOMPurify.sanitize(title)}"` : "";
     return `<a href="${DOMPurify.sanitize(href)}" target="_blank" rel="noopener noreferrer"${t}>${text}</a>`;
