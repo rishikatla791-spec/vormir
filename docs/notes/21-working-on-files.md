@@ -28,6 +28,17 @@ About 7 s of each is Vormir's choice of how hard to think, and the start.
 - Which files are open to it is settled by `desk-files.js`, as for `desktop_files`: no keys, no app data, no scripts that run
   on a double-click.
 
+## Links to files in an answer
+
+Helios names files as `file:///C:/...` links. No page may open those, and the drawing step (`md-pipeline.js`) dropped them,
+so "here are the clickable links" gave plain words. Now `static/local-files.js` reads the path, and in the desktop app the
+name is a button:
+
+- A file is shown in its folder, never opened: the answer could have been steered to name a program.
+- A folder is opened, with a `\` at its end, so that Windows can't take it for a program of the same name beside it.
+- Only this PC's drives. A network path would send the user's sign-in to whoever is there.
+- In a browser it stays a name with the path as its tooltip: the page may be open on another device.
+
 ## Rules worth keeping
 
 - Measure first. The request said that the tools were missing; the log said that they were there, and what was slow.
